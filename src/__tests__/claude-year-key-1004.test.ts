@@ -1,7 +1,8 @@
 /**
- * #1004: a one-year Claude key per account. It is made from the Accounts page,
- * stored switched OFF, used only after the owner's switch, and never appears in
- * a log, a command line or an answer to the page.
+ * #1004: a one-year Claude key per account. It is made from the Accounts page
+ * and never appears in a log, a command line or an answer to the page.
+ * #1007: it is the default -- a new key is switched on, tried out at once, and a
+ * good sign-in goes straight on to the key approval.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -9,7 +10,18 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { execFileSync } from 'node:child_process'
 
-const h = vi.hoisted(() => ({ store: '', screen: '', tmuxUp: false, spawned: [] as string[][], logged: [] as string[] }))
+const h = vi.hoisted(() => ({
+  store: '', screen: '', tmuxUp: false, spawned: [] as string[][], logged: [] as string[],
+  probe: 'ok' as 'ok' | 'auth-rejected' | 'inconclusive', probed: [] as string[],
+}))
+
+vi.mock('../web/claude-credentials-guard.js', async (orig) => {
+  const real = await orig<typeof import('../web/claude-credentials-guard.js')>()
+  return {
+    ...real,
+    liveProbeAuth: async (env: Record<string, string>) => { h.probed.push(env.CLAUDE_CODE_OAUTH_TOKEN); return h.probe },
+  }
+})
 
 vi.mock('node:child_process', async (orig) => {
   const real = await orig<typeof import('node:child_process')>()
@@ -78,6 +90,8 @@ beforeEach(() => {
   h.tmuxUp = false
   h.spawned.length = 0
   h.logged.length = 0
+  h.probe = 'ok'
+  h.probed.length = 0
 })
 
 describe('reading the key from the CLI screen (#1004)', () => {
@@ -94,8 +108,9 @@ describe('reading the key from the CLI screen (#1004)', () => {
 })
 
 describe('the stored key (#1004)', () => {
-  it('arrives switched off, in a private file, and is used only after the switch', () => {
+  it('a switched-off key sits in a private file and is used only after the switch', () => {
     keys.saveYearKey(keys.MAIN_SLOT, TOKEN)
+    keys.setYearKeyEnabled(keys.MAIN_SLOT, false)
     expect(statSync(keys.yearKeyTokenPath(keys.MAIN_SLOT)).mode & 0o777).toBe(0o600)
     expect(keys.activeYearKeyFile(null)).toBeNull()
     expect(keys.yearKeyShellExport(null)).toBe('')
@@ -152,7 +167,7 @@ describe('the stored key (#1004)', () => {
 })
 
 describe('making a key from the page (#1004)', () => {
-  it('runs setup-token in a throwaway dir, saves the key switched off and tells nobody its value', async () => {
+  it('runs setup-token in a throwaway dir, saves the key switched on and tells nobody its value', async () => {
     expect(await runner.startYearKey(null)).toEqual({ ok: true })
     const spawned = h.spawned[0].join(' ')
     expect(spawned).toContain('setup-token')
@@ -165,13 +180,29 @@ describe('making a key from the page (#1004)', () => {
     const done = await runner.loginStatus()
     expect(done.yearKeyResult).toMatchObject({ ok: true, slot: keys.MAIN_SLOT })
     expect(keys.readYearKey(keys.MAIN_SLOT)).toBe(TOKEN)
-    expect(keys.yearKeyInfo(keys.MAIN_SLOT)?.enabled).toBe(false)
+    expect(keys.yearKeyInfo(keys.MAIN_SLOT)?.enabled).toBe(true)
     expect(existsSync(setupDir)).toBe(false)
     expect(h.tmuxUp).toBe(false)
     expect(JSON.stringify(done)).not.toContain(TOKEN)
     expect(h.logged.join('')).not.toContain(TOKEN)
     // A page that asks later still learns how it ended.
     expect((await runner.loginStatus()).yearKeyResult?.ok).toBe(true)
+  })
+
+  it.each([
+    ['ok', true],
+    ['inconclusive', true],
+    ['auth-rejected', false],
+  ] as const)('tries the new key at once; answer %s leaves it on: %s (#1007)', async (answer, stays) => {
+    h.probe = answer
+    await runner.startYearKey(null)
+    h.screen = success()
+    await runner.loginStatus()
+    await vi.waitFor(() => expect(runner.yearKeyTestingSlots()).toEqual([]))
+    expect(h.probed).toEqual([TOKEN])
+    expect(keys.yearKeyInfo(keys.MAIN_SLOT)).toMatchObject({ enabled: stays, test: { result: answer } })
+    expect(keys.activeYearKeyFile(null) !== null).toBe(stays)
+    expect(h.logged.join('')).not.toContain(TOKEN)
   })
 
   it('throws away a key approved by another account', async () => {
@@ -213,7 +244,7 @@ describe('making a key from the page (#1004)', () => {
       expect(text).not.toContain(TOKEN)
       return { status, body: JSON.parse(text) }
     }
-    expect((await call('GET', '/api/accounts/claude')).body.yearKeys).toMatchObject([{ slot: keys.MAIN_SLOT, enabled: false }])
+    expect((await call('GET', '/api/accounts/claude')).body.yearKeys).toMatchObject([{ slot: keys.MAIN_SLOT, enabled: true }])
     expect((await call('GET', '/api/accounts/claude/year-key/preview?planId=')).body.ok).toBe(true)
     expect((await call('POST', '/api/accounts/claude/year-key/enabled', { planId: '', enabled: true })).status).toBe(200)
     expect(keys.activeYearKeyFile(null)).not.toBeNull()
@@ -278,5 +309,65 @@ describe('the Accounts page row', () => {
     const html = render([{ ...key, state: 'expired' }])
     expect(buttons(html)).toEqual(['test', 'renew', 'remove'])
     expect(html).toContain('yearkey.pill_expired')
+  })
+})
+
+describe('a sign-in goes on to the yearly key (#1007)', () => {
+  const app = readFileSync(join(root, 'web', 'app.js'), 'utf8')
+  const fn = (name: string) => {
+    const m = new RegExp(`^(async )?function ${name}\\b[\\s\\S]*?^}\\n`, 'm').exec(app)
+    if (!m) throw new Error(`no ${name}`)
+    return m[0]
+  }
+  const build = (stored: unknown[], starts = true) => {
+    const log: string[] = []
+    const api = new Function('log', 'stored', 'starts', `
+      const _claudeYearKeys = stored
+      let _claudeYearAfter = null
+      let _claudeYearStarting = false
+      const t = (k) => k
+      const showToast = () => {}
+      const _accYearKeyStart = async (slot, who, host, afterLogin) => { log.push('key ' + slot + ' ' + afterLogin); return starts }
+      ${fn('_accYearKeyRunAfter')}
+      ${fn('_accYearKeyAfterLogin')}
+      return { after: _accYearKeyAfterLogin, run: _accYearKeyRunAfter }
+    `)(log, stored, starts) as {
+      after: (slot: string, who: string, host: null, then: (() => void) | null) => Promise<boolean>
+      run: () => void
+    }
+    return { log, ...api }
+  }
+
+  it('starts it when there is no key or only an expired one, and holds the follow-up until it ends', async () => {
+    for (const stored of [[], [{ slot: 'a', state: 'expired', enabled: true }]]) {
+      const p = build(stored)
+      expect(await p.after('a', 'A', null, () => p.log.push('restart'))).toBe(true)
+      expect(p.log).toEqual(['key a true'])
+      p.run()
+      p.run()
+      expect(p.log).toEqual(['key a true', 'restart'])
+    }
+  })
+
+  it('leaves a usable key alone, also one the owner switched off', async () => {
+    for (const enabled of [true, false]) {
+      const p = build([{ slot: 'a', state: 'ok', enabled }])
+      expect(await p.after('a', 'A', null, () => p.log.push('restart'))).toBe(false)
+      expect(p.log).toEqual([])
+    }
+  })
+
+  it('does not swallow the follow-up when the key step cannot start', async () => {
+    const p = build([], false)
+    expect(await p.after('a', 'A', null, () => p.log.push('restart'))).toBe(false)
+    p.run()
+    expect(p.log).toEqual(['key a true'])
+  })
+
+  it('every sign-in success path calls it, and the box works outside the Accounts page', () => {
+    expect(fn('_claudeAuthTick').match(/_accYearKeyAfterLogin\(/g)).toHaveLength(2)
+    expect(app.match(/await _accYearKeyAfterLogin\(/g)).toHaveLength(3)
+    expect(fn('_claudeAuthStartFlow')).toContain('_claudeAuthWireFlowBox()')
+    expect(fn('renderWizardStep')).toContain('_claudeAuthReturnFlowHome()')
   })
 })

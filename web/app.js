@@ -21133,6 +21133,10 @@ function _claudeAuthOpenAutoTab(payload) {
 
 async function _claudeAuthStartFlow(payload, host, endpoint) {
   _claudeYearFlow = null
+  // A key step that another flow interrupts must not swallow its follow-up.
+  _accYearKeyRunAfter()
+  _claudeAuthWireFlowBox()
+  _claudeAuthHost = host || null
   _claudeAuthMoveFlowTo(host || null)
   // Ugyanaz a hibaosztaly, mint a Google-jovahagyasnal: a horgony megtartja az
   // ELOZO folyamat linkjet, es a doboz elobb jelenik meg, mint a friss link.
@@ -21205,6 +21209,8 @@ async function _claudeAuthLogout(planId, who) {
 let _claudeYearKeys = []
 // Set while THIS page waits for a key it asked for: { slot, who, oldAt, misses }.
 let _claudeYearFlow = null
+// Where the current sign-in box was opened (an agent card, the wizard); null = its own place.
+let _claudeAuthHost = null
 // The end of the latest key flow the server has told us about. It is repeated on
 // every poll, so a new flow must not mistake it for its own.
 let _claudeYearResultAt = 0
@@ -21280,17 +21286,72 @@ async function _accYearKeyPost(action, body) {
   } catch (err) { showToast(String(err.message || err), 10000, true); return null }
 }
 
+async function _accYearKeyStart(slot, who, host, afterLogin) {
+  const planId = slot === '__main__' ? '' : slot
+  const oldAt = _claudeYearResultAt
+  // Opened inside a click, or the browser's popup blocker refuses it -- then the
+  // button in the box is the way.
+  const tab = _claudeAuthOpenAutoTab({ planId: slot })
+  const started = await _claudeAuthStartFlow({ planId }, host || null, '/api/accounts/claude/year-key/create')
+  // Set after the start: the flow function clears it for every new flow.
+  if (started) _claudeYearFlow = { slot, who, oldAt, misses: 0, afterLogin: !!afterLogin }
+  else if (tab) { try { tab.close() } catch { /* already closed */ } }
+  return started
+}
+
+// #1007: every account runs on its yearly key by default, so a good sign-in
+// goes straight on to the key approval when the account has no usable key. A key
+// the owner switched off stays off. `then` is what the sign-in was for (e.g. an
+// agent restart); it runs after the key step, so the agent restarts once.
+let _claudeYearAfter = null
+// A slow, older poll answer must not start the same key step a second time.
+let _claudeYearStarting = false
+function _accYearKeyRunAfter() {
+  const then = _claudeYearAfter
+  _claudeYearAfter = null
+  if (then) then()
+}
+
+async function _accYearKeyAfterLogin(slot, who, host, then) {
+  if (!slot) return false
+  if (_claudeYearStarting) return true
+  const k = _claudeYearKeys.find(x => x.slot === slot)
+  if (k && k.state !== 'expired') return false
+  showToast(t('yearkey.after_login', { who }), 12000, true)
+  _claudeYearStarting = true
+  let started = false
+  try { started = await _accYearKeyStart(slot, who, host, true) } finally { _claudeYearStarting = false }
+  if (!started) return false
+  _claudeYearAfter = then || null
+  return true
+}
+
+/** Follow the server's try-out of a brand new key and say how it ended. */
+async function _accYearKeyWatchTest(slot, who) {
+  _claudeYearTesting.add(slot)
+  renderAccountsHub()
+  let state = null
+  // The try-out itself gives up after a minute; this only redraws the page.
+  for (let i = 0; i < 40; i++) {
+    await new Promise(r => setTimeout(r, 3000))
+    try { state = await (await fetch('/api/accounts/claude')).json() } catch { continue }
+    if (!(state.yearKeyTesting || []).includes(slot)) break
+  }
+  _claudeYearTesting.delete(slot)
+  if (state && Array.isArray(state.yearKeys)) _claudeYearKeys = state.yearKeys
+  const test = (_claudeYearKeys.find(x => x.slot === slot) || {}).test
+  if (test) {
+    const key = test.result === 'ok' ? 'yearkey.toast_test_ok' : test.result === 'auth-rejected' ? 'yearkey.new_rejected' : 'yearkey.new_unknown'
+    showToast(t(key, { who }), 10000, true)
+  }
+  renderAccountsHub()
+}
+
 async function _accYearKeyClick(act, slot, who) {
   const planId = slot === '__main__' ? '' : slot
   if (act === 'create' || act === 'renew') {
     if (act === 'renew' && !confirm(t('yearkey.renew_confirm', { who }))) return
-    const oldAt = _claudeYearResultAt
-    // Opened inside the click, or the browser's popup blocker would refuse it.
-    const tab = _claudeAuthOpenAutoTab({ planId: slot })
-    const started = await _claudeAuthStartFlow({ planId }, null, '/api/accounts/claude/year-key/create')
-    // Set after the start: the flow function clears it for every new flow.
-    if (started) _claudeYearFlow = { slot, who, oldAt, misses: 0 }
-    else if (tab) { try { tab.close() } catch { /* already closed */ } }
+    await _accYearKeyStart(slot, who, null, false)
     return
   }
   if (act === 'test') {
@@ -21333,10 +21394,11 @@ function _accYearKeyTick(s) {
   if (!finished && !(s.active && s.yearKeySlot === flow.slot) && ++flow.misses < 3) return
   if (!finished && s.active && s.yearKeySlot === flow.slot) {
     flow.misses = 0
+    const lead = flow.afterLogin ? t('yearkey.after_login', { who: flow.who }) + ' ' : ''
     const hint = s.expectedEmail ? ' ' + t('yearkey.expect_hint', { email: s.expectedEmail }) : ''
     if (s.phase === 'working') _claudeAuthSetState(t('yearkey.state_working'), null)
-    else if (s.phase === 'awaiting-code') _claudeAuthSetState(t(s.browserUrl ? 'claudeauth.state_awaiting_auto' : 'claudeauth.state_awaiting') + hint, null)
-    else _claudeAuthSetState(t('yearkey.state_starting') + hint, null)
+    else if (s.phase === 'awaiting-code') _claudeAuthSetState(lead + t(s.browserUrl ? 'claudeauth.state_awaiting_auto' : 'claudeauth.state_awaiting') + hint, null)
+    else _claudeAuthSetState(lead + t('yearkey.state_starting') + hint, null)
     return
   }
   _claudeYearFlow = null
@@ -21345,13 +21407,16 @@ function _accYearKeyTick(s) {
   document.getElementById('claudeAuthFlow').hidden = true
   _setConsentLink('claudeAuthLink', '')
   _claudeAuthSetState('', null)
-  if (finished && r.ok) showToast(t('yearkey.created', { who: flow.who }), { type: 'success', big: true })
-  else {
+  if (finished && r.ok) {
+    showToast(t('yearkey.created', { who: flow.who }), { type: 'success', big: true })
+    void _accYearKeyWatchTest(flow.slot, flow.who)
+  } else {
     const reason = finished ? r.reason : 'closed'
     showToast(t(YEAR_KEY_FAIL_TEXT[reason] || 'yearkey.fail_failed', {
       who: flow.who, expected: (r && r.expected) || '', actual: (r && r.actual) || '', detail: (r && r.detail) || '',
     }), { type: 'error', big: true })
   }
+  _accYearKeyRunAfter()
   renderAccountsHub()
 }
 
@@ -21881,7 +21946,15 @@ async function _claudeAuthTick() {
     // Enelkul a Beallitasok fulon tovabbra is "Bejelentkezes" allna egy mar
     // bejelentkezett fiokon.
     reloadAccountsAndRedraw()
-    if (_claudeAuthOnDone) { const cb = _claudeAuthOnDone; _claudeAuthOnDone = null; cb(s) }
+    const cb = _claudeAuthOnDone
+    _claudeAuthOnDone = null
+    const follow = cb ? () => cb(s) : null
+    if (_claudeAuthDoneOk(s)) {
+      const slot = s.isDefault ? '__main__' : s.planId
+      const who = s.label || (s.isDefault ? t('claudeauth.row_default') : slot)
+      if (await _accYearKeyAfterLogin(slot, who, _claudeAuthHost, follow)) return
+    }
+    if (follow) follow()
     return
   }
   if (!s.active) {
@@ -21917,6 +21990,8 @@ async function _claudeAuthTick() {
         // default sor `label`-je a listaban is '' (claude-auth-runner.ts
         // listAccounts: `label: r.isDefault ? '' : ...`).
         showToast(t('claudeauth.done_back', { label: target.label || (target.isDefault ? t('claudeauth.row_default') : '') }), 8000, true)
+        await _accYearKeyAfterLogin(target.isDefault ? '__main__' : target.id,
+          target.label || (target.isDefault ? t('claudeauth.row_default') : target.id), _claudeAuthHost, null)
       } else {
         // Boss, 2026-08-30: "amikor bejelentkeztem a jo email cimmel akkor meg
         // nem sikerult a bejelentkezes" -- a rossz cimnel kapott figyelmeztetest,
@@ -21944,6 +22019,48 @@ async function _claudeAuthTick() {
   else if (s.phase === 'awaiting-code') _claudeAuthSetState(t(autoUrl ? 'claudeauth.state_awaiting_auto' : 'claudeauth.state_awaiting') + _expectHint, null)
   else if (s.phase === 'working') _claudeAuthSetState(t('claudeauth.state_working'), null)
   else if (s.phase === 'failed') _claudeAuthSetState(s.error || t('claudeauth.state_failed'), 'bad')
+}
+
+/** The code field, copy and cancel of the sign-in box. The box can be shown on
+ *  an agent card or in the first-run wizard before the Accounts page was ever
+ *  opened, so every flow start calls this; it wires once. */
+function _claudeAuthWireFlowBox() {
+  const box = document.getElementById('claudeAuthFlow')
+  if (!box || box.dataset.wired === '1') return
+  box.dataset.wired = '1'
+  document.getElementById('claudeAuthCopyBtn').addEventListener('click', () => {
+    const url = document.getElementById('claudeAuthLink').dataset.url
+    if (!url) return
+    navigator.clipboard?.writeText(url)
+    showToast(t('claudeauth.copied'), 3000, true)
+  })
+
+  document.getElementById('claudeAuthCodeBtn').addEventListener('click', async () => {
+    const input = document.getElementById('claudeAuthCode')
+    const code = input.value.trim()
+    if (!code) return
+    _claudeAuthSetState(t('claudeauth.state_working'), null)
+    try {
+      const res = await fetch('/api/accounts/claude/login/code', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      })
+      const data = await res.json()
+      if (!data.ok) { _claudeAuthSetState(data.error || t('common.error_save'), 'bad'); return }
+      input.value = ''
+    } catch (err) { _claudeAuthSetState(String(err.message || err), 'bad') }
+  })
+
+  document.getElementById('claudeAuthCancelBtn').addEventListener('click', async () => {
+    _claudeAuthStopPoll()
+    _claudeYearFlow = null
+    try { await fetch('/api/accounts/claude/login/cancel', { method: 'POST' }) } catch { /* ignore */ }
+    document.getElementById('claudeAuthFlow').hidden = true
+    _claudeAuthSetState('', null)
+    _claudeAuthTick()
+    // Skipping the key step still finishes what the sign-in was for.
+    _accYearKeyRunAfter()
+  })
 }
 
 async function renderClaudeAccountPanel(keyServices) {
@@ -22004,37 +22121,7 @@ async function renderClaudeAccountPanel(keyServices) {
     } catch (err) { showToast(`${t('common.error_save')}: ${err.message}`) }
   })
 
-  document.getElementById('claudeAuthCopyBtn').addEventListener('click', () => {
-    const url = document.getElementById('claudeAuthLink').dataset.url
-    if (!url) return
-    navigator.clipboard?.writeText(url)
-    showToast(t('claudeauth.copied'), 3000, true)
-  })
-
-  document.getElementById('claudeAuthCodeBtn').addEventListener('click', async () => {
-    const input = document.getElementById('claudeAuthCode')
-    const code = input.value.trim()
-    if (!code) return
-    _claudeAuthSetState(t('claudeauth.state_working'), null)
-    try {
-      const res = await fetch('/api/accounts/claude/login/code', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-      })
-      const data = await res.json()
-      if (!data.ok) { _claudeAuthSetState(data.error || t('common.error_save'), 'bad'); return }
-      input.value = ''
-    } catch (err) { _claudeAuthSetState(String(err.message || err), 'bad') }
-  })
-
-  document.getElementById('claudeAuthCancelBtn').addEventListener('click', async () => {
-    _claudeAuthStopPoll()
-    _claudeYearFlow = null
-    try { await fetch('/api/accounts/claude/login/cancel', { method: 'POST' }) } catch { /* ignore */ }
-    document.getElementById('claudeAuthFlow').hidden = true
-    _claudeAuthSetState('', null)
-    _claudeAuthTick()
-  })
+  _claudeAuthWireFlowBox()
 
   _claudeAuthTick()
 }
@@ -29668,6 +29755,9 @@ async function _wizClaudeTick() {
       _wizClaudeSet('wizClaudeState', `<span style="color:#f59e0b">${escapeHtml(t('wizclaude.done_no_restart'))}</span>`)
     }
     renderOverviewConnections()
+    _claudeYearKeys = Array.isArray(s.yearKeys) ? s.yearKeys : []
+    if (s.yearKeyResult) _claudeYearResultAt = s.yearKeyResult.at
+    await _accYearKeyAfterLogin('__main__', who || t('claudeauth.row_default'), document.getElementById('wizClaudeBox'), null)
     return
   }
   // A "kesz" uzenetet semmi nem irja felul. Ez a lepes vege.
@@ -30025,6 +30115,9 @@ function wireWizardVoiceInstall() {
 // where to go, what to type. That is the difference between a wizard and a
 // settings list with a wizard label on top of it.
 function renderWizardStep(host) {
+  // The sign-in box may be sitting inside this step: bring it home before the
+  // step is redrawn, or it leaves the page together with it.
+  _claudeAuthReturnFlowHome()
   const todo = (_wizardData.items || []).filter(i => !i.configured)
   if (_wizardStepIdx >= todo.length) return renderWizardDone(host)
 
