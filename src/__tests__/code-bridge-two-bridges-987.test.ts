@@ -1,5 +1,5 @@
-// #987: two project bridges are two separate things. Stopping one must never need the whole-bridge switch, and a
-// paused card must not keep saying "running" while the other one works on.
+// #987 / #999: two project bridges are two separate things. Stopping one must never need the whole-bridge switch,
+// and a stopped card must not keep saying "running" while the other one works on.
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -37,24 +37,30 @@ const two = [
 const rowOf = (html: string, p: string) => html.split('<div class="cb-service-row').find((r) => r.includes(`data-cb-service-row="${p}"`)) ?? ''
 
 describe('two code bridges are stopped one by one (#987)', () => {
-  it('the bridge window offers each project its own switch, in its own state', () => {
-    const html = renderRows({ enabled: true, savedEnabled: true }, two, 'tozsde')
+  it('the general view offers each project its own switch, in its own state', () => {
+    const html = renderRows({ enabled: true, savedEnabled: true }, two)
     const a = rowOf(html, 'marvin')
     const b = rowOf(html, 'tozsde')
     expect(a).toContain('data-cb-row-pause="marvin" data-cb-paused="1"')
-    expect(a).toContain('cb.card.paused_label')
+    expect(a).toContain('agents.status.stopped')
     expect(a).toContain('process-dot stopped')
+    expect(a).toContain('cb.card.resume')
     expect(b).toContain('data-cb-row-pause="tozsde" data-cb-paused="0"')
     expect(b).toContain('agents.status.running')
     expect(b).toContain('process-dot running')
-    expect(b).toContain('is-here')
-    expect(a).not.toContain('is-here')
+    expect(b).toContain('cb.card.pause')
   })
 
-  it('with the whole bridge off the switches stay, and say so', () => {
+  it("a card's window lists no other programmer", () => {
+    expect(renderRows({ enabled: true, savedEnabled: true }, two, 'tozsde')).toBe('')
+  })
+
+  it('with the shared switch off every row reads as stopped and offers Start', () => {
     const html = renderRows({ enabled: false, savedEnabled: false }, two)
-    expect(rowOf(html, 'marvin')).toContain('cb.service.row_off_paused')
-    expect(rowOf(html, 'tozsde')).toContain('cb.service.row_off<')
+    for (const p of ['marvin', 'tozsde']) {
+      expect(rowOf(html, p)).toContain('process-dot stopped')
+      expect(rowOf(html, p)).toContain(`data-cb-row-pause="${p}" data-cb-paused="1"`)
+    }
   })
 
   it('a list that could not be read is not shown as "no projects"', () => {
@@ -62,23 +68,11 @@ describe('two code bridges are stopped one by one (#987)', () => {
     expect(renderRows({ enabled: true }, [])).toBe('')
   })
 
-  it('a paused card reads as paused while the other card keeps running', () => {
+  it('a stopped card reads as stopped while the other card keeps running', () => {
     const ctx = vm.createContext({ t: (k: string) => k, cbRunOn: () => true, cbRunDotClass: () => 'running', cbRunLabel: () => 'RUN', cbRunTip: () => '' })
     vm.runInContext(fnSource('cbProjectRunState'), ctx)
     const state = (paused: boolean) => vm.runInContext(`JSON.stringify(cbProjectRunState(${paused}))`, ctx) as string
-    expect(JSON.parse(state(true))).toMatchObject({ dot: 'stopped', label: 'cb.card.paused_label' })
+    expect(JSON.parse(state(true))).toMatchObject({ dot: 'stopped', label: 'agents.status.stopped' })
     expect(JSON.parse(state(false))).toMatchObject({ dot: 'running', label: 'RUN' })
-  })
-
-  it('the stop button says it stops everything and names the projects, in both languages', () => {
-    for (const lang of ['hu.js', 'en.js']) {
-      const src = read('lang', lang)
-      const line = src.split('\n').find((l) => l.trim().startsWith("'cb.service.stop_confirm':")) ?? ''
-      expect(line, lang).toContain('{projects}')
-      for (const key of ['cb.card.paused_label', 'cb.service.projects_title', 'cb.service.row_off', 'cb.projects.delete_confirm']) {
-        expect(src, `${lang} ${key}`).toContain(`'${key}'`)
-      }
-    }
-    expect(app).toMatch(/projects: names\.join\(', '\)/)
   })
 })

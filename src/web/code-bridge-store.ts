@@ -2213,11 +2213,13 @@ export function requestStopCodeTask(id: string, now = Date.now()): boolean {
  * page lie about work that is still happening. Only rows nothing is waiting on
  * are removed.
  */
-export function clearFinishedCodeTasks(): number {
+export function clearFinishedCodeTasks(project?: string): number {
   ensureTables()
+  // #999: `project` limits it to one programmer; an empty or unknown name must never widen to "everything".
+  const only = project === undefined ? null : normalizeAlias(project)
   const info = getDb()
-    .prepare(`DELETE FROM code_tasks WHERE status IN ('done', 'error', 'cancelled')`)
-    .run()
+    .prepare(`DELETE FROM code_tasks WHERE status IN ('done', 'error', 'cancelled') AND (? IS NULL OR project = ?)`)
+    .run(only, only)
   return info.changes ?? 0
 }
 
