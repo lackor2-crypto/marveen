@@ -12,6 +12,7 @@
 //
 // Minden hiba `{ error: <kod>, message: <emberi mondat> }` alaku, a keres
 // nyelven. A streamben ugyanez `event: notice` / `event: error` sorkent jon.
+import { yearKeyProcessEnv } from '../claude-year-key.js'
 import { recordTaskFromChat } from '../../workbench-item-context.js'
 import { privacyState } from '../../workbench-privacy.js'
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -643,6 +644,7 @@ function liveSpecFor(key: string, projectFolder: string | null, account: string 
   if (!configDir) return null
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: configDir, MARVEEN_WORKBENCH_LIVE: '1' }
   for (const k of LIVE_STRIPPED_ENV) delete env[k]
+  Object.assign(env, yearKeyProcessEnv(configDir))
   return {
     key,
     bin,

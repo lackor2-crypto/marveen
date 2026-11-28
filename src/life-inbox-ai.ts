@@ -19,6 +19,7 @@
 // Every answer is VALIDATED here: owner ids, folders and dates the model
 // invents are dropped, a new folder can only be created inside a person's own
 // folder, and nothing is moved -- the user still confirms every placement.
+import { activeYearKeyFile, yearKeyProcessEnv } from './web/claude-year-key.js'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -109,7 +110,7 @@ export function listClaudeAccountCandidates(): ClaudeAccount[] {
   for (const agent of [MAIN_AGENT_ID, ...listAgentNames()]) {
     try {
       const dir = resolveAgentConfigDir(agent).configDir || join(homedir(), '.claude')
-      if (!existsSync(join(dir, '.credentials.json'))) continue
+      if (!existsSync(join(dir, '.credentials.json')) && !activeYearKeyFile(dir)) continue
       const snap = readRateLimitSnapshot(agent)
       out.push({
         agent, configDir: dir, model: readAgentModel(agent),
@@ -150,6 +151,7 @@ const realClaudeRunner: ClaudeRunner = (system, prompt, account) => {
   const cwd = mkdtempSync(join(tmpdir(), 'marveen-inbox-ai-'))
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: account.configDir }
   for (const k of STRIPPED_ENV) delete env[k]
+  Object.assign(env, yearKeyProcessEnv(account.configDir))
   const args = [
     '-p', '--model', 'opus', '--fallback-model', 'sonnet',
     '--tools', '', '--setting-sources', 'project', '--no-session-persistence',

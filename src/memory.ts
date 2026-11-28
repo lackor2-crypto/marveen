@@ -1,3 +1,4 @@
+import { yearKeyProcessEnv } from './web/claude-year-key.js'
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
@@ -220,6 +221,7 @@ ${memoryLines}`
     const digestConfigDir = ensureDigestConfigDir()
     const { text } = await runAgent(prompt, undefined, undefined, false, digestCwd, {
       CLAUDE_CONFIG_DIR: digestConfigDir,
+      ...yearKeyProcessEnv(null),
     })
     if (!text) return null
 

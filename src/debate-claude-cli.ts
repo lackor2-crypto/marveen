@@ -8,6 +8,7 @@
 //   anything else       a local Ollama model
 // An old `anthropic/...` spec still goes to the subscription first and falls back to OpenRouter.
 
+import { yearKeyProcessEnv } from './web/claude-year-key.js'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -114,6 +115,7 @@ const realRunner: CliRunner = (call) => {
   for (const k of STRIPPED_ENV) delete env[k]
   if (call.account) env.CLAUDE_CONFIG_DIR = call.account.configDir
   else env.CLAUDE_CONFIG_DIR = join(cwd, '.claude')
+  if (call.account) Object.assign(env, yearKeyProcessEnv(call.account.configDir))
   Object.assign(env, call.env || {})
   const args = ['-p', '--model', call.model, '--tools', '', '--setting-sources', 'project', '--no-session-persistence', '--output-format', 'json', '--system-prompt', call.system]
   return new Promise((resolve) => {

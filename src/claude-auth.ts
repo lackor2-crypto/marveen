@@ -181,6 +181,19 @@ export function readLoginPane(pane: string, codeSubmitted: boolean): LoginPaneSt
   return { phase: 'starting', url, error: null }
 }
 
+/**
+ * The one-year key `claude setup-token` prints when it succeeds (#1004).
+ *
+ * Only a token that stands between the CLI's own heading and its "store it"
+ * sentence counts: a line the terminal broke in two would otherwise be saved as
+ * a truncated key that fails much later, far from here. The value is a secret:
+ * the caller stores it and must never log or return it.
+ */
+export function readSetupToken(pane: string): string | null {
+  const m = /OAuth token \(valid for[^)]*\):?\s+(sk-ant-oat01-[A-Za-z0-9_-]{20,})\s+Store this token securely/.exec(plainPane(pane))
+  return m ? m[1] : null
+}
+
 /** What `claude auth status --json` tells us, reduced to what the page shows. */
 export interface AuthIdentity {
   loggedIn: boolean

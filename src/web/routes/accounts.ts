@@ -11,12 +11,14 @@ import { join } from 'node:path'
 import { PROJECT_ROOT, TELEGRAM_BOT_TOKEN } from '../../config.js'
 import { getSecret, listSecrets, vaultFileState } from '../vault.js'
 import { json, readBody } from '../http-helpers.js'
-import { startLogin, loginStatus, submitCode, cancelLogin, machineIdentityAsync, logoutAccount, invalidateAccountCache, listAccountsAsync, identityAuditAsync } from '../claude-auth-runner.js'
+import { startLogin, loginStatus, submitCode, cancelLogin, machineIdentityAsync, logoutAccount, invalidateAccountCache, listAccountsAsync, identityAuditAsync, startYearKey, claudeBinPath } from '../claude-auth-runner.js'
+import { MAIN_SLOT, isValidSlot, listYearKeys, readYearKey, recordYearKeyTest, removeYearKey, setYearKeyEnabled, slotForConfigDir, yearKeyInfo } from '../claude-year-key.js'
+import { liveProbeAuth } from '../claude-credentials-guard.js'
 import { resolveMainAgentConfigDir } from '../agent-config.js'
 import { pinExpectedEmail } from '../claude-plans.js'
 import { pinMainExpectedEmail } from '../main-account-identity.js'
 import { hardRestartMarveenChannels } from '../channel-monitor.js'
-import { defaultLoginDependents, unaffectedByDefaultLogin, agentsUsingLogin } from '../default-login-dependents.js'
+import { defaultLoginDependents, unaffectedByDefaultLogin, agentsUsingLogin, agentsWithLogin } from '../default-login-dependents.js'
 import { gitAccountsWithToken } from '../../git-accounts.js'
 import { keyServiceImpact, KEY_SERVICE_CATALOG } from '../key-service-dependents.js'
 import { keyServiceView, nextSlotId } from '../key-service-slots.js'
@@ -76,6 +78,8 @@ export async function tryHandleAccounts(ctx: RouteContext): Promise<boolean> {
       unaffected: unaffectedByDefaultLogin().length,
       identityCollisions: audit.collisions,
       identityBlind: audit.blind,
+      // #1004: dates and switches only, never the keys themselves.
+      yearKeys: listYearKeys(),
     })
     return true
   }
@@ -208,6 +212,55 @@ export async function tryHandleAccounts(ctx: RouteContext): Promise<boolean> {
   if (path === '/api/accounts/claude/login/cancel' && method === 'POST') {
     await cancelLogin()
     json(res, { ok: true })
+    return true
+  }
+
+  // --- ONE-YEAR KEY per account (#1004) -------------------------------------
+  // No route here ever returns or logs a key. `planId` '' = the default account.
+  if (path.startsWith('/api/accounts/claude/year-key/')) {
+    const action = path.slice('/api/accounts/claude/year-key/'.length)
+    let body: { planId?: unknown; enabled?: unknown } = {}
+    if (method === 'POST') {
+      try { body = JSON.parse((await readBody(req)).toString() || '{}') } catch { /* defaults */ }
+    }
+    const raw = method === 'POST' ? body.planId : ctx.url.searchParams.get('planId')
+    const planId = typeof raw === 'string' && raw.trim() !== '' && raw.trim() !== MAIN_SLOT ? raw.trim() : null
+    const slot = planId ?? MAIN_SLOT
+    const missing = () => json(res, { ok: false, errorKey: 'claudeauth.yk_err_no_key', error: 'Ehhez a fiókhoz nincs éves kulcs. Frissítsd az oldalt.' }, 404)
+    if (!isValidSlot(slot)) { json(res, { ok: false, errorKey: 'claudeauth.yk_err_no_account', error: 'Ezt a fiókot nem találom a listában.' }, 400); return true }
+
+    if (action === 'preview' && method === 'GET') {
+      json(res, { ok: true, key: yearKeyInfo(slot), agents: agentsWithLogin(dir => slotForConfigDir(dir) === slot) })
+      return true
+    }
+    if (action === 'create' && method === 'POST') {
+      const r = await startYearKey(planId)
+      json(res, r.ok ? { ok: true } : { ok: false, error: r.error, errorKey: r.errorKey }, r.ok ? 200 : 400)
+      return true
+    }
+    if (action === 'test' && method === 'POST') {
+      const token = readYearKey(slot)
+      if (!token) { missing(); return true }
+      const result = await liveProbeAuth({ CLAUDE_CODE_OAUTH_TOKEN: token }, claudeBinPath())
+      recordYearKeyTest(slot, result)
+      json(res, { ok: true, result })
+      return true
+    }
+    if (action === 'enabled' && method === 'POST') {
+      if (typeof body.enabled !== 'boolean') { json(res, { ok: false, error: 'enabled required' }, 400); return true }
+      if (body.enabled && !readYearKey(slot)) { missing(); return true }
+      if (!setYearKeyEnabled(slot, body.enabled)) { missing(); return true }
+      invalidateAccountCache()
+      json(res, { ok: true, enabled: body.enabled })
+      return true
+    }
+    if (action === 'remove' && method === 'POST') {
+      if (!removeYearKey(slot)) { missing(); return true }
+      invalidateAccountCache()
+      json(res, { ok: true })
+      return true
+    }
+    json(res, { ok: false, error: 'unknown action' }, 404)
     return true
   }
 

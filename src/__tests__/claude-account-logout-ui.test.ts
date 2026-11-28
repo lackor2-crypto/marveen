@@ -44,13 +44,15 @@ function extractFn(src: string, name: string): string {
 
 const usedKeys: string[] = []
 const render = new Function(
-  't', 'escapeHtml', 'escapeAttr', '_accHubPart',
+  't', 'escapeHtml', 'escapeAttr', '_accHubPart', '_accYearKeyHtml',
   `${extractFn(app, '_accHubClaudePart')}\nreturn _accHubClaudePart`,
 )(
   (k: string) => { usedKeys.push(k); return `«${k}»` },
   (v: string) => String(v),
   (v: string) => String(v),
   (_k: string, body: string) => body,
+  // The one-year key row under each account (#1004) has its own test.
+  () => '',
 ) as (rows: unknown[]) => string
 
 const loggedIn = (id: string | null, isDefault = false) => ({

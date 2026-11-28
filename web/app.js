@@ -21131,7 +21131,8 @@ function _claudeAuthOpenAutoTab(payload) {
   return tab
 }
 
-async function _claudeAuthStartFlow(payload, host) {
+async function _claudeAuthStartFlow(payload, host, endpoint) {
+  _claudeYearFlow = null
   _claudeAuthMoveFlowTo(host || null)
   // Ugyanaz a hibaosztaly, mint a Google-jovahagyasnal: a horgony megtartja az
   // ELOZO folyamat linkjet, es a doboz elobb jelenik meg, mint a friss link.
@@ -21148,7 +21149,7 @@ async function _claudeAuthStartFlow(payload, host) {
   }
   _claudeAuthSetState(t('claudeauth.state_starting'), null)
   try {
-    const res = await fetch('/api/accounts/claude/login', {
+    const res = await fetch(endpoint || '/api/accounts/claude/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     })
@@ -21199,6 +21200,161 @@ async function _claudeAuthLogout(planId, who) {
   if (document.getElementById('claudeAccountPanel')) _claudeAuthTick()
 }
 
+// --- One-year key per account (#1004) --------------------------------------
+// The server only ever sends dates and switches; a key never reaches the page.
+let _claudeYearKeys = []
+// Set while THIS page waits for a key it asked for: { slot, who, oldAt, misses }.
+let _claudeYearFlow = null
+// The end of the latest key flow the server has told us about. It is repeated on
+// every poll, so a new flow must not mistake it for its own.
+let _claudeYearResultAt = 0
+const YEAR_KEY_FAIL_TEXT = {
+  other_account: 'yearkey.fail_other_account',
+  timeout: 'yearkey.fail_timeout',
+  closed: 'yearkey.fail_closed',
+  failed: 'yearkey.fail_failed',
+  not_saved: 'yearkey.fail_not_saved',
+}
+// Slots whose test call is running, so a redraw keeps the button disabled.
+const _claudeYearTesting = new Set()
+
+function _accYearKeyDate(ms) {
+  return new Date(ms).toLocaleDateString(window._lang === 'en' ? 'en-GB' : 'hu-HU')
+}
+
+function _accYearKeyHtml(a, who) {
+  const slot = a.isDefault ? '__main__' : (a.id || '')
+  const k = _claudeYearKeys.find(x => x.slot === slot)
+  const data = `data-slot="${escapeAttr(slot)}" data-who="${escapeAttr(who)}"`
+  const button = (act, label, extra) => `<button type="button" class="btn-secondary btn-compact acc-yk" data-yk="${act}" ${data}${extra || ''}>${escapeHtml(t(label))}</button>`
+  if (!k) {
+    return `<div class="conn-row acc-yk-row">
+      <div class="conn-row-main"><span class="conn-row-sub">${escapeHtml(t('yearkey.none'))}</span></div>
+      <div class="conn-row-actions">${button('create', 'yearkey.create')}</div>
+    </div>`
+  }
+  const expired = k.state === 'expired'
+  const pill = expired
+    ? `<span class="conn-pill conn-pill-bad">${escapeHtml(t('yearkey.pill_expired'))}</span>`
+    : k.enabled
+      ? `<span class="conn-pill conn-pill-ok">${escapeHtml(t('yearkey.pill_on'))}</span>`
+      : `<span class="conn-pill conn-pill-neutral">${escapeHtml(t('yearkey.pill_off'))}</span>`
+  const date = _accYearKeyDate(k.expiresAt)
+  const until = expired ? t('yearkey.expired_on', { date }) : t('yearkey.expires_on', { date, days: k.daysLeft })
+  const notes = []
+  if (k.state === 'soon') notes.push(`<span class="conn-note conn-note-bad">${escapeHtml(t('yearkey.soon'))}</span>`)
+  if (k.test) {
+    const key = k.test.result === 'ok' ? 'yearkey.test_ok' : k.test.result === 'auth-rejected' ? 'yearkey.test_rejected' : 'yearkey.test_unknown'
+    notes.push(`<span class="conn-note${k.test.result === 'ok' ? '' : ' conn-note-bad'}">${escapeHtml(t(key, { date: _accYearKeyDate(k.test.at) }))}</span>`)
+  } else {
+    notes.push(`<span class="conn-note">${escapeHtml(t('yearkey.test_never'))}</span>`)
+  }
+  if (!k.approvedEmail) notes.push(`<span class="conn-note">${escapeHtml(t('yearkey.owner_unknown'))}</span>`)
+  const testing = _claudeYearTesting.has(slot)
+  const buttons = [
+    button('test', testing ? 'yearkey.testing' : 'yearkey.test', testing ? ' disabled' : ''),
+    k.enabled ? button('off', 'yearkey.switch_off') : (expired ? '' : button('on', 'yearkey.switch_on')),
+    button('renew', 'yearkey.renew'),
+    button('remove', 'yearkey.remove'),
+  ].join('')
+  return `<div class="conn-row acc-yk-row">
+    <div class="conn-row-main">
+      <span class="conn-row-name">${escapeHtml(t('yearkey.name'))}</span>
+      ${pill}
+      <span class="conn-row-sub">${escapeHtml(until)}</span>
+    </div>
+    <div class="conn-row-chips">${notes.join('')}</div>
+    <div class="conn-row-actions">${buttons}</div>
+  </div>`
+}
+
+async function _accYearKeyPost(action, body) {
+  try {
+    const res = await fetch('/api/accounts/claude/year-key/' + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const data = await res.json()
+    if (!data.ok) { showToast(_claudeAuthErrorText(data), 10000, true); return null }
+    return data
+  } catch (err) { showToast(String(err.message || err), 10000, true); return null }
+}
+
+async function _accYearKeyClick(act, slot, who) {
+  const planId = slot === '__main__' ? '' : slot
+  if (act === 'create' || act === 'renew') {
+    if (act === 'renew' && !confirm(t('yearkey.renew_confirm', { who }))) return
+    const oldAt = _claudeYearResultAt
+    // Opened inside the click, or the browser's popup blocker would refuse it.
+    const tab = _claudeAuthOpenAutoTab({ planId: slot })
+    const started = await _claudeAuthStartFlow({ planId }, null, '/api/accounts/claude/year-key/create')
+    // Set after the start: the flow function clears it for every new flow.
+    if (started) _claudeYearFlow = { slot, who, oldAt, misses: 0 }
+    else if (tab) { try { tab.close() } catch { /* already closed */ } }
+    return
+  }
+  if (act === 'test') {
+    _claudeYearTesting.add(slot)
+    renderAccountsHub()
+    const data = await _accYearKeyPost('test', { planId })
+    _claudeYearTesting.delete(slot)
+    if (data) {
+      const key = data.result === 'ok' ? 'yearkey.toast_test_ok' : data.result === 'auth-rejected' ? 'yearkey.toast_test_rejected' : 'yearkey.toast_test_unknown'
+      showToast(t(key, { who }), 10000, data.result !== 'ok')
+    }
+  } else {
+    // Name who is affected before anything changes -- asked from the server.
+    let preview = null
+    try {
+      const res = await fetch('/api/accounts/claude/year-key/preview?planId=' + encodeURIComponent(planId))
+      preview = await res.json()
+    } catch { /* a failed preview must not silently become a change */ }
+    if (!preview || !preview.ok) { showToast(t('yearkey.preview_failed'), 8000, true); return }
+    const agents = (preview.agents || []).join(', ') || t('yearkey.no_agents')
+    const question = act === 'on' ? 'yearkey.on_confirm' : act === 'off' ? 'yearkey.off_confirm' : 'yearkey.remove_confirm'
+    if (!confirm(t(question, { who, agents }))) return
+    const data = act === 'remove'
+      ? await _accYearKeyPost('remove', { planId })
+      : await _accYearKeyPost('enabled', { planId, enabled: act === 'on' })
+    if (data) showToast(t(act === 'on' ? 'yearkey.done_on' : act === 'off' ? 'yearkey.done_off' : 'yearkey.done_removed', { who }), 10000, true)
+  }
+  await _claudeAuthTick()
+  renderAccountsHub()
+}
+
+/** One poll while a key is being made. Returns nothing the login branches use:
+ *  a key flow must never be reported as a sign-in. */
+function _accYearKeyTick(s) {
+  const flow = _claudeYearFlow
+  const r = s.yearKeyResult
+  const finished = r && r.slot === flow.slot && r.at !== flow.oldAt
+  // One answer that was already on its way before the start must not end the
+  // flow: only repeated silence counts as "it stopped".
+  if (!finished && !(s.active && s.yearKeySlot === flow.slot) && ++flow.misses < 3) return
+  if (!finished && s.active && s.yearKeySlot === flow.slot) {
+    flow.misses = 0
+    const hint = s.expectedEmail ? ' ' + t('yearkey.expect_hint', { email: s.expectedEmail }) : ''
+    if (s.phase === 'working') _claudeAuthSetState(t('yearkey.state_working'), null)
+    else if (s.phase === 'awaiting-code') _claudeAuthSetState(t(s.browserUrl ? 'claudeauth.state_awaiting_auto' : 'claudeauth.state_awaiting') + hint, null)
+    else _claudeAuthSetState(t('yearkey.state_starting') + hint, null)
+    return
+  }
+  _claudeYearFlow = null
+  _claudeAuthPendingTab = null
+  _claudeAuthStopPoll()
+  document.getElementById('claudeAuthFlow').hidden = true
+  _setConsentLink('claudeAuthLink', '')
+  _claudeAuthSetState('', null)
+  if (finished && r.ok) showToast(t('yearkey.created', { who: flow.who }), { type: 'success', big: true })
+  else {
+    const reason = finished ? r.reason : 'closed'
+    showToast(t(YEAR_KEY_FAIL_TEXT[reason] || 'yearkey.fail_failed', {
+      who: flow.who, expected: (r && r.expected) || '', actual: (r && r.actual) || '', detail: (r && r.detail) || '',
+    }), { type: 'error', big: true })
+  }
+  renderAccountsHub()
+}
+
 function _accHubClaudePart(rows) {
   const body = rows.map(a => {
     const id = a.identity || {}
@@ -21223,7 +21379,7 @@ function _accHubClaudePart(rows) {
         <span class="conn-row-sub">${who}</span>
       </div>
       <div class="conn-row-actions">${btn}</div>
-    </div>`
+    </div>` + _accYearKeyHtml(a, id.email || name)
   }).join('')
   return _accHubPart('acchub.part_claude', body)
 }
@@ -21532,6 +21688,8 @@ function renderAccountsHub() {
     el.dataset.wired = '1'
     el.addEventListener('click', (e) => {
       if (e.target.closest('[data-mega-measure],[data-mega-remove],[data-mega-upload]')) { _megaListClick(e); return }
+      const yk = e.target.closest('.acc-yk')
+      if (yk) { _accYearKeyClick(yk.dataset.yk, yk.dataset.slot || '', yk.dataset.who || ''); return }
       const out = e.target.closest('.acc-claude-logout')
       if (out) { _claudeAuthLogout(out.dataset.plan || '', out.dataset.who || ''); return }
       const back = e.target.closest('.acc-claude-relogin')
@@ -21648,6 +21806,8 @@ async function _claudeAuthTick() {
     const res = await fetch('/api/accounts/claude')
     s = await res.json()
   } catch { return }
+  _claudeYearKeys = Array.isArray(s.yearKeys) ? s.yearKeys : []
+  if (s.yearKeyResult && !_claudeYearFlow) _claudeYearResultAt = s.yearKeyResult.at
   _claudeAuthRenderList(s.accounts)
 
   // KET cim tartozik ugyanahhoz a bejelentkezeshez, es nem mindegy, melyiket
@@ -21680,6 +21840,8 @@ async function _claudeAuthTick() {
     _claudeAuthManualDecided = true
     manualBox.open = !autoUrl
   }
+
+  if (_claudeYearFlow) { _accYearKeyTick(s); return }
 
   if (s.done) {
     _claudeAuthStopPoll()
@@ -21867,6 +22029,7 @@ async function renderClaudeAccountPanel(keyServices) {
 
   document.getElementById('claudeAuthCancelBtn').addEventListener('click', async () => {
     _claudeAuthStopPoll()
+    _claudeYearFlow = null
     try { await fetch('/api/accounts/claude/login/cancel', { method: 'POST' }) } catch { /* ignore */ }
     document.getElementById('claudeAuthFlow').hidden = true
     _claudeAuthSetState('', null)

@@ -2554,7 +2554,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     try {
       // A config-konyvtar a TERVBOL jon -- ugyanaz a feloldo, mint az INDITOE.
       const configDir = resolveAgentConfigDir(name).configDir || null
-      const before = readCredentialFreshness(configDir)
+      const before = readCredentialFreshness(configDir, Date.now(), { loginFileOnly: true })
       const startedAt = Date.now()
 
       // A kod TITOK: sem a naplo, sem a valasz nem tartalmazhatja. Csak azt
@@ -2568,7 +2568,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       let after = before
       for (let i = 0; i < 20; i++) {
         await new Promise<void>(r => setTimeout(r, 1000))
-        after = readCredentialFreshness(configDir)
+        after = readCredentialFreshness(configDir, Date.now(), { loginFileOnly: true })
         if (written(after)) break
       }
 

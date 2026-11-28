@@ -17,6 +17,7 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { activeYearKeyFile, slotForConfigDir, yearKeyInfo } from './claude-year-key.js'
 
 export type CredentialVerdict =
   /** Van hitelesítés, és a lejárata a jövőben van. */
@@ -54,9 +55,20 @@ export interface CredentialFreshness {
 export function readCredentialFreshness(
   configDir: string | null,
   now = Date.now(),
+  /** `loginFileOnly`: judge the login file itself. For proving that a login just
+   *  submitted really wrote it, where a one-year key proves nothing. */
+  opts: { loginFileOnly?: boolean } = {},
 ): CredentialFreshness {
   if (!configDir) {
     return { verdict: 'unknown', detail: 'Nincs beallitott CLAUDE_CONFIG_DIR -- nem tudom, hol nezzem meg.' }
+  }
+  // #1004: with a switched-on one-year key the account authenticates with the
+  // key, whatever state the login file is in -- asking for a new login then
+  // would be a false alarm.
+  const yearSlot = !opts.loginFileOnly && activeYearKeyFile(configDir, now) ? slotForConfigDir(configDir) : null
+  const year = yearSlot ? yearKeyInfo(yearSlot, now) : null
+  if (year) {
+    return { verdict: 'valid', expiresAt: year.expiresAt, mtimeMs: year.createdAt, detail: 'Eves kulccsal hitelesit, az meg ervenyes.' }
   }
   const path = join(configDir, '.credentials.json')
   let raw: string

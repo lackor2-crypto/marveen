@@ -961,7 +961,18 @@ if [ -n "$_node_bin" ] && [ -f "$INSTALL_DIR/dist/web/agent-process.js" ]; then
       unset _guard_port _guard_http
     fi
   fi
-  unset _cfg_raw _cfg_line _cfg_mode _cfg_dir
+  # #1004: the account's switched-on one-year key, appended after the guards above
+  # so it never silences them. Only an explicit/rotated dir is an account of its
+  # own; shared and fleet-isolated launches belong to the default account.
+  _yk_dir=""
+  if [ -n "$_cfg_line" ] && [ -d "$_cfg_dir" ]; then
+    case "$_cfg_mode" in explicit|rotated) _yk_dir="$_cfg_dir" ;; esac
+  fi
+  if [ -f "$INSTALL_DIR/scripts/lib/year-key-env.sh" ]; then
+    . "$INSTALL_DIR/scripts/lib/year-key-env.sh"
+    CFG_ENV="${CFG_ENV}$(year_key_env "$INSTALL_DIR" "$_node_bin" --config-dir "$_yk_dir")"
+  fi
+  unset _cfg_raw _cfg_line _cfg_mode _cfg_dir _yk_dir
 fi
 unset _node_bin
 
