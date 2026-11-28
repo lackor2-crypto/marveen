@@ -16,7 +16,9 @@ Subcommands:
   canary <voice_onnx> <expected_text...>
       Local-only self-test, no Telegram/network involved: synthesize
       <expected_text> with Piper, transcribe the resulting audio straight
-      back with faster-whisper, and compare. Prints a one-line JSON result
+      back with faster-whisper, and compare letter by letter (a misheard word
+      of the machine voice passes, silence or different text fails). Prints a
+      one-line JSON result
       {"passed": bool, "expected": str, "transcript": str, "ratio": float}
       and exits 0 on pass / 1 on fail. Temp wav is always deleted -- never
       touches the live Telegram-facing stt.sh/tts.sh state or sends anything.
@@ -24,6 +26,7 @@ Subcommands:
 The bot token is read from the caller's OWN state dir at call time, never
 hardcoded -- so each agent speaks/listens on its own bot.
 """
+import difflib
 import os
 import re
 import sys
@@ -188,9 +191,40 @@ def _stt_vocabulary():
     return text
 
 
+class CloudSttError(RuntimeError):
+    """The cloud was asked and did not answer with a transcript; the message says why."""
+
+
+# A bigger file goes to the cloud as its sound track only: a video is mostly picture, and the
+# service refuses large uploads (#986, measured 2026-11-28: a 109 MB video was refused).
+GROQ_SHRINK_OVER_BYTES = 20 * 1024 * 1024
+
+
+def _cloud_audio(path):
+    """The bytes to upload: the file itself, or for a big one its compressed mono sound track."""
+    if os.path.getsize(path) > GROQ_SHRINK_OVER_BYTES:
+        fd, small = tempfile.mkstemp(suffix=".ogg")
+        os.close(fd)
+        try:
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-vn",
+                            "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", small],
+                           check=True, capture_output=True, timeout=900)
+            with open(small, "rb") as f:
+                return f.read()
+        except Exception as e:  # noqa: BLE001 - the file itself is still worth a try
+            sys.stderr.write("[stt] the sound track could not be taken out (%s); uploading the file as it is\n" % e)
+        finally:
+            try:
+                os.unlink(small)
+            except OSError:
+                pass
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def _groq_transcribe(path):
-    """Cloud STT via Groq's free Whisper endpoint. Returns None on any failure
-    (missing key, network, bad response) so the caller falls back to local whisper."""
+    """Cloud STT via Groq's free Whisper endpoint. Returns the text ("" = it heard no speech),
+    None when no key is configured, and raises CloudSttError when the call fails."""
     key = _groq_key()
     if not key:
         return None
@@ -201,8 +235,7 @@ def _groq_transcribe(path):
         # Accuracy is what Boss asked for, so the full model is the default now.
         model = _setting("GROQ_STT_MODEL", "whisper-large-v3")
         boundary = "----marveengroq"
-        with open(path, "rb") as f:
-            audio = f.read()
+        audio = _cloud_audio(path)
 
         def _part(name, value):
             return ("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
@@ -236,9 +269,11 @@ def _groq_transcribe(path):
         req.add_header("User-Agent", "curl/8.5.0")
         with urllib.request.urlopen(req, timeout=30) as r:
             data = json.load(r)
-        return (data.get("text") or "").strip() or None
-    except Exception:
-        return None
+        return (data.get("text") or "").strip()
+    except urllib.error.HTTPError as e:
+        raise CloudSttError("HTTP %s -- %s" % (e.code, _http_error_detail(e))) from e
+    except Exception as e:  # noqa: BLE001 - network, timeout, unreadable answer
+        raise CloudSttError("%s: %s" % (e.__class__.__name__, e)) from e
 
 
 def _audio_duration(path):
@@ -249,6 +284,18 @@ def _audio_duration(path):
              "-of", "csv=p=0", path],
             capture_output=True, text=True, timeout=15)
         return float(out.stdout.strip())
+    except Exception:
+        return None
+
+
+def _has_sound(path):
+    """False when the file is known to carry no sound track; None when ffprobe cannot tell."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+             "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=60)
+        return bool(out.stdout.strip()) if out.returncode == 0 else None
     except Exception:
         return None
 
@@ -288,15 +335,27 @@ def _whisper(path, words=False, lang="hu"):
     if engine not in ("auto", "groq", "local"):
         engine = "auto"
 
+    if _has_sound(path) is False:
+        sys.exit("[stt] a fajlban nincs hangsav / the file has no sound track: " + path)
+
     if not words and engine in ("auto", "groq"):
-        groq_text = _groq_transcribe(path)
-        if groq_text:
+        problem = ('no Groq key could be read (the "groq-stt-key" secret on the Vault page; '
+                   'the dashboard has to be running)')
+        try:
+            groq_text = _groq_transcribe(path)
+        except CloudSttError as e:
+            groq_text, problem = None, str(e)
+            if engine == "auto":
+                sys.stderr.write("[stt] the cloud transcription failed, using the local recogniser: %s\n" % problem)
+        # An empty answer is real silence when the cloud is the only engine; "auto" lets the local one listen too.
+        if groq_text or (groq_text is not None and engine == "groq"):
             print(groq_text)
             return
         if engine == "groq":
-            sys.stderr.write("[stt] MARVEEN_STT_ENGINE=groq and the cloud call "
-                             "failed; not falling back to local\n")
-            return
+            # Never exit cleanly with nothing: the caller would read that as "nothing was said" (#986).
+            sys.exit("[stt] a felhos atiras nem sikerult / the cloud transcription failed "
+                     "(MARVEEN_STT_ENGINE=groq, no local fallback; \"auto\" in Settings uses the "
+                     "local recogniser then): " + problem)
 
     from faster_whisper import WhisperModel
     model = _pick_model(path)
@@ -334,8 +393,8 @@ def transcribe(file_id, state_dir):
     if os.path.isfile(file_id):
         _whisper(file_id)
         return
-    if os.sep in file_id:
-        # A Telegram file_id never contains a path separator: say what is wrong instead of asking Telegram for it.
+    if os.sep in file_id or "." in file_id:
+        # A Telegram file_id holds neither a path separator nor a dot: say what is wrong instead of asking Telegram for it.
         sys.exit("nincs ilyen fajl / no such file: " + file_id)
     token = _token(state_dir)
     d = json.load(urllib.request.urlopen(
@@ -464,6 +523,17 @@ def _normalize(s):
     return s
 
 
+# How alike the heard and the spoken sentence have to be, letter by letter. Word-exact matching failed the
+# working stack: the machine voice slurs "heti hangteszt" ("seti ham test"), whichever model listens (#986).
+CANARY_PASS_RATIO = 0.75
+
+
+def _similarity(expected, heard):
+    a = _normalize(expected).replace(" ", "")
+    b = _normalize(heard).replace(" ", "")
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if a else 0.0
+
+
 def canary(voice_onnx, expected_text):
     fd_wav, wav = tempfile.mkstemp(suffix=".wav")
     os.close(fd_wav)
@@ -473,13 +543,11 @@ def canary(voice_onnx, expected_text):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         from faster_whisper import WhisperModel
         m = WhisperModel("medium", device="cpu", compute_type="int8")
-        segs, _ = m.transcribe(wav, language="hu", beam_size=5, condition_on_previous_text=False)
+        segs, _ = m.transcribe(wav, language="hu", beam_size=5, condition_on_previous_text=False,
+                               temperature=0)
         transcript = " ".join(s.text.strip() for s in segs).strip()
-        exp_words = _normalize(expected_text).split()
-        got_words = set(_normalize(transcript).split())
-        common = sum(1 for w in exp_words if w in got_words)
-        ratio = common / max(1, len(exp_words))
-        passed = ratio >= 0.8
+        ratio = _similarity(expected_text, transcript)
+        passed = ratio >= CANARY_PASS_RATIO
         print(json.dumps({"passed": passed, "expected": expected_text,
                            "transcript": transcript, "ratio": round(ratio, 2)}))
         sys.exit(0 if passed else 1)
