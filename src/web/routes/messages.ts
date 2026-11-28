@@ -16,7 +16,7 @@ import { sanitizeAgentIdent } from '../../prompt-safety.js'
  *  sender, directly or via the done-echo below. */
 const RESERVED_SENDERS = new Set([COORDINATOR_AGENT_ID, OWNER_DASHBOARD_SENDER])
 import { isKnownAgent } from '../agent-config.js'
-import { OWNER_NAME } from '../../config.js'
+import { OWNER_NAME, currentOwnerName } from '../../config.js'
 import { readBody, json, jsonMaybeGzip } from '../http-helpers.js'
 import { MESSAGE_ABANDON_WINDOW_MS } from '../message-abandon.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
@@ -109,7 +109,10 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
     // "unknown agent". The owner is not a fleet agent (no agents/<id>/ dir), so
     // isKnownAgent alone rejects it. Match on the router's normalization to stay
     // symmetric with the other guards above.
-    const isOwnerSender = sanitizeAgentIdent(from) === sanitizeAgentIdent(OWNER_NAME)
+    // Both names count: OWNER_NAME is read at start-up, currentOwnerName() is what
+    // the dashboard offers after a rename without a restart.
+    const isOwnerSender = from.trim() === currentOwnerName()
+      || sanitizeAgentIdent(from) === sanitizeAgentIdent(OWNER_NAME)
     if (!isOwnerSender && !isKnownAgent(sanitizeAgentIdent(from))) {
       logger.warn({ from: from.trim(), to: to.trim() }, 'Rejected /api/messages POST from unregistered agent')
       json(res, { error: `unknown agent '${from.trim()}' -- from must be a registered fleet agent id` }, 403)
@@ -217,7 +220,11 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
         logger.warn({ err }, 'Recipient availability check failed; message accepted without a warning')
       }
     }
-    const msg = createAgentMessage(from.trim(), storedTo, normalizedContent, trimmedOriginNote)
+    // #1003: only a browser signed in by name and password speaks as the owner.
+    // The shared dashboard token (every agent reads it) and device keys do not,
+    // and a federated recipient gets no local framing.
+    const ownerVerified = ctx.auth?.kind === 'session' && isOwnerSender && !storedTo.includes('/')
+    const msg = createAgentMessage(from.trim(), storedTo, normalizedContent, trimmedOriginNote, null, ownerVerified)
     if (declared) {
       // A cimzett a munkavegzo: a kovetkezo kiadas O rajta akad fenn, nem a kuldon.
       const target = resolveCardRefs(declared)[0]

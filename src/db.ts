@@ -598,6 +598,14 @@ export function initDatabase(dbPathOverride?: string): void {
   } catch {
     // column already exists
   }
+  // #1003: 1 = typed in a browser signed in by name and password, under the
+  // owner's name. Set only by the in-process messages route; delivered as an
+  // owner request instead of untrusted data.
+  try {
+    db.exec('ALTER TABLE agent_messages ADD COLUMN owner_verified INTEGER NOT NULL DEFAULT 0')
+  } catch {
+    // column already exists
+  }
   // Card def5a189: distributed trace context propagated by message-router middleware.
   // trace_id: root trace identifier spanning an entire agent chain (e.g. morning-chain).
   // span_id: this message's own span identifier (nanoid).
@@ -2556,6 +2564,8 @@ export interface AgentMessage {
   // sub-agent's own task/branch name) -- NOT an authentication mechanism,
   // see the table-creation comment. Null for every caller that doesn't pass one.
   origin_note: string | null
+  // #1003: see the column comment. Never taken from a request body.
+  owner_verified: number
   // Card def5a189: distributed trace context (message-router middleware).
   trace_id: string | null
   span_id: string | null
@@ -2579,16 +2589,19 @@ export function createAgentMessage(
   content: string,
   originNote?: string | null,
   traceCtx?: { trace_id: string; span_id: string; parent_span_id: string | null } | null,
+  ownerVerified = false,
 ): AgentMessage {
+  const owner_verified = ownerVerified ? 1 : 0
   const now = Math.floor(Date.now() / 1000)
   const info = db.prepare(
-    'INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, origin_note, trace_id, span_id, parent_span_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(from, to, content, 'pending', now, originNote ?? null, traceCtx?.trace_id ?? null, traceCtx?.span_id ?? null, traceCtx?.parent_span_id ?? null)
+    'INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, origin_note, trace_id, span_id, parent_span_id, owner_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(from, to, content, 'pending', now, originNote ?? null, traceCtx?.trace_id ?? null, traceCtx?.span_id ?? null, traceCtx?.parent_span_id ?? null, owner_verified)
   const msg: AgentMessage = {
     id: Number(info.lastInsertRowid),
     from_agent: from, to_agent: to, content, status: 'pending',
     result: null, created_at: now, delivered_at: null, completed_at: null,
     origin_note: originNote ?? null,
+    owner_verified,
     trace_id: traceCtx?.trace_id ?? null,
     span_id: traceCtx?.span_id ?? null,
     parent_span_id: traceCtx?.parent_span_id ?? null,
@@ -2723,7 +2736,7 @@ export function claimPendingForAgent(toAgent: string, limit: number): AgentMessa
          ORDER BY created_at ASC, id ASC
          LIMIT ?
        )
-     RETURNING id, from_agent, to_agent, content, status, result, created_at, delivered_at, completed_at`,
+     RETURNING id, from_agent, to_agent, content, status, result, created_at, delivered_at, completed_at, origin_note, owner_verified`,
   ).all(now, toAgent, limit) as AgentMessage[]
   // RETURNING row order is unspecified; restore FIFO (created_at, then id as the
   // tiebreaker for same-second inserts) for delivery.

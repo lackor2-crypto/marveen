@@ -847,6 +847,10 @@ const _netStatus = (() => {
   // still holds a token is waved straight back in by the fetch wrapper on the
   // next page load -- so "log out" that only ends the session cookie does
   // nothing visible in a token-carrying browser.
+  // #1003: sign in by name and password from a browser that is already in with
+  // the token (Messages page). The session cookie then says who is there.
+  window.__marveenShowLogin = function showLogin() { showLoginOverlay({ dismissable: true }) }
+
   window.__marveenForgetToken = function forgetToken() {
     sessionToken = ''
     try { localStorage.removeItem(TOKEN_KEY) } catch { /* storage blocked */ }
@@ -938,6 +942,10 @@ const _netStatus = (() => {
         '<button type="submit" id="mv-login-submit">' + tr('auth.login.submit', 'Sign in') + '</button>' +
         '</form>' +
         '<div class="mv-auth-err" id="mv-login-err"></div>' +
+        // Opened by choice (the browser is already in with the token): there is a way back.
+        (status && status.dismissable
+          ? '<button type="button" class="mv-auth-link" id="mv-login-cancel">' + tr('auth.login.cancel', 'Cancel') + '</button>'
+          : '') +
         // The way back in when the password is gone. Hidden behind one click so
         // the ordinary login stays a two-field screen, but ALWAYS present: an
         // install whose only recovery path is a terminal command is locked for
@@ -986,6 +994,7 @@ const _netStatus = (() => {
         '</div>' +
       '</div>'
     document.body.appendChild(overlay)
+    overlay.querySelector('#mv-login-cancel')?.addEventListener('click', () => overlay.remove())
     const form = overlay.querySelector('#mv-login-form')
     const userEl = overlay.querySelector('#mv-login-user')
     const passEl = overlay.querySelector('#mv-login-pass')
@@ -19307,7 +19316,7 @@ async function loadMessagesPage() {
 }
 
 const CHAT_SYSTEM_AGENTS = new Set(['heartbeat','telegram-coordinator','channel-coordinator'])
-// The owner's own message thread is pinned to the top and labelled "<name> (te)".
+// The owner's own message thread is pinned to the top and labelled "<name> (you)".
 // The owner display name comes from the backend (OWNER_NAME via /api/marveen ->
 // window._marveen.ownerName), not a hardcoded literal, so a renamed install
 // recognizes its real owner. Empty until _marveen resolves (no false match).
@@ -19442,7 +19451,7 @@ async function loadChatAgentList() {
       const isSelected = name === chatSelectedAgent ? ' selected' : ''
       const dimmed = info ? '' : ' style="opacity:0.5"'
       const unread = chatIsUnread(name, info)
-      const displayName = owner && name === owner ? owner + ' (te)' : chatDisplayName(name)
+      const displayName = owner && name === owner ? t('messages.you_label', { name: owner }) : chatDisplayName(name)
       return `<div class="chat-agent-item${isSelected}${unread ? ' unread' : ''}" data-agent="${escapeHtml(name)}"${dimmed}>
         <div class="chat-agent-avatar">${chatAvatarHtml(name, 40)}</div>
         <div class="chat-agent-info">
@@ -19493,7 +19502,7 @@ async function loadChatThread(agentName) {
   chatThreadState.loading = false
 
   const owner = chatOwnerName()
-  const threadDisplayName = owner && agentName === owner ? owner + ' (te)' : chatDisplayName(agentName)
+  const threadDisplayName = owner && agentName === owner ? t('messages.you_label', { name: owner }) : chatDisplayName(agentName)
 
   panel.innerHTML = `
     <div class="chat-thread-header">
@@ -19509,8 +19518,10 @@ async function loadChatThread(agentName) {
         <textarea id="chatComposeText" class="chat-compose-input" rows="2" placeholder="${t('messages.placeholder', { agent: escapeHtml(chatDisplayName(agentName)) })}"></textarea>
         <button class="btn-primary btn-compact chat-send-btn" id="chatSendBtn">${t('messages.send_btn')}</button>
       </div>
+      <div class="chat-owner-hint" id="chatOwnerHint" hidden></div>
     </div>
   `
+  renderChatOwnerHint(agentName)
 
   document.getElementById('chatSendBtn')?.addEventListener('click', () => sendChatMessage(agentName))
   document.getElementById('chatComposeText')?.addEventListener('keydown', e => {
@@ -19641,6 +19652,33 @@ function renderChatBubbles(msgs, agentName) {
   container.scrollTop = container.scrollHeight
 }
 
+// #1003: only a browser signed in by name and password speaks as the owner; the
+// access token alone does not (every agent can read it). Say so under the box,
+// BEFORE the owner types, and offer the way in. A federated agent never gets
+// the owner framing, and an unreadable status claims nothing.
+async function renderChatOwnerHint(agentName) {
+  const box = document.getElementById('chatOwnerHint')
+  if (!box || agentName.includes('/') || agentName === chatOwnerName()) return
+  const status = await fetchAuthStatus()
+  if (!status || status.method === 'session' || chatThreadState.agent !== agentName) return
+  const canSignIn = !status.setup_required
+  box.innerHTML =
+    `<span>${escapeHtml(t(canSignIn ? 'messages.owner_hint' : 'messages.owner_hint_setup'))}</span>` +
+    `<button type="button" class="btn-secondary btn-compact" id="chatOwnerSignInBtn">${escapeHtml(t(canSignIn ? 'messages.owner_sign_in' : 'messages.owner_set_up'))}</button>`
+  box.hidden = false
+  document.getElementById('chatOwnerSignInBtn').addEventListener('click', () => {
+    if (canSignIn && typeof window.__marveenShowLogin === 'function') { window.__marveenShowLogin(); return }
+    openSecuritySettings()
+  })
+}
+
+function openSecuritySettings() {
+  try { localStorage.setItem(SETTINGS_ACTIVE_TAB_KEY, 'security') } catch { /* storage blocked */ }
+  if (typeof switchPage === 'function') switchPage('settings')
+  const link = document.querySelector('.sb-link[data-page="settings"]')
+  if (link) { document.querySelectorAll('.sb-link').forEach((l) => l.classList.remove('active')); link.classList.add('active') }
+}
+
 async function sendChatMessage(toAgent) {
   const textarea = document.getElementById('chatComposeText')
   const btn = document.getElementById('chatSendBtn')
@@ -19655,8 +19693,9 @@ async function sendChatMessage(toAgent) {
       body: JSON.stringify({ from, to: toAgent, content }),
     })
     if (!res.ok) { const err = await res.json(); throw new Error(err.error || 'Hiba') }
+    const sent = await res.json().catch(() => ({}))
     if (textarea) textarea.value = ''
-    showToast(t('messages.sent'))
+    showToast(t(sent.owner_verified === 1 ? 'messages.sent_as_owner' : 'messages.sent'))
     await loadChatThread(toAgent)
     await loadChatAgentList()
   } catch (e) {
@@ -28553,10 +28592,7 @@ function wireAuthBanner() {
   })
   if (go) go.addEventListener('click', () => {
     // Land on the Security tab, where the auth card lives now.
-    try { localStorage.setItem(SETTINGS_ACTIVE_TAB_KEY, 'security') } catch { /* storage blocked */ }
-    if (typeof switchPage === 'function') switchPage('settings')
-    const link = document.querySelector('.sb-link[data-page="settings"]')
-    if (link) { document.querySelectorAll('.sb-link').forEach((l) => l.classList.remove('active')); link.classList.add('active') }
+    openSecuritySettings()
   })
 }
 
