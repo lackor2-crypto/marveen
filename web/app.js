@@ -7058,7 +7058,8 @@ function cbCardNote(row) {
   // #923: a paused project says so first; its queued commands are waiting, not lost.
   if (row && row.paused === true) {
     const c = cbRowTaskCounts(row)
-    return t('cb.card.paused_note', { n: c ? c.queued + c.running : 0 })
+    // #987: only the queued ones wait; a command that already runs finishes.
+    return t('cb.card.paused_note', { n: c ? c.queued : 0 })
   }
   // ELOSZOR a fuggoben levo le-/bekapcsolas: ez a kartyan KIVUL eddig sehol nem
   // latszott, pedig ez valtoztatja meg leginkabb, hogy mire szamit az ember.
@@ -27310,7 +27311,11 @@ async function _loadVerifyCodeAgents() {
   if (!projects.length) {
     return { projects: [], note: { text: t('approvals.verify.code_none_yet'), tone: 'info' } }
   }
-  const list = projects.map(p => ({ alias: p.project, label: p.project }))
+  // #987: a task given to a paused project waits until Resume -- the list says so before it is picked.
+  const list = projects.map(p => ({
+    alias: p.project,
+    label: p.paused === true ? t('approvals.verify.code_project_paused', { project: p.project }) : p.project,
+  }))
   // Projects exist but nobody is executing: the task would sit in the queue.
   // That is worth saying out loud, and it does NOT hide the list -- the work is
   // picked up as soon as the worker comes back.

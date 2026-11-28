@@ -194,7 +194,7 @@ async function resolveCostPerMInput(model: string): Promise<number | null> {
 }
 import { getTokenSummary } from '../token-usage.js'
 import { listScheduledTasks } from '../scheduled-tasks-io.js'
-import { listCodeSessions, codeBridgeHealth, codeBridgeActivity, codeBridgeDisplayState, codeBridgeProjectDisplayStates, CODE_BRIDGE_ACTIVITY_ID } from '../code-bridge-store.js'
+import { listCodeSessions, codeSessionRunning, codeBridgeHealth, codeBridgeActivity, codeBridgeDisplayState, codeBridgeProjectDisplayStates, CODE_BRIDGE_ACTIVITY_ID } from '../code-bridge-store.js'
 import { resolveCodeBotIdentity } from '../code-bridge-telegram.js'
 import { claudeModelOptions } from '../../claude-models.js'
 import { scanInstalledClaude } from '../../claude-model-discovery.js'
@@ -2065,7 +2065,8 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
         delegatesTo: [],
         // A hid akkor "fut", ha a vegrehajto valaszol -- ugyanaz a mero, mint a
         // kartyan. Nem talalgatunk: ha a worker nem jelentkezik, ez allo.
-        running: codeWorkerOnline,
+        // #987: a paused project is greyed out here too, like its card.
+        running: codeSessionRunning(s, codeWorkerOnline),
         model: 'claude code',
         costPerMInput: null,
         hasAvatar: false,

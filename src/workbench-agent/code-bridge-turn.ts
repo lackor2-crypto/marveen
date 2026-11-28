@@ -61,6 +61,8 @@ export interface CodeBridgeTurnDeps {
   enqueue(input: CodeBridgeEnqueue): CodeBridgeEnqueueResult
   getTask(id: string): CodeBridgeTaskView | null
   now(): number
+  /** #987: is this task waiting because the owner paused its project? Missing = never. */
+  heldByPause?(id: string): boolean
   /** Varakozas ket lekerdezes kozott; az AbortSignal-t tiszteli. */
   sleep(ms: number, signal?: AbortSignal): Promise<void>
   /** Lekerdezesek koze eso ido (alap 2000 ms). */
@@ -428,9 +430,22 @@ export async function* runCodeBridgeTurn(
 
   let taskId = enq.id
   let repairTried = false
-  yield { type: 'notice', code: 'code_bridge_handed_off', message: msg('code_bridge_handed_off', input.lang, { id: taskId }) }
+  // #987: a paused project does not work on it -- never claim it does.
+  const held = (id: string): boolean => deps.heldByPause?.(id) === true
+  // #998: there is another way to run it, so a task nobody takes does not have to wait.
+  const canStartElsewhere = (): boolean => deps.startElsewhereAfterMs !== undefined && !!deps.cancel && !!deps.canContinueElsewhere?.()
+  // Paused AND another way exists: nothing to announce here, the loop takes it back at once.
+  const heldAtStart = held(taskId)
+  const leavesAtOnce = heldAtStart && canStartElsewhere()
+  let pausedNoticeSent = heldAtStart && !leavesAtOnce
+  if (!leavesAtOnce) {
+    const handedOff = pausedNoticeSent ? 'code_bridge_paused' : 'code_bridge_handed_off'
+    yield { type: 'notice', code: handedOff, message: msg(handedOff, input.lang, { id: taskId }) }
+  }
   // Latszo folyamatjelzo a chat-panelen (a kod-hid-nezetre mutat a szoveg).
-  yield { type: 'tool', name: 'code-bridge', status: 'running' }
+  // #987: not while it waits for Resume -- the row would read as work; it comes when the task really runs.
+  let runRowShown = !heldAtStart
+  if (runRowShown) yield { type: 'tool', name: 'code-bridge', status: 'running' }
 
   const start = deps.now()
   let lastStatus: CodeBridgeStatus | '' = ''
@@ -463,22 +478,33 @@ export async function* runCodeBridgeTurn(
       lastStatus = task.status
       if (task.status === 'running') {
         yield { type: 'notice', code: 'code_bridge_running', message: msg('code_bridge_running', input.lang) }
+        if (!runRowShown) { runRowShown = true; yield { type: 'tool', name: 'code-bridge', status: 'running' } }
       }
     }
 
     // #998 (owner law, TG 7958): what was typed starts at once. Nobody took the task: take it back and run it
     // another way. Status check and cancel run in one synchronous step, so no worker can claim it in between.
-    if (task.status === 'queued' && deps.startElsewhereAfterMs !== undefined && deps.cancel
-      && deps.now() - start > deps.startElsewhereAfterMs && deps.canContinueElsewhere?.()) {
-      deps.cancel(taskId)
-      yield { type: 'tool', name: 'code-bridge', status: 'ok' }
-      yield { type: 'error', code: 'code_bridge_not_started', message: msg('code_bridge_not_started', input.lang) }
-      return
+    // #987: a paused project's worker will never take it, so that one is not waited for at all.
+    if (task.status === 'queued' && deps.startElsewhereAfterMs !== undefined) {
+      const paused = held(taskId)
+      if ((paused || deps.now() - start > deps.startElsewhereAfterMs) && canStartElsewhere()) {
+        deps.cancel?.(taskId)
+        const code = paused ? 'code_bridge_paused_elsewhere' : 'code_bridge_not_started'
+        if (runRowShown) yield { type: 'tool', name: 'code-bridge', status: 'ok' }
+        yield { type: 'error', code, message: msg(code, input.lang) }
+        return
+      }
     }
 
     // Boss, 2026-10-14: the chat sat 44 minutes behind another task and said
     // nothing. After a short wait the chat says it is queued, once.
-    if (task.status === 'queued' && !queuedNoticeSent && deps.now() - start > QUEUED_NOTICE_AFTER_MS) {
+    const waitsForResume = task.status === 'queued' && held(taskId)
+    if (waitsForResume && !pausedNoticeSent) {
+      pausedNoticeSent = true
+      yield { type: 'notice', code: 'code_bridge_paused', message: msg('code_bridge_paused', input.lang, { id: taskId }) }
+    }
+
+    if (task.status === 'queued' && !waitsForResume && !queuedNoticeSent && deps.now() - start > QUEUED_NOTICE_AFTER_MS) {
       queuedNoticeSent = true
       const waited = Math.max(1, Math.round((deps.now() - start) / 60000))
       yield { type: 'notice', code: 'code_bridge_queued', message: msg('code_bridge_queued', input.lang, { minutes: String(waited) }) }
@@ -524,9 +550,9 @@ export async function* runCodeBridgeTurn(
       // Nem hagyjuk oroktol fogva nyitva a chat-kapcsolatot: a munka a
       // hattérben tovabb mehet, a Kod-hidon kovetheto -- ES a kesve erkezo
       // valasz is bekerul a beszelgetesbe (kulonben sehol nem latszana a chatben).
-      // #998: a task nobody has started is not "working".
+      // #998: a task nobody has started is not "working". #987: one held by a pause says that.
       const timeoutCode = task.status === 'queued' ? 'code_bridge_timeout_queued' : 'code_bridge_timeout'
-      const m = msg(timeoutCode, input.lang, { id: taskId })
+      const m = msg(held(taskId) ? 'code_bridge_paused' : timeoutCode, input.lang, { id: taskId })
       record('system', m)
       void followInBackground(taskId, deps, input.lang, record)
       // NEM mondjuk kesznek (Boss, 2026-09-29: "ne mutassa nekem itt hogy kesz

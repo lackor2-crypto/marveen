@@ -2186,6 +2186,9 @@ main.email-active .page-header { flex-shrink: 0; }
    scrolls. Capped shorter than the agent list so that on a phone the "Start"
    button is not pushed behind two full-height lists. */
 .verify-picker-list.verify-picker-code { max-height: 120px; }
+/* #987: "<project> (paused: ...)" is long -- it wraps beside its checkbox, not under it. */
+.verify-picker-code .verify-picker-item { flex-wrap: nowrap; }
+.verify-picker-code .verify-picker-item input { flex: 0 0 auto; }
 .verify-picker-group-title {
   font-size: 11px;
   font-weight: 600;

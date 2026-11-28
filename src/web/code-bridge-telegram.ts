@@ -28,7 +28,7 @@ import { sendTelegramMessage, validateTelegramToken } from './telegram.js'
 import {
   enqueueCodeTask, listCodeSessions, listCodeTasks, latestCodeTaskForProject,
   getCodeTaskByPrefix, getCodeTask, cancelCodeTask, formatDuration, normalizeAlias,
-  listCodeTabs, codeTaskQueueAhead,
+  listCodeTabs, codeTaskQueueAhead, codeTaskHeldByPause,
   isExcludedProject, openTopicCardForProject, previousChatForProject, markTopicPending, resolveTopicCheck, markTopicAsking, askingTaskForProject, answerTopicQuestion,
   type OpenTopicCard,
 } from './code-bridge-store.js'
@@ -475,7 +475,16 @@ function enqueueFromTelegram(project: string, tab: string | null, prompt: string
   // ("Megkaptam..."), with no project, no id, no counts. It says "queued" instead of "working" when a task is
   // ahead, so it never claims work that has not started. The VS Code Claude's own answer comes back through the
   // notify path. Errors (no worker, unknown project, bad tab) are still spoken above.
+  // #987: a paused project's command is not worked on and no queue will bring it up by itself: say so.
+  if (codeTaskHeldByPause(out.task.id)) return receiptPaused()
   return queueNote(out.task.id) ? receiptQueued() : receiptWorking()
+}
+
+function receiptPaused(): string {
+  return ol(
+    '\u{1F4E5} Megkaptam. Ez a programozó le van állítva: a parancs sorban vár, és az Indítás gomb után indul.',
+    '\u{1F4E5} Got it. This programmer is stopped: your command is queued and starts after you press Start.',
+  )
 }
 
 function receiptWorking(): string {

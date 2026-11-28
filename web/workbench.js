@@ -11947,7 +11947,7 @@
       // Elnavigalas / ujratoltes utan (Boss, 2026-09-28): ha a valasz a
       // szerveren meg KESZUL, azt mutatjuk es megvarjuk -- nem "semmi nem
       // fut"-ot. Ha nem fut semmi, a kozben sorba allitott uzenet most megy el.
-      if (r.data.running && !WB.chatStreaming) enterChatWatch()
+      if (r.data.running && !WB.chatStreaming) enterChatWatch(r.data.paused)
       else flushChatQueue()
     })
   }
@@ -11966,9 +11966,16 @@
       : '/api/workbench/agent/session?project=' + encodeURIComponent(WB.projectId)
   }
 
-  function enterChatWatch() {
+  /** #987: what the placeholder of a still-open answer says: being made, or waiting for Resume. */
+  function chatWatchState(turn, paused) {
+    turn.paused = !!paused
+    turn.notices = [t(paused ? 'workbench.chat.resumed_paused' : 'workbench.chat.resumed_running')]
+  }
+
+  function enterChatWatch(paused) {
     var st = chatState()
-    var placeholder = { role: 'agent', text: '', tools: [], notices: [t('workbench.chat.resumed_running')], error: null, done: false, watching: true }
+    var placeholder = { role: 'agent', text: '', tools: [], notices: [], error: null, done: false, watching: true }
+    chatWatchState(placeholder, paused)
     // A keszulo valasz a sorba allitott uzenetek ELE kerul: az a korabbi kerdesre felel.
     var at = st.turns.length
     for (var i = 0; i < st.turns.length; i++) { if (st.turns[i].queued) { at = i; break } }
@@ -12008,7 +12015,12 @@
       if (!r.ok) { scheduleChatWatch(key); return } // atmeneti hiba: tovabb figyelunk
       if (r.data && r.data.running) {
         if (WB.chatActivityClock) WB.chatActivityClock.lastEventAt = Date.now()
-        chatState().turns.forEach(function (x) { if (x.watching) x.bridgeQueued = !!r.data.queued })
+        chatState().turns.forEach(function (x) {
+          if (!x.watching) return
+          x.bridgeQueued = !!r.data.queued
+          // Pause / Resume pressed meanwhile: the placeholder follows.
+          if (!!x.paused !== !!r.data.paused) { chatWatchState(x, r.data.paused); renderChat() }
+        })
         scheduleChatWatch(key)
         return
       }
@@ -12236,6 +12248,8 @@
         kind = 'stalled'
       }
       if (last.bridgeQueued) { label = t('workbench.chat.act_bridge_queued'); kind = 'wait'; extra = t('workbench.chat.act_elapsed', { s: sec }) }
+      // #987: a pause is why it waits, so it wins over "queued" and over "stalled".
+      if (last.paused) { label = t('workbench.chat.act_paused'); kind = 'wait'; extra = t('workbench.chat.act_elapsed', { s: sec }) }
       // K-0.7: "Sorban: N" -- hany uzenet var a futo valasz mogott.
       var waiting = st.turns.filter(function (x) { return x.role === 'user' && x.queued }).length
       if (waiting) extra += ' · ' + t('workbench.chat.act_queued', { n: waiting })
@@ -12756,12 +12770,17 @@
     }
     if (ev.type === 'notice') {
       turn.notices.push(ev.message || ev.code)
+      // #987: the task waits for Resume on a paused project; the activity line must not say "thinking".
+      if (ev.code === 'code_bridge_paused') turn.paused = true
+      if (ev.code === 'code_bridge_running') turn.paused = false
       // A kod-hid feladat a hatterben dolgozik tovabb: a folyam `done` nelkul
       // zarul, de ez nem megszakadt kapcsolat -- lasd `endChatStream`.
       if (ev.code === 'code_bridge_timeout' || ev.code === 'code_bridge_timeout_queued') turn.background = true
       // #998: until the bridge says it started, the task is waiting, not working.
       if (ev.code === 'code_bridge_handed_off' || ev.code === 'code_bridge_timeout_queued') turn.bridgeQueued = true
       if (ev.code === 'code_bridge_running') turn.bridgeQueued = false
+      // The question moved to another way (every fallback sends this one notice): it neither queues nor waits.
+      if (ev.code === 'code_bridge_limit_fallback') { turn.bridgeQueued = false; turn.paused = false }
       return
     }
     if (ev.type === 'error') {
@@ -13092,7 +13111,7 @@
         if (at >= 0) st.turns.splice(at, 1)
         stopChatActivityTicker()
         WB.chatStreaming = false
-        enterChatWatch()
+        enterChatWatch(r.data.paused)
         chatState().turns.forEach(function (x) { if (x.watching) x.bridgeQueued = !!r.data.queued })
         return
       }

@@ -13,6 +13,8 @@ let codeProjectPath = '\\\\wsl.localhost\\Ubuntu\\home\\boss\\marveen'
 /** Melyik beszelgetesen dolgozik meg egy korabbi kod-hid feladat (a hatterben). */
 let bgChatId: string | null = null
 const cancelledIds: string[] = []
+/** #987: the project of the chat's bridge task is paused. */
+let bridgePaused = false
 /** A kod-hid futasanak transzkriptje ezen a gepen (#434: egyenkenti eszkozfutasok). */
 let localTranscript: string | null = null
 let taskState: { status: string; result: string | null; summary: string | null; error: string | null; startedAt?: number; runSessionId?: string } = { status: 'done', result: 'Kész: végigolvastam. [MINDEN_KESZ]', summary: null, error: null }
@@ -34,6 +36,7 @@ vi.mock('../web/code-bridge-store.js', async (orig) => {
     enqueueCodeTask: (i: { project: string; prompt: string; origin?: string; chatId?: string | null }) => { enqueued.push({ project: i.project, prompt: i.prompt, origin: i.origin, chatId: i.chatId }); return { task: { id: 'task-1' } } },
     getCodeTask: () => ({ id: 'task-1', ...taskState }),
     cancelCodeTask: (id: string) => { cancelledIds.push(id); return null },
+    codeTaskHeldByPause: () => bridgePaused,
     activeWorkbenchTaskForChat: (chatId: string) => (bgChatId === chatId ? { id: 'bg-1', status: 'running' } : null),
   }
 })
@@ -97,6 +100,7 @@ beforeEach(() => {
   bgChatId = null
   localTranscript = null
   cancelledIds.length = 0
+  bridgePaused = false
   workerOnline = true
   resetWorkbenchBridgeLimitForTest()
   taskState = { status: 'done', result: 'Kész: végigolvastam. [MINDEN_KESZ]', summary: null, error: null }
@@ -692,6 +696,22 @@ describe('#434: online kod-hid az elso, a helyi munkamenet csak tartalek (Boss, 
     const r = await post('/api/workbench/agent/message', { project_id: projectId, work_item_id: workItemId, message: 'hello' })
     expect(r.raw).toContain('code_bridge_limit_fallback')
     expect(r.raw).toContain('valasz 1')
+    pool.stopAll()
+  })
+
+  it('#987: a paused project -> the question starts on the local session at once and the chat names the pause', async () => {
+    bridgePaused = true
+    taskState = { status: 'queued', result: null, summary: null, error: null }
+    let spawns = 0
+    const pool = livePool(mkdtempSync(join(tmpdir(), 'wb-bf-paused-')), () => { spawns++ })
+    const session = openSessionForWorkItem(projectId, workItemId, 'hu')
+    const r = await post('/api/workbench/agent/message', { project_id: projectId, work_item_id: workItemId, message: 'hello', lang: 'hu' })
+    expect(cancelledIds).toEqual(['task-1'])
+    expect(spawns).toBe(1)
+    expect(r.raw).toContain('valasz 1')
+    expect(r.raw).toContain('kód-hídja le van állítva, ezért a kérdést azonnal elindítottam másik úton')
+    expect(r.raw).not.toContain('sorban vár')
+    expect(listAgentMessages(session.id).some((m) => m.role === 'system' && m.content.includes('le van állítva'))).toBe(true)
     pool.stopAll()
   })
 
