@@ -106,6 +106,32 @@ describe('project-file-link into an item folder', () => {
     const up = sub(['Feltöltések', 'Uploads'])!
     expect(itemSubfolderOf(getProject(pid)!, up)).toMatchObject({ kind: 'uploads', item: { id: itemId } })
   })
+  // The clicked folder must show what was linked into it: a version that keeps its OWN folder has the original's annexes.
+  it('#990: a language version with its own folder shows the annex in the folder it was linked into', async () => {
+    const o = createWorkItem({ project_id: pid, title: 'Widerspruch', type: 'document' })
+    if (!o.ok) throw new Error('munkadarab')
+    expect(addSection(o.item.id, 'Antrag').ok).toBe(true)
+    const v = createVariant(o.item, 'de', null) // the original has no folder yet: the version gets none either
+    if (!v.ok) throw new Error(v.detail)
+    const own = ensureWorkItemFolder(v.item)
+    if (!own.ok) throw new Error('valtozat-mappa')
+    const att = folderList().folders.find((f) => f.startsWith(own.folder + '/') && /\/(Mellékletek|Attachments)$/.test(f))!
+    expect(att).toBeTruthy()
+    const r = await link(att)
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    expect(r.body.item).toBe(o.item.id)
+    const shown = (r.body.work_folders.files[att] || []).filter((x: { name: string }) => x.name === 'level.pdf')
+    expect(shown).toMatchObject([{ linked: true, annex: true, link: { kind: 'annex', item: o.item.id } }])
+    // the original gets its own folder later: the link stands in both, once each, and taking it off clears both
+    const later = ensureWorkItemFolder(getWorkItem(o.item.id)!)
+    if (!later.ok) throw new Error('eredeti-mappa')
+    expect(later.folder).not.toBe(own.folder)
+    const both = folderList()
+    const linkedIn = Object.keys(both.files).filter((k) => both.files[k]!.some((x) => x.link?.item === o.item.id)).sort()
+    expect(linkedIn).toEqual([att, `${later.folder}/${att.slice(own.folder.length + 1)}`].sort())
+    expect((await callWorkbench(`/api/workbench/items/${o.item.id}/outline/annexes/${shown[0].link.id}`, 'DELETE')).status).toBe(200)
+    expect(Object.values(folderList().files).flat().some((x) => x.link?.item === o.item.id)).toBe(false)
+  })
   it('a missing Life file is refused in both folders', async () => {
     for (const names of [['Mellékletek', 'Attachments'], ['Feltöltések', 'Uploads']]) {
       const r = await callWorkbench('/api/workbench/project-file-link', 'POST', { project: pid, folder: sub(names)!, rel: 'Hatosagok/nincs.pdf' })
