@@ -21,6 +21,7 @@
  * `life-inbox-ai.ts`: egy CLI-hivas nem csuszhat at egy fizetos vegpontra
  * csak azert, mert a kornyezetben ott felejtettek egy kulcsot.
  */
+import { agentLoginMissing } from '../web/agent-login-missing.js'
 import { activeYearKeyFile, yearKeyProcessEnv } from '../web/claude-year-key.js'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -58,6 +59,8 @@ export function workbenchModel(): string {
 /** A fo agens Claude-configkonyvtara, ha van bejelentkezes. `null`, ha nincs. */
 export function loggedInConfigDir(agent = MAIN_AGENT_ID): string | null {
   try {
+    // #1008: a credentials file left behind by a sign-out is not a login.
+    if (agentLoginMissing(agent)) return null
     const dir = resolveAgentConfigDir(agent).configDir || join(homedir(), '.claude')
     return existsSync(join(dir, '.credentials.json')) || activeYearKeyFile(dir) ? dir : null
   } catch {

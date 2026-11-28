@@ -42,7 +42,8 @@ function broadcastTargets(owner: string): string[] {
 function broadcast(from: string, targets: string[], content: string): void {
   for (const to of targets) {
     try {
-      createAgentMessage(from, to, content)
+      // #1008: a lock notice is about the screen right now; a stand-in has no use for somebody else's copy.
+      createAgentMessage(from, to, content, null, null, false, { redirect: false })
     } catch (err) {
       // One undeliverable peer must not abort the rest of the broadcast, and
       // must not fail the lock itself: the STATE is what the gate reads, the
@@ -285,7 +286,7 @@ export function sweepExpiredDesktopLock(now: number = Date.now()): boolean {
       `[DESKTOP-LOCK] LEJART -- a te lockod lejart (${heldMin} perc utan; ${detail}), a kapu KINYITOTT.`
       + ' Ha meg a kepernyon dolgozol, AZONNAL nyiss ujat (POST /api/desktop-lock), kulonben masik'
       + ' ugynok is hozzanyulhat. Ha vegeztel, ezt hagyd figyelmen kivul -- de akkor a FREE-t'
-      + ' legkozelebb kuldd el, mert enelkul a kapu csak lejaratra nyilik.')
+      + ' legkozelebb kuldd el, mert enelkul a kapu csak lejaratra nyilik.', null, null, false, { redirect: false })
   } catch (err) {
     logger.warn({ err, owner: lock.owner }, 'desktop-lock: could not notify holder about expiry')
   }

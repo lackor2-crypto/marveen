@@ -17,8 +17,8 @@ import {
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
 import { OWNER_NAME, BOT_NAME, MAIN_AGENT_ID, STORE_DIR, PROJECT_ROOT, WEB_HOST, WEB_PORT, KANBAN_LABEL_COLORS, KANBAN_LABEL_COLORS_REJECTED, KANBAN_LABEL_COLORS_OVERFLOW } from '../../config.js'
 import { listAgentNames, readAgentDisplayName } from '../agent-config.js'
-import { isAgentRunning } from '../agent-process.js'
-import { isAgentUnableToWork } from '../agent-able-to-work.js'
+import { decideLiveRecipient } from '../agent-live-gate-runner.js'
+import { redirectedContent } from '../../agent-live-gate.js'
 import { resolveKanbanDispatchTarget } from '../../kanban-dispatch.js'
 import { createCardWithRules, refuseArchivedProject, kanbanFieldRefusal } from '../../kanban-create.js'
 import { ensureApprovalForWaitingCard, withdrawApprovalForCardLeavingWaiting } from './approvals.js'
@@ -137,23 +137,30 @@ function fireKanbanDispatch(id: string, actor?: string | null): void {
   try {
     const card = getKanbanCard(id)
     if (!card || card.dispatched_at) return
-    const target = resolveKanbanDispatchTarget(card.assignee, {
+    // Who the card names. Whether that agent can work is the live gate's call
+    // (#1008): signed out, stopped or out of quota = a live agent takes the card
+    // at once, and with nobody live nothing is queued.
+    const opts = {
       ownerName: OWNER_NAME,
       botName: BOT_NAME,
       mainAgentId: MAIN_AGENT_ID,
       agentNames: listAgentNames(),
-      isRunning: isAgentRunning,
-      // Awake is not able: don't dispatch a card into an agent that is at its
-      // usage wall (Boss, 2026-09-14 -- the same capability gate as the
-      // scheduler). A signed-out agent cannot work either (#956). Fresh install
-      // with no snapshot -> not blocked -> unchanged.
-      isBlocked: a => isAgentUnableToWork(a),
+      isRunning: () => true,
       actor,
-    })
-    if (!target) return
+    }
+    const named = resolveKanbanDispatchTarget(card.assignee, opts)
+    if (!named) return
+    const verdict = decideLiveRecipient(MAIN_AGENT_ID, named)
+    if (verdict.action === 'refuse') {
+      logger.warn({ id, assignee: card.assignee, reason: verdict.reason }, 'Kanban dispatch not sent: no live agent')
+      return
+    }
+    const target = verdict.action === 'redirect' ? verdict.to : named
+    // The stand-in may be the very agent that moved the card.
+    if (!resolveKanbanDispatchTarget(target, opts)) return
     const desc = (card.description ?? '').trim()
-    const content = `[Kanban feladat #${id}]: ${card.title}${desc ? ' — ' + desc : ''}\n\n${kanbanMoveInstructions(id, target)}`
-    createAgentMessage(MAIN_AGENT_ID, target, content)
+    const body = `[Kanban feladat #${id}]: ${card.title}${desc ? ' — ' + desc : ''}\n\n${kanbanMoveInstructions(id, target)}`
+    createAgentMessage(MAIN_AGENT_ID, target, verdict.action === 'redirect' ? redirectedContent(named, verdict.reason, body) : body)
     markKanbanCardDispatched(id)
     logger.info({ id, target, assignee: card.assignee }, 'Kanban in_progress dispatch fired')
   } catch (err) {

@@ -26,6 +26,7 @@ import { ensureAgentHooks, ensureUserPermissionMode, ensureAgentStalenessHook, e
 import { shouldRegisterHooks, pruneStaleHooksFromSettingsFile } from './web/hook-registration-guard.js'
 import { refreshMarveenBotUsername } from './web/telegram.js'
 import { startMessageRouter } from './web/message-router.js'
+import { registerAgentLiveGate } from './web/agent-live-gate-runner.js'
 import { startTelegramInboxWakeWatcher } from './web/telegram-inbox-wake.js'
 import { startDeadAgentReplyWatcher } from './web/dead-agent-reply.js'
 import { startUpdateChecker } from './web/update-checker.js'
@@ -195,6 +196,8 @@ export function startWebServer(port = 3420): http.Server {
   // browser origins mirror that -- anything else is rejected to prevent CSRF
   // from malicious websites the user may visit while the dashboard is running.
   ensureDirs()
+  // #1008: from here on nothing is queued for an agent that cannot work.
+  registerAgentLiveGate()
 
   startEventLoopWatch()
   // #929: which synchronous call on a Windows drive (/mnt/*, 9p) holds the main thread? Shown at GET /api/perf/slow-fs.

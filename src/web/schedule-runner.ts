@@ -42,6 +42,7 @@ import { channelStateDir } from '../channel-provider.js'
 import {
   agentSessionName,
   isAgentRunning,
+  mainChannelsRunState,
   isSessionReadyForPrompt,
   sendPromptToSession,
   startAgentProcess,
@@ -58,10 +59,9 @@ import {
   pickAnyTarget,
   firstWorkingAgent,
   decideVerifyStarted,
-  shouldReassignFromDeadAgent,
 } from './agent-availability.js'
 import { decideSignedOutInflight, isAgentSignedOut } from './agent-availability-watch.js'
-import { isAgentUnableToWork } from './agent-able-to-work.js'
+import { isAgentLoggedOut, isAgentUnableToWork } from './agent-able-to-work.js'
 import { sendTelegramMessage } from './telegram.js'
 import { runCommandTask } from './command-task.js'
 import { detectsFirstRunGate, detectPaneState, paneShowsLimitBlock, type PaneState } from '../pane-state.js'
@@ -910,23 +910,50 @@ export function taskInjectionRank(t: Pick<ScheduledTask, 'forceSend' | 'type'>):
 //             agent's own channel).
 // An empty/missing agent is treated as 'any' -- the default is no longer "pin
 // to the main agent", which is exactly what silently bound every task to Marvin.
+// #1008: work goes only to a LIVE agent -- signed in, running, below its usage
+// wall. The main agent is no exception; its session has its own name, so
+// isAgentRunning() alone never sees it.
+function isScheduleAgentUp(agent: string): boolean {
+  return isAgentRunning(agent) || (agent === MAIN_AGENT_ID && mainChannelsRunState() === 'running')
+}
+
+function isScheduleAgentLive(agent: string, now: number = Date.now()): boolean {
+  return isScheduleAgentUp(agent) && !isAgentUnableToWork(agent, now)
+}
+
+/** The live agent that takes over somebody else's task. Sub-agents first: the
+ *  main agent takes it when it is the one that can. */
+function liveScheduleStandIn(now: number = Date.now()): string | undefined {
+  return firstWorkingAgent([...listAgentNames(), MAIN_AGENT_ID], isScheduleAgentUp, a => isAgentUnableToWork(a, now))
+}
+
+/** Who a task goes to now. EMPTY = nobody may get it: a signed-out agent is
+ *  never targeted and nothing is queued to it; the occurrence stays open and is
+ *  picked up as soon as somebody is live (inside the catch-up window). With
+ *  nobody live, an agent that is signed in but stopped or out of quota keeps its
+ *  own task (it is started, or the retry queue holds it). */
 export function resolveScheduledTargets(agent: string | undefined, keepPin = false): string[] {
+  const loggedIn = (a: string) => !isAgentLoggedOut(a)
   if (agent === 'all') {
-    return [MAIN_AGENT_ID, ...listAgentNames().filter(a => isAgentRunning(a) && !isAgentUnableToWork(a))]
+    const live = [MAIN_AGENT_ID, ...listAgentNames()].filter(a => isScheduleAgentLive(a))
+    if (live.length) return live
+    return loggedIn(MAIN_AGENT_ID) ? [MAIN_AGENT_ID] : []
   }
   if (agent === 'any' || !agent) {
-    const ordered = [MAIN_AGENT_ID, ...listAgentNames()]
-    return [pickAnyTarget(ordered, isAgentRunning, isAgentUnableToWork, MAIN_AGENT_ID)]
+    const standIn = liveScheduleStandIn()
+    if (standIn) return [standIn]
+    const ordered = [MAIN_AGENT_ID, ...listAgentNames()].filter(loggedIn)
+    if (!ordered.length) return []
+    return [pickAnyTarget(ordered, isAgentRunning, isAgentUnableToWork, ordered[0]!)]
   }
-  // Pinned to one agent: a quota-blocked one cannot run it (#702), so hand it to
-  // whoever can; with nobody working keep the pin (the retry queue holds it).
+  if (isScheduleAgentLive(agent)) return [agent]
   // `keepPin` (#994): a short-cadence skipIfBusy check looks at its own agent's
-  // state, so on another agent it does somebody else's turn for nothing.
-  if (!keepPin && isAgentUnableToWork(agent)) {
-    const working = firstWorkingAgent([MAIN_AGENT_ID, ...listAgentNames()], isAgentRunning, isAgentUnableToWork)
-    if (working) return [working]
-  }
-  return [agent]
+  // state, so on another agent it does somebody else's turn for nothing. A
+  // signed-out or stopped one skips the tick.
+  if (keepPin) return loggedIn(agent) && isScheduleAgentUp(agent) ? [agent] : []
+  const standIn = liveScheduleStandIn()
+  if (standIn) return [standIn]
+  return loggedIn(agent) ? [agent] : []
 }
 
 // Manual "Run now": fire a scheduled task immediately, bypassing the cron
@@ -958,6 +985,15 @@ export async function runScheduledTaskNow(
   }
 
   const targets = resolveScheduledTargets(task.agent)
+  if (!targets.length) {
+    return {
+      ok: false,
+      error: ol(
+        'Nem indítottam el: nincs olyan bejelentkezett ügynök, amelyik most elvégezhetné. Jelentkeztess be egy Claude-fiókot a Fiókok oldalon, majd nyomd meg újra a gombot.',
+        'Not started: there is no signed-in agent that could do it now. Sign a Claude account in on the Accounts page, then press the button again.',
+      ),
+    }
+  }
 
   const summary: string[] = []
   for (const agentName of targets) {
@@ -1395,8 +1431,7 @@ export function startScheduleRunner(): NodeJS.Timeout {
       let migrated = false
       const wantAny = taskDef.agent === 'any' || !taskDef.agent
       if (wantAny) {
-        const ordered = [MAIN_AGENT_ID, ...listAgentNames()]
-        const working = firstWorkingAgent(ordered, isAgentRunning, isAgentUnableToWork)
+        const working = liveScheduleStandIn(now)
         // Don't migrate onto an agent that already has its OWN pending row for
         // this task in this tick's snapshot: that row will be processed on its
         // own turn, and migrating here too would fire the task twice.
@@ -1412,32 +1447,36 @@ export function startScheduleRunner(): NodeJS.Timeout {
         }
       }
 
-      // #702: the row sits on a quota-blocked agent (a pinned task, or an 'any'
-      // task whose migration above found nobody). Never inject into it; after a
-      // few attempts (at once when the non-start is provable) hand the row to a
-      // working agent, otherwise hold it until the wall comes down.
-      // An 'all' task already runs on every working agent on its own rows, so
-      // moving a dead agent's row onto one of them would run it twice there --
-      // that row is only held until the wall comes down.
+      // #702 / #1008: the row sits on an agent that is not live. Never inject
+      // into it: the task moves at once to a live agent. With nobody live, a
+      // row on a signed-out agent is dropped (nothing may stay queued to it);
+      // one on a stopped or quota-blocked agent is held until it comes back.
+      // An 'all' task already runs on every live agent on its own rows, so
+      // moving a dead agent's row onto one of them would run it twice there.
       // #994: a short-cadence skipIfBusy check belongs to its own agent (it looks
       // at that agent's own state), so it is never moved to another one.
-      if (!migrated && !taskDef.targetSession && taskDef.agent !== 'all' && isAgentUnableToWork(fireAgent, now)
-        && !(!wantAny && skipIfBusyMayDrop(taskDef, now))
-        && shouldReassignFromDeadAgent(row.attempt_count, row.last_reason)) {
-        const working = firstWorkingAgent([MAIN_AGENT_ID, ...listAgentNames()], isAgentRunning, isAgentUnableToWork)
-        if (working && working !== fireAgent) {
-          logger.warn({ task: row.task_name, from: fireAgent, to: working, attempts: row.attempt_count },
-            'Pending retry reassigned off a quota-blocked agent')
+      if (!migrated && !taskDef.targetSession && !isScheduleAgentLive(fireAgent, now)) {
+        const ownOnly = taskDef.agent === 'all' || (!wantAny && skipIfBusyMayDrop(taskDef, now))
+        const standIn = ownOnly ? undefined : liveScheduleStandIn(now)
+        if (standIn && standIn !== fireAgent) {
+          logger.warn({ task: row.task_name, from: fireAgent, to: standIn, attempts: row.attempt_count },
+            'Pending retry moved off an agent that is not live')
           deletePendingTaskRetry(row.task_name, fireAgent)
           pendingKeys.delete(key)
-          if (pendingRows.some(r => r.task_name === row.task_name && r.agent_name === working)) {
-            pendingKeys.add(`${row.task_name}@${working}`)
+          if (pendingRows.some(r => r.task_name === row.task_name && r.agent_name === standIn)) {
+            pendingKeys.add(`${row.task_name}@${standIn}`)
             continue
           }
-          insertPendingTaskRetryIfNew(row.task_name, working, now, row.last_reason ?? 'agent-quota')
-          pendingKeys.add(`${row.task_name}@${working}`)
-          fireAgent = working
+          insertPendingTaskRetryIfNew(row.task_name, standIn, now, row.last_reason ?? 'agent-quota')
+          pendingKeys.add(`${row.task_name}@${standIn}`)
+          fireAgent = standIn
           migrated = true
+        } else if (isAgentLoggedOut(fireAgent, now)) {
+          logger.warn({ task: row.task_name, agent: fireAgent }, 'Pending retry dropped: its agent is signed out and nobody else can take it')
+          deletePendingTaskRetry(row.task_name, fireAgent)
+          pendingKeys.delete(key)
+          appendTaskRun(row.task_name, fireAgent, 'skipped')
+          continue
         }
       }
 

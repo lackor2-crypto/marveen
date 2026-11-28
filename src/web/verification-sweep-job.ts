@@ -173,7 +173,7 @@ async function sweepOnce(now: number): Promise<VerificationSweepResult> {
       try {
         // Same sender rule as the dispatch path: the main agent must not be
         // nudged by a message that appears to come from itself.
-        createAgentMessage(verificationSender(row.agent), row.agent, reminderPrompt(row))
+        createAgentMessage(verificationSender(row.agent), row.agent, reminderPrompt(row), null, null, false, { redirect: false })
         return true
       } catch (err) {
         // A dead agent is exactly what this sweep is for -- log it and let the

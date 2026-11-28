@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto'
+import { isAgentUnableToWork } from '../agent-able-to-work.js'
+import { pickLiveStandIn } from '../agent-live-gate-runner.js'
+import { ol } from '../../owner-lang.js'
 import { execSync, execFileSync, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {
@@ -103,6 +106,20 @@ export function buildBackgroundTaskSpawn(
 }
 
 export function spawnBackgroundTask(agentId: string, prompt: string): BackgroundTask | { error: string } {
+  // #1008: a signed-out or out-of-quota account runs nothing; a live one does it now.
+  let runAs = agentId
+  if (isAgentUnableToWork(agentId)) {
+    const standIn = pickLiveStandIn([agentId])
+    if (!standIn) {
+      return { error: ol(
+        `Nem indítottam el: ${agentId} fiókja most nem tud dolgozni (nincs bejelentkezve vagy elfogyott a kerete), és nincs másik élő fiók. Jelentkeztess be egy fiókot a Fiókok oldalon.`,
+        `Not started: the account of ${agentId} cannot work right now (signed out or out of quota) and no other account is live. Sign an account in on the Accounts page.`,
+      ) }
+    }
+    runAs = standIn
+    logger.warn({ agentId, runAs }, 'Background task runs on a live account instead')
+  }
+
   const id = randomBytes(4).toString('hex').toUpperCase()
   const session = bgSessionName(id)
 
@@ -111,7 +128,7 @@ export function spawnBackgroundTask(agentId: string, prompt: string): Background
     return { error: `Maximum ${MAX_CONCURRENT} egyidejű háttérfeladat ágensenként.` }
   }
 
-  const { tmuxArgs } = buildBackgroundTaskSpawn(agentId, session, CLAUDE())
+  const { tmuxArgs } = buildBackgroundTaskSpawn(runAs, session, CLAUDE())
 
   try {
     execFileSync(TMUX(), tmuxArgs, {

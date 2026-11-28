@@ -48,7 +48,7 @@ describe('sendSystemDirective', () => {
     const outcome = await sendSystemDirective('boni', 'agent-boni', '[CONTEXT-GUARD] test direktiva')
 
     expect(outcome).toBe('sent')
-    expect(createAgentMessage).toHaveBeenCalledWith(SYSTEM_DIRECTIVE_SENDER, 'boni', '[CONTEXT-GUARD] test direktiva')
+    expect(createAgentMessage).toHaveBeenCalledWith(SYSTEM_DIRECTIVE_SENDER, 'boni', '[CONTEXT-GUARD] test direktiva', null, null, false, { redirect: false })
     // The row content is the RAW directive body -- the recipient compares the
     // text after the envelope line against it, so the envelope must NOT be
     // stored (it would never match).

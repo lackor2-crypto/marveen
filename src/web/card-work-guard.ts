@@ -358,17 +358,18 @@ const NOTICE_TEXT: Record<string, { hu: string; en: string }> = {
     hu: 'Figyelem: a(z) {card} kártyára már landolt munka a fő ágon ({commit} -- {subject}). Ha ez folytatás vagy javítás, minden rendben; ha nem tudtál róla, nézd meg, mielőtt kétszer csináljátok meg.',
     en: 'Heads up: work for card {card} has already landed on the main branch ({commit} -- {subject}). If this is a follow-up or a fix, all good; if you did not know about it, check before it gets done twice.',
   },
-  'msg.warn.recipient_quota': {
-    hu: 'FIGYELEM: {to} most nem tud dolgozni (kimerült a kerete), az üzenet addig nem kerül feldolgozásra. Ne várj rá, {alt}',
-    en: 'HEADS UP: {to} cannot work right now (its quota is exhausted), so this message will not be handled until it recovers. Do not wait for it, {alt}',
+  // #1008: nothing is ever queued to an agent that is not live.
+  'msg.warn.redirected': {
+    hu: 'ÁTIRÁNYÍTVA: {to} {why}, ezért semmi nem került a sorába. Az üzenetet most {standIn} kapta meg, és ő végzi el.',
+    en: 'REDIRECTED: {to} {why}, so nothing was queued for it. {standIn} got the message now and does the work.',
   },
-  'msg.warn.recipient_stopped': {
-    hu: 'FIGYELEM: {to} most nem fut, az üzenet addig nem kerül feldolgozásra. Az üzenet SORBAN VÁR, és kézbesül, amint {to} elindul; ha {mins} percig folyamatosan nem fut, failed lesz. Ne küldd újra, amíg az id pending. Ne várj rá, {alt}',
-    en: 'HEADS UP: {to} is not running, so this message will not be handled until it is back. The message is QUEUED and is delivered as soon as {to} starts; if it stays down for {mins} minutes in a row, it becomes failed. Do not re-send while the id is pending. Do not wait for it, {alt}',
+  'msg.err.no_live_agent': {
+    hu: 'Nem küldtem el: {to} {why}, és most nincs másik bejelentkezett, futó ügynök, aki átvenné. Semmit nem tettem sorba. Jelentkeztesd be a fiókot a Fiókok oldalon vagy indíts el egy ügynököt, majd küldd el újra.',
+    en: 'Not sent: {to} {why}, and no other signed-in, running agent can take it over. Nothing was queued. Sign the account in on the Accounts page or start an agent, then send it again.',
   },
-  'msg.warn.alt_self': {
-    hu: 'ne adj át senkinek, és ne várj: kezdj neki azonnal magad.',
-    en: 'do not hand it to anyone and do not wait: start the work yourself, right now.',
+  'msg.err.do_it_yourself': {
+    hu: 'Nem küldtem el: {to} {why}, és rajtad kívül nincs élő ügynök. Semmit nem tettem sorba: ne adj át senkinek és ne várj, kezdj neki azonnal magad.',
+    en: 'Not sent: {to} {why}, and you are the only live agent. Nothing was queued: do not hand it to anyone and do not wait, start the work yourself, right now.',
   },
   'cb.warn.executor_limit': {
     hu: 'Figyelem: a(z) {project} projekt végrehajtójának (VS Code) a kerete kimerült, {until}-ig nem tud dolgozni. A feladat sorban áll, és a visszaálláskor magától elindul; ne várj rá addig, és ne add ki mástól ugyanezt.',

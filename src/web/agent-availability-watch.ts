@@ -13,7 +13,8 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID, STORE_DIR } from '../config.js'
-import { mainAgentEffectiveConfigDir } from './agent-config.js'
+import { mainAgentEffectiveConfigDir, resolveMainAgentConfigDir } from './agent-config.js'
+import { activeYearKeyFile } from './claude-year-key.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { createAgentMessage, getPendingMessages } from '../db.js'
 import { listBrokerCandidateNames, readAgentPane, readAgentPaneAsync, readBrokerCandidate } from './context-broker-store.js'
@@ -109,6 +110,8 @@ function logEdge(t: AvailabilityTransition, note: string): void {
 function agentSignedOut(agent: string): boolean {
   if (agent !== MAIN_AGENT_ID) return false
   try {
+    // #1008: a one-year key in use signs the account in, whatever the login file says.
+    if (activeYearKeyFile(resolveMainAgentConfigDir() ?? null)) return false
     return credentialsSignedOut(readFileSync(join(mainAgentEffectiveConfigDir(), '.credentials.json'), 'utf-8'))
   } catch { return false }
 }
@@ -155,7 +158,7 @@ function notifyAvailable(t: AvailabilityTransition, state: AvailabilityState): s
   if (!mayNotify(state, t.agent, t.at)) return 'no message (within the gap since the last one)'
   const plan = planPendingText(readPendingSummary(t.agent))
   if (!plan.send) return plan.note
-  createAgentMessage('system', t.agent, availableMessage(t.agent, t.fromReason, plan.text), 'availability-watch')
+  createAgentMessage('system', t.agent, availableMessage(t.agent, t.fromReason, plan.text), 'availability-watch', null, false, { redirect: false })
   state.notifiedAt[t.agent] = t.at
   return plan.note
 }
@@ -206,6 +209,10 @@ export function availabilityTick(now: number = Date.now(), panes?: Record<string
     const prev = state.agents
     const next = measureFleet(prev, now, panes)
     const retry = new Set<string>()
+    // #1008: the message gate judges the recipient from this file, so the fresh
+    // measurement has to be there before anything is sent about it.
+    writeAvailabilityState({ ...state, agents: Object.fromEntries(next.map((a) => [a.agent, a])) })
+    _resetSignedOutCache()
     for (const t of planTransitions(prev, next)) {
       let note = 'logged'
       if (t.to === 'available') {

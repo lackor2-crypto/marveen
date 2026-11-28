@@ -11,6 +11,7 @@ import {
   markPendingFederatedFailed,
   setMessageResult,
   createAgentMessage,
+  judgeAgentMessage,
   stampMessageTrace,
   upsertOtelSpan,
   onAgentMessageCreated,
@@ -452,21 +453,72 @@ function batchDeliverBacklog(agent: string, agentPending: AgentMessage[], now: n
   lines.push(`Summary: ${old.length} old message(s) from ${senderSummary}. Check the message log for full details.`)
 
   const summaryContent = lines.join('\n')
+  // Create ONE new pending message with the summary. It will be picked up by
+  // the router on the next tick and delivered normally (or via PULL if main agent).
+  // Queued BEFORE the originals are closed, so a refusal loses nothing. #1008:
+  // it is about this agent's own queue, so nobody stands in for it.
+  try { createAgentMessage('system', agent, summaryContent, null, null, false, { redirect: false }) }
+  catch (err) {
+    logger.warn({ err, agent }, 'message-router: backlog summary not queued, originals left as they are')
+    return
+  }
   // Mark all batched messages as done. Use markMessageDone so they transition
   // cleanly (with COALESCE backfill for delivered_at if needed).
   for (const m of old) {
     markMessageDone(m.id, `batched into backlog summary for ${agent}`)
     batchedMsgIdsThisTick.add(m.id)
   }
-  // Create ONE new pending message with the summary. It will be picked up by
-  // the router on the next tick and delivered normally (or via PULL if main agent).
-  createAgentMessage('system', agent, summaryContent)
   logger.info({
     agent,
     batchedCount: old.length,
     recentRemaining: recent.length,
     oldestBatched: old[0]?.created_at,
   }, 'message-router: reconnect-backlog batched — summary message created')
+}
+
+// #1008: how long a message may wait for a stopped agent (it may be restarting)
+// before a live one takes it over. Signed out or out of quota: at once.
+const STOPPED_GRACE_MS = 2 * 60 * 1000
+// These senders write ABOUT the recipient (directives, lock and availability
+// notices): nobody else may get them.
+const PERSONAL_SENDERS = new Set(['system', 'desktop-lock'])
+
+/**
+ * #1008: nothing stays queued for an agent that can no longer work. Waiting work
+ * moves to a live agent at once; what cannot move is closed when the recipient is
+ * signed out, and otherwise left to the retry window. Returns the closed ids.
+ */
+export function moveWorkOffDeadAgents(pending: AgentMessage[], now: number): Set<number> {
+  const closed = new Set<number>()
+  const verdicts = new Map<string, ReturnType<typeof judgeAgentMessage>>()
+  for (const msg of pending) {
+    try {
+      const key = `${msg.from_agent}\n${msg.to_agent}`
+      let verdict = verdicts.get(key)
+      if (!verdict) {
+        verdict = judgeAgentMessage(msg.from_agent, msg.to_agent)
+        verdicts.set(key, verdict)
+      }
+      if (verdict.action === 'deliver') continue
+      // A relayed owner message is the channel coordinator's to replay, not work to move.
+      if (classifyAgentMessage(msg.from_agent, msg.to_agent, msg.owner_verified)?.category === 'channel-inbound') continue
+      if (verdict.reason === 'stopped' && now - msg.created_at * 1000 < STOPPED_GRACE_MS) continue
+      if (verdict.action === 'redirect' && !PERSONAL_SENDERS.has(msg.from_agent)) {
+        // The gate addresses the copy to the stand-in; the original closes only after it exists.
+        const copy = createAgentMessage(msg.from_agent, msg.to_agent, msg.content, msg.origin_note, null, msg.owner_verified === 1)
+        markMessageDone(msg.id, `Moved to ${copy.to_agent} as message ${copy.id}: ${msg.to_agent} cannot work (${verdict.reason})`)
+      } else if (verdict.reason === 'signed_out') {
+        markMessageFailed(msg.id, `Closed: ${msg.to_agent} is signed out, and a signed-out agent gets nothing`)
+      } else continue
+      routerLoggedMisses.delete(msg.id)
+      routerInjectFailures.delete(msg.id)
+      closed.add(msg.id)
+      logger.warn({ id: msg.id, from: msg.from_agent, to: msg.to_agent, reason: verdict.reason }, 'message-router: taken off an agent that cannot work')
+    } catch (err) {
+      logger.warn({ err, id: msg.id }, 'message-router: could not move a message off a dead agent')
+    }
+  }
+  return closed
 }
 
 // One router pass: drain up to MAX_MESSAGES_PER_TICK pending inter-agent
@@ -490,8 +542,10 @@ export async function runMessageRouterTick(): Promise<void> {
     const localPending: AgentMessage[] = []
     const federatedPending: AgentMessage[] = []
     for (const m of allPending) (isQualifiedId(m.to_agent) ? federatedPending : localPending).push(m)
-    const pending = localPending.slice(0, MAX_MESSAGES_PER_TICK)
+    const batch = localPending.slice(0, MAX_MESSAGES_PER_TICK)
     const now = Date.now()
+    const moved = moveWorkOffDeadAgents(batch, now)
+    const pending = batch.filter((m) => !moved.has(m.id))
     // ---- update absent/present tracking for all receivers in this tick ----
     // Rebuild the stuck-detector's view of which agents are absent RIGHT NOW.
     // Shared across all messages to the same agent (one sessionExistsOnHost call

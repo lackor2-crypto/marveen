@@ -6,6 +6,7 @@ import { getEffectiveSettingValue } from './settings-store.js'
 import { logger } from './logger.js'
 import { TOOL_TIMEOUTS, OLLAMA_EMBED_FAILFAST } from './tool-timeouts.js'
 import { EMBED_MODEL } from './embedding-model.js'
+import { NoLiveAgentError, redirectedContent, type RecipientDecision } from './agent-live-gate.js'
 
 let db: Database.Database
 
@@ -2583,6 +2584,19 @@ export function onAgentMessageCreated(listener: (msg: AgentMessage) => void): ()
   return () => { agentMessageListeners.delete(listener) }
 }
 
+// #1008: the gate that keeps work away from an agent that cannot do it. Set once
+// at server start (web/agent-live-gate-runner.ts); every queued message passes it.
+let agentMessageGate: ((from: string, to: string) => RecipientDecision) | null = null
+
+export function setAgentMessageGate(gate: ((from: string, to: string) => RecipientDecision) | null): void {
+  agentMessageGate = gate
+}
+
+/** The gate's verdict for a message that is already in the queue. */
+export function judgeAgentMessage(from: string, to: string): RecipientDecision {
+  return agentMessageGate?.(from, to) ?? { action: 'deliver' }
+}
+
 export function createAgentMessage(
   from: string,
   to: string,
@@ -2590,7 +2604,15 @@ export function createAgentMessage(
   originNote?: string | null,
   traceCtx?: { trace_id: string; span_id: string; parent_span_id: string | null } | null,
   ownerVerified = false,
+  // false: this text is about the recipient itself, so nobody else may get it.
+  options: { redirect?: boolean } = {},
 ): AgentMessage {
+  const verdict = agentMessageGate?.(from, to)
+  if (verdict && verdict.action !== 'deliver') {
+    if (verdict.action === 'refuse' || options.redirect === false) throw new NoLiveAgentError(to, verdict.reason)
+    content = redirectedContent(to, verdict.reason, content)
+    to = verdict.to
+  }
   const owner_verified = ownerVerified ? 1 : 0
   const now = Math.floor(Date.now() / 1000)
   const info = db.prepare(

@@ -77,7 +77,7 @@ export async function sendSystemDirective(
 ): Promise<SendOutcome> {
   // Anchor first, inject second -- the recipient may verify the instant the
   // prompt lands. No await between the two DB statements (see module header).
-  const msg = createAgentMessage(SYSTEM_DIRECTIVE_SENDER, toAgent, text)
+  const msg = createAgentMessage(SYSTEM_DIRECTIVE_SENDER, toAgent, text, null, null, false, { redirect: false })
   markMessageDelivered(msg.id)
 
   const wrapped = `${systemDirectiveEnvelope(msg.id)}\n${text}`

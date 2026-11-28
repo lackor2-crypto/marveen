@@ -19698,10 +19698,13 @@ async function sendChatMessage(toAgent) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ from, to: toAgent, content }),
     })
-    if (!res.ok) { const err = await res.json(); throw new Error(err.error || 'Hiba') }
+    if (!res.ok) { const err = await res.json(); throw new Error(err.message || err.error || 'Hiba') }
     const sent = await res.json().catch(() => ({}))
     if (textarea) textarea.value = ''
-    showToast(t(sent.owner_verified === 1 ? 'messages.sent_as_owner' : 'messages.sent'))
+    // #1008: the recipient could not work, so say who got the message instead.
+    const redirected = sent.warning?.key === 'msg.warn.redirected' ? sent.warning.message : ''
+    if (redirected) showToast(redirected, 15000)
+    else showToast(t(sent.owner_verified === 1 ? 'messages.sent_as_owner' : 'messages.sent'))
     await loadChatThread(toAgent)
     await loadChatAgentList()
   } catch (e) {

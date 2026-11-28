@@ -23,10 +23,7 @@ import { createAgentMessage } from '../db.js'
 import { logger } from '../logger.js'
 import { scanReposNeedingCommitPush, type CommitPushRepo, type CommitPushScan } from '../git-sync.js'
 import { atomicWriteFileSync } from './atomic-write.js'
-import { listAgentNames, readAgentModel } from './agent-config.js'
-import { agentSessionName, sessionExistsOnHost } from './agent-process.js'
-import { MAIN_CHANNELS_SESSION } from './main-agent.js'
-import { readRateLimitSnapshot } from './rate-limit-status-io.js'
+import { fleetAgentNames, liveWorkerCandidate } from './agent-live-gate-runner.js'
 import { pickSmartestWorker, type WorkerCandidate, type WorkerPick } from './smartest-worker.js'
 
 /** Ide jegyezzuk fel az utolso kiadast -- ezt mutatja a gomb alatti sor. */
@@ -46,24 +43,11 @@ export interface CommitPushDispatch {
   messageId: number
 }
 
-/** Egy elo agens-jelolt allapota (fut-e, mennyi az 5 oras kerete). */
-function liveCandidate(agent: string): WorkerCandidate {
-  const session = agent === MAIN_AGENT_ID ? MAIN_CHANNELS_SESSION : agentSessionName(agent)
-  const snap = readRateLimitSnapshot(agent)
-  return {
-    agent,
-    model: readAgentModel(agent),
-    running: sessionExistsOnHost(null, session),
-    // KIZAROLAG az 5 oras keret szamit (Boss ismetelt szabalya) -- a heti szam
-    // KIJELZES, nem korlat, ezert ide nem vesszuk be.
-    fiveHourPct: snap?.fiveHour?.usedPct ?? null,
-    usageAt: snap?.updatedAt && snap.updatedAt > 0 ? snap.updatedAt : null,
-  }
-}
-
 /** Minden szoba johato agens elo allapota: a fo-agens es a flotta. */
 export function listWorkerCandidates(): WorkerCandidate[] {
-  return [MAIN_AGENT_ID, ...listAgentNames()].map(liveCandidate)
+  // #1008: "elo" = be van jelentkezve, fut es van kerete -- a futo, de
+  // kijelentkezett munkamenet nem jelolt (TG 8112).
+  return fleetAgentNames().map(liveWorkerCandidate)
 }
 
 export function readLastDispatch(): CommitPushDispatch | null {
@@ -145,7 +129,7 @@ export async function dispatchCommitPush(
   if (!pick) {
     return {
       ok: false, kind: 'no_agent',
-      message: 'Most egyetlen ágens sem tud dolgozni (élő + van 5 órás tokene). Indíts el egy ágenst, és próbáld újra.',
+      message: 'Most egyetlen ágens sem tud dolgozni (be van jelentkezve, fut és van 5 órás kerete). Semmit nem adtam ki. Jelentkeztess be egy fiókot vagy indíts el egy ágenst, és próbáld újra.',
     }
   }
 

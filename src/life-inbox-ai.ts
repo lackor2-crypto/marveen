@@ -19,6 +19,7 @@
 // Every answer is VALIDATED here: owner ids, folders and dates the model
 // invents are dropped, a new folder can only be created inside a person's own
 // folder, and nothing is moved -- the user still confirms every placement.
+import { agentLoginMissing } from './web/agent-login-missing.js'
 import { activeYearKeyFile, yearKeyProcessEnv } from './web/claude-year-key.js'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -111,6 +112,8 @@ export function listClaudeAccountCandidates(): ClaudeAccount[] {
     try {
       const dir = resolveAgentConfigDir(agent).configDir || join(homedir(), '.claude')
       if (!existsSync(join(dir, '.credentials.json')) && !activeYearKeyFile(dir)) continue
+      // #1008: a credentials file left behind by a sign-out is not a login.
+      if (agentLoginMissing(agent)) continue
       const snap = readRateLimitSnapshot(agent)
       out.push({
         agent, configDir: dir, model: readAgentModel(agent),

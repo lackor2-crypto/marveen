@@ -17,6 +17,9 @@ import { agentDir, listAgentNames, readAgentDisplayName } from '../agent-config.
 import { currentBotName } from '../../config.js'
 import { startAgentProcess, isAgentRunning, sessionExistsOnHost } from '../agent-process.js'
 import { isMainChannelsAgent, MAIN_CHANNELS_SESSION } from '../main-agent.js'
+import { agentNotLiveReason } from '../agent-live-gate-runner.js'
+import { notLiveText } from '../../agent-live-gate.js'
+import { ol } from '../../owner-lang.js'
 import { listKanbanCards } from '../../db.js'
 import { similarCardsBeforeClose, approvalCardId, payloadCardId } from '../../kanban-related.js'
 import {
@@ -91,7 +94,9 @@ function notifyMainAgent(approval: Approval): void {
       `action=${approval.action_description}`,
       `timeout_at=${approval.timeout_at ?? 'null'}`,
     ].join(' ')
-    createAgentMessage('system', MAIN_AGENT_ID, content)
+    // #1008: approving is the main agent's role; it is never handed to a
+    // stand-in (which may be the requester itself). The owner sees it anyway.
+    createAgentMessage('system', MAIN_AGENT_ID, content, null, null, false, { redirect: false })
   } catch (err) {
     // Non-fatal: the approval is created regardless; main-agent notification is best-effort
     logger.warn({ err, approvalId: approval.id }, 'Failed to notify main agent of approval request')
@@ -113,7 +118,7 @@ function notifyRequester(approval: Approval): void {
       `resolved_by=${approval.resolved_by ?? 'unknown'}`,
       `reason=${approval.resolution_reason ?? ''}`,
     ].join(' ')
-    createAgentMessage('system', approval.agent_id, content)
+    createAgentMessage('system', approval.agent_id, content, null, null, false, { redirect: false })
   } catch (err) {
     logger.warn({ err, approvalId: approval.id }, 'Failed to notify requester of approval resolution')
   }
@@ -1056,6 +1061,20 @@ export async function tryHandleApprovals(ctx: RouteContext): Promise<boolean> {
         dispatched.push(agent)
         continue
       }
+      // #1008: an agent that is signed out or out of quota gets nothing, the
+      // main agent included -- and nobody else is silently put in its place,
+      // because the owner picked WHO checks. A stopped, signed-in one is
+      // started below.
+      if (isMainChannelsAgent(agent) || existsSync(agentDir(agent))) {
+        const notLive = agentNotLiveReason(agent)
+        if (notLive === 'signed_out' || notLive === 'quota') {
+          failed.push({ agent, error: ol(
+            `Nem adtam ki: ${agent} ${notLiveText(notLive, 'hu')}. Semmit nem tettem sorba; válassz egy bejelentkezett, szabad ügynököt.`,
+            `Not sent: ${agent} ${notLiveText(notLive, 'en')}. Nothing was queued; pick a signed-in agent with quota.`,
+          ) })
+          continue
+        }
+      }
       // The main agent (Marvin) is pickable too (Boss 2026-08-24), but its
       // lifecycle is NOT the sub-agent one: it has no agents/<name> dir and no
       // `agent-<name>` tmux session, so agentDir() would resolve to the project
@@ -1093,9 +1112,10 @@ export async function tryHandleApprovals(ctx: RouteContext): Promise<boolean> {
         // self-message, which classifyAgentMessage() rejects as trusted (see
         // team-trust.ts) AND which reads to the agent as a message from itself.
         // 'system' is the same sender the approval notifications already use.
-        createAgentMessage(verificationSender(agent), agent, prompt)
+        createAgentMessage(verificationSender(agent), agent, prompt, null, null, false, { redirect: false })
         dispatched.push(agent)
       } catch (err) {
+        resolveApprovalVerification(approvalId, agent, 'fail', ol('Nem sikerult kiadni.', 'Could not be sent.'))
         failed.push({ agent, error: err instanceof Error ? err.message : 'Failed to dispatch' })
       }
     }
