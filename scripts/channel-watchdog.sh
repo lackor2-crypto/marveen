@@ -209,7 +209,16 @@ if [ -n "$NODE_BIN" ] && [ -f "$INSTALL_DIR/dist/web/agent-process.js" ]; then
     fi
     log "main-agent $_cfg_mode CLAUDE_CONFIG_DIR=$_cfg_dir"
   fi
-  unset _cfg_raw _cfg_line _cfg_mode _cfg_dir
+  # #1004: same as channels.sh -- the account's switched-on one-year key.
+  _yk_dir=""
+  if [ -n "$_cfg_line" ] && [ -d "$_cfg_dir" ]; then
+    case "$_cfg_mode" in explicit|rotated) _yk_dir="$_cfg_dir" ;; esac
+  fi
+  if [ -f "$INSTALL_DIR/scripts/lib/year-key-env.sh" ]; then
+    . "$INSTALL_DIR/scripts/lib/year-key-env.sh"
+    CFG_ENV="${CFG_ENV}$(year_key_env "$INSTALL_DIR" "$NODE_BIN" --config-dir "$_yk_dir")"
+  fi
+  unset _cfg_raw _cfg_line _cfg_mode _cfg_dir _yk_dir
 fi
 
 

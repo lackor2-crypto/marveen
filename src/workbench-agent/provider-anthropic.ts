@@ -21,6 +21,7 @@
  * `life-inbox-ai.ts`: egy CLI-hivas nem csuszhat at egy fizetos vegpontra
  * csak azert, mert a kornyezetben ott felejtettek egy kulcsot.
  */
+import { activeYearKeyFile, yearKeyProcessEnv } from '../web/claude-year-key.js'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -58,7 +59,7 @@ export function workbenchModel(): string {
 export function loggedInConfigDir(agent = MAIN_AGENT_ID): string | null {
   try {
     const dir = resolveAgentConfigDir(agent).configDir || join(homedir(), '.claude')
-    return existsSync(join(dir, '.credentials.json')) ? dir : null
+    return existsSync(join(dir, '.credentials.json')) || activeYearKeyFile(dir) ? dir : null
   } catch {
     return null
   }
@@ -188,6 +189,7 @@ async function* streamViaCli(req: AICallRequest, configDir: string, model: strin
   const cwd = mkdtempSync(join(tmpdir(), 'marveen-workbench-'))
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: configDir }
   for (const k of STRIPPED_ENV) delete env[k]
+  Object.assign(env, yearKeyProcessEnv(configDir))
   if (extraEnv) Object.assign(env, extraEnv)
   const args = [
     '-p', '--model', model,

@@ -1,3 +1,4 @@
+import { yearKeyProcessEnv } from './web/claude-year-key.js'
 import { statSync, mkdirSync, writeFileSync, existsSync, readFileSync, symlinkSync, readdirSync, lstatSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir, userInfo } from 'node:os'
@@ -528,6 +529,7 @@ async function executeHeartbeat(): Promise<void> {
     // the SDK config-dir code honours.
     const { text } = await runAgent(prompt, undefined, undefined, false, HEARTBEAT_AGENT_CWD, {
       CLAUDE_CONFIG_DIR: HEARTBEAT_CONFIG_DIR,
+      ...yearKeyProcessEnv(null),
     })
     if (text) {
       await notifyTelegram(text)

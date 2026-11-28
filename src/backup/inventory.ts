@@ -74,6 +74,8 @@ const STORE_SECRETS = [
   '.dashboard-token', '.vault-key', 'vault.json', 'vault-bindings.json', 'vault-acl.json',
   'google-tokens.json', 'google-oauth-client.json', '.github-tokens.json', '.git-tokens.json',
   'mega-accounts.json', '.claude-oauth-token',
+  // #1004: the per-account one-year Claude keys and their index (a folder).
+  'claude-year-keys',
 ] as const
 const STORE_SETTINGS = [
   'autonomy-config.json', 'email-rules.json', 'agents-desired.json', 'config-overrides.json',

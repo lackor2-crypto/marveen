@@ -314,10 +314,10 @@ export async function tryHandleAgentTerminal(ctx: RouteContext): Promise<boolean
 
       // phase === 'confirm': a sikert BIZONYITANI kell, nem felteteleZni.
       const configDir = resolveAgentConfigDir(name).configDir || null
-      let fresh = readCredentialFreshness(configDir)
+      let fresh = readCredentialFreshness(configDir, Date.now(), { loginFileOnly: true })
       for (let i = 0; i < 15 && fresh.verdict !== 'valid'; i++) {
         await sleep(1000)
-        fresh = readCredentialFreshness(configDir)
+        fresh = readCredentialFreshness(configDir, Date.now(), { loginFileOnly: true })
       }
       if (fresh.verdict === 'valid') {
         json(res, { ok: true, phase, proven: true, expiresAt: fresh.expiresAt ?? null })

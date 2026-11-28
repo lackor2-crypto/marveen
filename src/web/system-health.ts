@@ -47,6 +47,7 @@
  * shelling out, bounded work (a tar listing is read as a stream, logs are
  * sampled from the tail), so the overview endpoint stays fast.
  */
+import { activeYearKeyFile } from './claude-year-key.js'
 import { existsSync, readdirSync, readFileSync, statSync, openSync, readSync, closeSync, accessSync, constants } from 'node:fs'
 import { open, readdir } from 'node:fs/promises'
 import { statfsSync } from 'node:fs'
@@ -486,7 +487,9 @@ function parseAuthStatus(configDir: string, out: string): NamedCred {
     const o = JSON.parse(out) as Record<string, unknown>
     if (!o || typeof o !== 'object') return 'vak'
     utolsoCim.set(configDir, typeof o.email === 'string' && o.email.trim() ? o.email.trim() : null)
-    return o.loggedIn === true ? 'be' : 'ki'
+    // #1004: signed out of the login file but running on a one-year key is
+    // still a working account.
+    return o.loggedIn === true || activeYearKeyFile(configDir) ? 'be' : 'ki'
   } catch { return 'vak' }
 }
 

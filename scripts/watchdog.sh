@@ -63,6 +63,11 @@ agent_launch_env() {
   if [ -d "$AGENT_DIR/.claude-config" ] && [ -s "$INSTALL_DIR/store/.claude-oauth-token" ]; then
     printf '%s' "export CLAUDE_CONFIG_DIR=\"$AGENT_DIR/.claude-config\" && export CLAUDE_CODE_OAUTH_TOKEN=\"\$(cat '$INSTALL_DIR/store/.claude-oauth-token')\" && "
   fi
+  # #1004: the agent's own switched-on one-year key wins over the fleet token.
+  if [ -f "$INSTALL_DIR/scripts/lib/year-key-env.sh" ]; then
+    . "$INSTALL_DIR/scripts/lib/year-key-env.sh"
+    year_key_env "$INSTALL_DIR" "$(command -v node || true)" --agent "$(basename "$AGENT_DIR")"
+  fi
 }
 
 # Self-test hook, mirroring --resolve-provider: print the launch-env prefix

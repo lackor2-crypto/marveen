@@ -13,6 +13,7 @@ import { readBody, json } from '../http-helpers.js'
 import type { RouteContext } from './types.js'
 import { exactTmuxTarget } from '../tmux-target.js'
 import { agentSpawnConfigDir, FLEET_OAUTH_TOKEN_PATH } from '../agent-process.js'
+import { yearKeyShellExport } from '../claude-year-key.js'
 import { channelProbeStateEnv } from '../mcp-probe-env.js'
 
 const TMUX = makeLazyBinResolver('tmux')
@@ -69,10 +70,11 @@ export function buildBackgroundTaskSpawn(
   const spawn = agentSpawnConfigDir(agentId)
   // $(cat) at run time, exactly like the interactive launcher: the secret never
   // lands in the command string, so it cannot show up in `ps` or in a log.
-  const configEnv = spawn.configDir
+  // #1004: a fleet-isolated dir is not an account of its own, hence the null.
+  const configEnv = (spawn.configDir
     ? `export CLAUDE_CONFIG_DIR="${spawn.configDir}" && ` +
       (spawn.useFleetToken ? `export CLAUDE_CODE_OAUTH_TOKEN="$(cat '${FLEET_OAUTH_TOKEN_PATH}')" && ` : '')
-    : ''
+    : '') + yearKeyShellExport(spawn.useFleetToken ? null : spawn.configDir)
   const shellCmd = [
     `export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH"`,
     `${configEnv}${claudeBin} -p "$BG_PROMPT" --output-format text 2>&1`,

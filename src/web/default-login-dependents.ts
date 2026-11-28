@@ -30,6 +30,7 @@ import { MAIN_AGENT_ID } from '../config.js'
 import { listAgentNames, readAgentModel, readAgentAuthMode } from './agent-config.js'
 import { resolveAgentConfigDir } from './claude-plans.js'
 import { resolveOpenRouterModel } from './openrouter-models.js'
+import { activeYearKeyFile } from './claude-year-key.js'
 
 /**
  * A döntés maga, a lemeztől elválasztva -- ez az, amit tesztelni érdemes.
@@ -74,7 +75,21 @@ export function usesClaudeLogin(authMode: string, resolvedModel: string): boolea
   return resolvedModel.startsWith('claude-')
 }
 
+/** #1004: the one-year key file an agent launches with, or null. For the shell
+ *  launchers (scripts/claude-year-key-path.mjs); same gate as the dashboard's. */
+export function agentYearKeyFile(name: string): string | null {
+  if (!usesClaudeLogin(readAgentAuthMode(name), resolveOpenRouterModel(readAgentModel(name)))) return null
+  const own = resolveAgentConfigDir(name)
+  // An account that cannot be resolved must not be swapped for the default one.
+  return own.planUnresolved ? null : activeYearKeyFile(own.configDir)
+}
+
 export function agentsUsingLogin(configDir: string | null): string[] {
+  return agentsWithLogin(own => own === configDir)
+}
+
+/** The agents that sign in with Claude and whose config dir the caller accepts. */
+export function agentsWithLogin(matches: (configDir: string | null) => boolean): string[] {
   const names = [MAIN_AGENT_ID, ...listAgentNames()]
   const out: string[] = []
   for (const name of names) {
@@ -82,7 +97,7 @@ export function agentsUsingLogin(configDir: string | null): string[] {
       const own = resolveAgentConfigDir(name).configDir
       const model = resolveOpenRouterModel(readAgentModel(name))
       if (!usesClaudeLogin(readAgentAuthMode(name), model)) continue
-      if (own !== configDir) continue
+      if (!matches(own)) continue
       out.push(name)
     } catch { /* egy olvashatatlan agens-konfig nem donthet a mondatrol */ }
   }

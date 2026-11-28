@@ -15,6 +15,8 @@
 //
 // ONE login flow at a time, though: they all drive the same tmux window, and two
 // people pasting codes into one pane helps nobody.
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
+import { MAIN_SLOT, saveYearKey } from './claude-year-key.js'
 import { execFile } from 'node:child_process'
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -37,7 +39,7 @@ import { exactTmuxTarget } from './tmux-target.js'
 import { channelProbeStateEnv } from './mcp-probe-env.js'
 import {
   parseAuthStatus,
-  readLoginPane,
+  readLoginPane, readSetupToken,
   isLoginComplete,
   pickBrowserAuthUrl,
   planIdFromLabel,
@@ -131,6 +133,8 @@ interface LoginSession {
   label: string
   /** Melyik cimhez kotottuk ezt az UJ slotot a felvetelkor. */
   expectedEmail?: string | null
+  /** #1004: the flow makes a one-year key in this throwaway dir. */
+  yearKey?: { slot: string; setupDir: string }
   codeSubmitted: boolean
   registered: boolean
   /** True when this flow REPAIRS an account that already existed, rather than
@@ -576,6 +580,7 @@ async function startDefaultLogin(opts: { email?: string; useConsole?: boolean; f
     return { ok: true, isDefault: true }
   }
 
+  await discardSetupDir()
   await killSession()
   const args = ['auth', 'login', opts.useConsole ? '--console' : '--claudeai']
   if (opts.email && /^[^\s@]+@[^\s@]+$/.test(opts.email)) args.push('--email', opts.email)
@@ -731,6 +736,7 @@ async function startLoginNow(
     return { ok: true, planId }
   }
 
+  await discardSetupDir()
   await killSession()
   try {
     mkdirSync(configDir, { recursive: true, mode: 0o700 })
@@ -810,6 +816,21 @@ export interface LoginStatus {
   expectedEmail?: string | null
   /** State, not event: is ~/.claude signed in at this very moment? */
   defaultLoggedIn: boolean
+  /** #1004: set while the running flow makes a one-year key, not a login. */
+  yearKeySlot?: string | null
+  /** #1004: how the last key-making flow ended. Kept on every poll, because the
+   *  server may notice the end before the page asks. Holds no secret. */
+  yearKeyResult?: YearKeyFlowResult | null
+}
+
+export interface YearKeyFlowResult {
+  slot: string
+  at: number
+  ok: boolean
+  reason?: 'other_account' | 'timeout' | 'closed' | 'failed' | 'not_saved'
+  expected?: string | null
+  actual?: string | null
+  detail?: string | null
 }
 
 // The default phase here is 'idle', not 'starting'. It used to be 'starting',
@@ -849,7 +870,19 @@ export function loginStatus(): Promise<LoginStatus> {
 }
 
 async function loginStatusNow(): Promise<LoginStatus> {
-  if (!current) return idle(await listAccountsAsync())
+  if (current?.yearKey) return withYearKeyResult(await yearKeyStatusNow(current, current.yearKey))
+  return withYearKeyResult(await signInStatusNow())
+}
+
+function withYearKeyResult(status: LoginStatus): LoginStatus {
+  return { ...status, yearKeyResult }
+}
+
+async function signInStatusNow(): Promise<LoginStatus> {
+  if (!current) {
+    await sweepSetupDirs()
+    return idle(await listAccountsAsync())
+  }
 
   // Completion is tested BEFORE the age limit, deliberately: a login that
   // finished at 14:59 must not be reported as a timeout because the poll landed
@@ -990,6 +1023,152 @@ async function loginStatusNow(): Promise<LoginStatus> {
   }
 }
 
+// --- one-year key (#1004) --------------------------------------------------
+//
+// `claude setup-token` runs in the same login pane, with the same browser shim
+// and the same paste-the-code fallback. Two differences: it runs in a throwaway
+// config dir, so the account's own login is never touched, and its result is a
+// secret printed on the pane, which is read once, stored, and the pane closed.
+//
+// The server watches the pane itself: the browser usually finishes the approval
+// on its own, and a key printed while nobody has the page open must not be lost.
+
+let yearKeyResult: YearKeyFlowResult | null = null
+const YEAR_KEY_WATCH_MS = 2_000
+
+/** Remove the throwaway config dir of a running key flow: the CLI may have put
+ *  credentials in it. */
+async function discardSetupDir(): Promise<void> {
+  const dir = current?.yearKey?.setupDir
+  if (dir) await rm(dir, { recursive: true, force: true }).catch((err) => logger.warn({ err, dir }, 'claude-auth: could not remove the key setup directory'))
+}
+
+/** The address the approval belonged to, if the CLI wrote it down. */
+async function approvedEmailIn(setupDir: string): Promise<string | null> {
+  try {
+    const raw = JSON.parse(await readFile(join(setupDir, '.claude.json'), 'utf-8')) as { oauthAccount?: { emailAddress?: unknown } }
+    const email = raw?.oauthAccount?.emailAddress
+    if (typeof email === 'string' && email.trim()) return email.trim()
+  } catch { /* nothing written there */ }
+  return null
+}
+
+let setupSwept = false
+
+/** A restart in the middle of a key flow leaves its throwaway dir behind. */
+async function sweepSetupDirs(): Promise<void> {
+  if (setupSwept) return
+  setupSwept = true
+  const names = await readdir(loginTmpDir()).catch(() => [] as string[])
+  for (const name of names.filter(n => n.startsWith('setup-'))) {
+    await rm(join(loginTmpDir(), name), { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/** Make a one-year key for one account. `planId` null = the default account. */
+export function startYearKey(planId: string | null): Promise<StartLoginResult> {
+  return inTurn(() => startYearKeyNow(planId))
+}
+
+async function startYearKeyNow(planId: string | null): Promise<StartLoginResult> {
+  const row = (await freshAccounts()).find(r => (planId === null ? r.isDefault : r.id === planId))
+  if (!row) {
+    return { ok: false, errorKey: 'claudeauth.yk_err_no_account', error: 'Ezt a fiókot nem találom a listában. Frissítsd az oldalt, és próbáld újra.' }
+  }
+  const slot = planId ?? MAIN_SLOT
+  if (current?.yearKey?.slot === slot && (await sessionExists()) && Date.now() - current.startedAt <= LOGIN_MAX_AGE_MS) {
+    logger.info({ slot }, 'claude-auth: key flow already running, ignoring duplicate start click')
+    return { ok: true }
+  }
+  await discardSetupDir()
+  await killSession()
+  current = null
+  const setupDir = join(loginTmpDir(), `setup-${slot}`)
+  try {
+    await rm(setupDir, { recursive: true, force: true })
+    await mkdir(setupDir, { recursive: true, mode: 0o700 })
+  } catch (err) {
+    logger.warn({ err, setupDir }, 'claude-auth: could not create the key setup directory')
+    return { ok: false, errorKey: 'claudeauth.yk_err_start', error: 'A kulcskészítést nem sikerült elindítani.' }
+  }
+  const quoted = [CLAUDE(), 'setup-token'].map(a => `'${a.replace(/'/g, `'\\''`)}'`).join(' ')
+  const command = `${quoted}; printf '\\nMARVEEN_LOGIN_EXIT=%s\\n' "$?"; sleep 900`
+  const shim = prepareBrowserShim()
+  try {
+    await run(TMUX(), spawnArgs(setupDir, command, shim), 10_000)
+  } catch (err) {
+    logger.warn({ err }, 'claude-auth: could not start the key setup session')
+    await rm(setupDir, { recursive: true, force: true }).catch(() => {})
+    return { ok: false, errorKey: 'claudeauth.yk_err_start', error: 'A kulcskészítést nem sikerült elindítani.' }
+  }
+  const expectedEmail = row.expectedEmail ?? row.identity.email ?? null
+  const flow = {
+    startedAt: Date.now(), configDir: setupDir, planId, label: row.label,
+    codeSubmitted: false, registered: true, reused: true, urlLog: shim?.log ?? null,
+    expectedEmail, yearKey: { slot, setupDir },
+  }
+  current = flow
+  yearKeyResult = null
+  const watch = setInterval(() => {
+    if (current !== flow) { clearInterval(watch); return }
+    void loginStatus().catch((err) => logger.warn({ err }, 'claude-auth: key flow check failed'))
+  }, YEAR_KEY_WATCH_MS)
+  watch.unref?.()
+  logger.info({ slot }, 'claude-auth: one-year key flow started')
+  return { ok: true }
+}
+
+async function yearKeyStatusNow(
+  flow: NonNullable<typeof current>,
+  yk: { slot: string; setupDir: string },
+): Promise<LoginStatus> {
+  const finish = async (result: Omit<YearKeyFlowResult, 'slot' | 'at'>): Promise<LoginStatus> => {
+    await killSession()
+    await discardSetupDir()
+    current = null
+    yearKeyResult = { slot: yk.slot, at: Date.now(), ...result }
+    return idle(await listAccountsAsync(), result.ok ? 'done' : 'failed')
+  }
+  const screen = await capturePane()
+  // Read before every other check: a key that arrived late is still a key.
+  const token = readSetupToken(screen)
+  if (token) {
+    const actual = await approvedEmailIn(yk.setupDir)
+    const expected = flow.expectedEmail ?? null
+    // The browser approves with whichever account is signed in there. A key of
+    // another account must never be filed under this one.
+    if (actual && expected && actual.toLowerCase() !== expected.toLowerCase()) {
+      logger.warn({ slot: yk.slot }, 'claude-auth: the key was approved by a DIFFERENT account, discarded')
+      return finish({ ok: false, reason: 'other_account', expected, actual })
+    }
+    try {
+      saveYearKey(yk.slot, token, { approvedEmail: actual })
+    } catch (err) {
+      logger.error({ err: (err as Error).message, slot: yk.slot }, 'claude-auth: the new key could not be saved')
+      return finish({ ok: false, reason: 'not_saved', detail: (err as NodeJS.ErrnoException).code ?? null })
+    }
+    logger.info({ slot: yk.slot }, 'claude-auth: one-year key saved (switched off)')
+    return finish({ ok: true })
+  }
+  if (Date.now() - flow.startedAt > LOGIN_MAX_AGE_MS) return finish({ ok: false, reason: 'timeout' })
+  if (!(await sessionExists())) return finish({ ok: false, reason: 'closed' })
+  const pane = readLoginPane(screen, flow.codeSubmitted)
+  // The CLI said it failed, or it exited without printing a key.
+  if (pane.phase === 'failed' || /MARVEEN_LOGIN_EXIT=[1-9]/.test(screen)) {
+    return finish({ ok: false, reason: 'failed', detail: pane.error })
+  }
+  const accounts = await listAccountsAsync()
+  return {
+    active: true, phase: pane.phase === 'done' ? 'working' : pane.phase, url: pane.url,
+    browserUrl: readBrowserUrl(flow.urlLog), error: null,
+    label: flow.label, planId: flow.planId, done: false,
+    isDefault: flow.planId === null, accounts,
+    defaultLoggedIn: isDefaultLoggedIn(accounts),
+    expectedEmail: flow.expectedEmail ?? null,
+    yearKeySlot: yk.slot,
+  }
+}
+
 /** Hand the pasted code to the waiting CLI. */
 export function submitCode(code: string): Promise<{ ok: boolean; error?: string }> {
   return inTurn(() => submitCodeNow(code))
@@ -1022,8 +1201,14 @@ async function submitCodeNow(code: string): Promise<{ ok: boolean; error?: strin
 export function cancelLogin(): Promise<void> {
   return inTurn(async () => {
     await killSession()
+    await discardSetupDir()
     current = null
   })
+}
+
+/** The `claude` program, for the key test (#1004). */
+export function claudeBinPath(): string {
+  return CLAUDE()
 }
 
 /** Test seam. */
@@ -1103,5 +1288,6 @@ async function logoutNow(planId: string | null): Promise<LogoutResult> {
 
 export function _resetClaudeAuthForTest(): void {
   current = null
+  yearKeyResult = null
   invalidateAccountCache()
 }

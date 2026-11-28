@@ -27,6 +27,7 @@ import {
 } from '../pane-state.js'
 import { agentDir, listAgentNames, readAgentModel, readAgentClaudeConfigDir, readAgentClaudePlan, readAgentChannelProvider, readAgentAuthMode, readAgentDisplayName, readAgentRemoteConfig, readAgentRemoteHost, readAgentMemoryIsolation } from './agent-config.js'
 import { resolveAgentConfigDir } from './claude-plans.js'
+import { yearKeyShellExport } from './claude-year-key.js'
 import { provisionMemoryBoundaryDir } from './memory-boundary.js'
 import { renameSharedCredentialsIfSafe } from './claude-credentials-guard.js'
 import { atomicWriteFileSync } from './atomic-write.js'
@@ -1854,6 +1855,12 @@ export function startAgentProcess(name: string, opts: { fresh?: boolean } = {}):
         // only get the WARN.
         if (hasChannel) maybeAlertSharedConfigCollision(name)
       }
+    }
+    // #1004: the account's own one-year key, when the owner switched it on, wins
+    // over the fleet token and over the login file in the account's directory.
+    // The directory itself stays as resolved above.
+    if (needsFleetOauth) {
+      oauthTokenEnv = yearKeyShellExport(planResolution.configDir) || oauthTokenEnv
     }
     // Per-project trust pre-seed in the config root this session will ACTUALLY
     // use (isolated CLAUDE_CONFIG_DIR when set, shared ~/.claude.json

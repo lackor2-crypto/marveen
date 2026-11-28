@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, statSync, writeFileSync, utimesSync } from 'node:fs'
+import { activeYearKeyFile } from './claude-year-key.js'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
@@ -616,6 +617,12 @@ function resolveMainRespawnConfig(): { dir: string; mode: 'explicit' | 'isolated
   return null
 }
 
+/** #1004: the one-year key of the account the main agent respawns on. The
+ *  fleet-isolated dir is not an account of its own: that is the default one. */
+function mainYearKeyFile(cfg: { dir: string; mode: 'explicit' | 'isolated' } | null): string | null {
+  return activeYearKeyFile(cfg?.mode === 'explicit' ? cfg.dir : null)
+}
+
 // Build the claude command used to (re)spawn the main channels session via
 // `tmux respawn-pane`. Pure + exported so the contract test can LOCK the
 // presence of the `$HOME/.bun/bin` PATH export (without it the respawned bun
@@ -674,6 +681,12 @@ export function buildMainSessionRespawnCmd(opts: {
    */
   fleetToken?: boolean
   /**
+   * #1004: the switched-on one-year key file of the account this respawn runs
+   * on. Exported after the other token legs, so it wins. Parity with
+   * channels.sh. null/undefined => the account's normal sign-in.
+   */
+  yearKeyFile?: string | null
+  /**
    * Secondary plugin ids to co-listen on alongside `pluginId`, from
    * readExtraChannelPluginIds(). Omitting them is what silently half-mutes every
    * non-primary channel after a recovery respawn -- see that helper's comment.
@@ -716,6 +729,7 @@ export function buildMainSessionRespawnCmd(opts: {
       : opts.fleetToken
         ? [`&& export CLAUDE_CODE_OAUTH_TOKEN="$(cat '${FLEET_OAUTH_TOKEN_PATH}')"`]
         : []),
+    ...(opts.yearKeyFile ? [`&& export CLAUDE_CODE_OAUTH_TOKEN="$(cat '${opts.yearKeyFile}')"`] : []),
     '&&', opts.claudePath,
     ...(opts.continueSession ? ['--continue'] : []),
     '--dangerously-skip-permissions',
@@ -769,6 +783,7 @@ export function respawnMainSessionFresh(): void {
     isolatedConfigDir: respawnCfg?.dir ?? null,
     isolatedConfigMode: respawnCfg?.mode,
     fleetToken: hasFleetOauthToken(),
+    yearKeyFile: mainYearKeyFile(respawnCfg),
     stateDirEnv: mainChannelStateDirEnv(provider.type),
   })
   execFileSync(TMUX(), ['respawn-pane', '-k', '-t', exactTmuxTarget(MAIN_CHANNELS_SESSION), claudeCmd], { timeout: 15000 })
@@ -846,6 +861,7 @@ export async function resumeMarveenSession(): Promise<boolean> {
       isolatedConfigDir: respawnCfg?.dir ?? null,
       isolatedConfigMode: respawnCfg?.mode,
       fleetToken: hasFleetOauthToken(),
+      yearKeyFile: mainYearKeyFile(respawnCfg),
       stateDirEnv: mainChannelStateDirEnv(provider.type),
     })
     execFileSync(TMUX(), ['respawn-pane', '-k', '-t', exactTmuxTarget(MAIN_CHANNELS_SESSION), claudeCmd], { timeout: 15000 })
@@ -1069,6 +1085,7 @@ function respawnMarveenSessionFresh(): boolean {
       isolatedConfigDir: respawnCfg?.dir ?? null,
       isolatedConfigMode: respawnCfg?.mode,
       fleetToken: hasFleetOauthToken(),
+      yearKeyFile: mainYearKeyFile(respawnCfg),
       stateDirEnv: mainChannelStateDirEnv(provider.type),
     })
     execFileSync(TMUX(), ['respawn-pane', '-k', '-t', exactTmuxTarget(MAIN_CHANNELS_SESSION), claudeCmd], { timeout: 15000 })

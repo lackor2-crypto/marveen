@@ -21,6 +21,8 @@ const SYSTEM_FILES = new Set([
   'agents-desired.json', 'auto-restart.json', 'autonomy-config.json',
   // Auth and secrets
   '.dashboard-token', '.vault-key', 'vault.json', '.claude-oauth-token',
+  // #1004: folder of the per-account one-year Claude keys
+  'claude-year-keys',
   // Federation config + inbound peer token (written by /api/federation/peers)
   'federation.json', '.federation-token',
   // Capability-summary cache (written by the capability-summary runner);
@@ -86,7 +88,8 @@ let reportedWatchErrors = new Set<string>()
 
 function isSystemFile(rel: string): boolean {
   const name = basename(rel)
-  return SYSTEM_FILES.has(name) || SYSTEM_RE.test(name)
+  // Folders the dashboard fills itself: the Claude sign-in scratch space and the one-year keys (#1004).
+  return SYSTEM_FILES.has(name) || SYSTEM_RE.test(name) || /^claude-(login|year-keys)\//.test(rel)
 }
 
 /**

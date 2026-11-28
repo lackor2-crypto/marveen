@@ -20,6 +20,7 @@
  * megkerdezni" (idotullepes, keret, hiba) es "megkerdeztem, nincs talalat"
  * harom KULON kimenet. Fiok nelkul SOSE ures lista jon vissza.
  */
+import { yearKeyProcessEnv } from '../web/claude-year-key.js'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -158,6 +159,7 @@ export const claudeSearchProvider: WebSearchProvider = {
       const cwd = mkdtempSync(join(tmpdir(), 'marveen-websearch-'))
       const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: dir }
       for (const k of STRIPPED_ENV) delete env[k]
+      Object.assign(env, yearKeyProcessEnv(dir))
       const args = [
         '-p', '--model', workbenchModel(),
         '--tools', 'WebSearch', '--allowedTools', 'WebSearch',
