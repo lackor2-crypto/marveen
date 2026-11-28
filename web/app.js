@@ -7271,9 +7271,11 @@ function cbRunOn() {
 }
 function cbRunDotClass() { return cbRunPending() ? 'restarting' : (cbRunOn() ? 'running' : 'stopped') }
 function cbRunLabel() { return cbRunOn() ? t('agents.status.running') : t('agents.status.stopped') }
-/** #987: one card speaks for ONE project: a paused project reads as paused, whatever the bridge as a whole does. */
+/** #999: ONE programmer's own state -- it runs only if it was not stopped itself (and the shared switch is on). */
+function cbProjectOn(paused) { return cbRunOn() && !paused }
+/** #987: one card speaks for ONE project: a stopped project reads as stopped, whatever the others do. */
 function cbProjectRunState(paused) {
-  if (paused && cbRunOn()) return { dot: 'stopped', label: t('cb.card.paused_label'), tip: t('cb.card.paused_tip') }
+  if (paused && cbRunOn()) return { dot: 'stopped', label: t('agents.status.stopped'), tip: t('cb.card.paused_tip') }
   return { dot: cbRunDotClass(), label: cbRunLabel(), tip: cbRunTip() }
 }
 function cbRunTip() {
@@ -7790,7 +7792,7 @@ function renderCodeBridgeAgentCards(agentsGrid, addBtn) {
       <div class="agent-card-actions">
         <button class="btn-secondary btn-compact code-bridge-open-btn">${escapeHtml(t('cb.card.settings'))}</button>
         ${e.roleHolder ? `
-        <button class="btn-secondary btn-compact cb-pause-btn" title="${escapeHtml(t(e.paused ? 'cb.card.resume_help' : 'cb.card.pause_help'))}">${escapeHtml(t(e.paused ? 'cb.card.resume' : 'cb.card.pause'))}</button>` : ''}
+        <button class="btn-secondary btn-compact cb-pause-btn" title="${escapeHtml(t(cbProjectOn(e.paused) ? 'cb.card.pause_help' : 'cb.card.resume_help'))}">${escapeHtml(t(cbProjectOn(e.paused) ? 'cb.card.pause' : 'cb.card.resume'))}</button>` : ''}
         ${e.roleHolder ? `
         <button class="btn-secondary btn-compact cb-delete-btn" title="${escapeHtml(t('cb.card.delete_help'))}">${escapeHtml(t('cb.card.delete'))}</button>` : ''}
       </div>
@@ -7848,7 +7850,7 @@ function renderCodeBridgeAgentCards(agentsGrid, addBtn) {
     card.querySelector('.ctx-role-row')?.addEventListener('click', (ev) => ev.stopPropagation())
     card.querySelector('.ctx-current')?.addEventListener('click', (ev) => ev.stopPropagation())
     card.querySelector('.cb-delete-btn')?.addEventListener('click', (ev) => { ev.stopPropagation(); cbDeleteProject(e.project) })
-    card.querySelector('.cb-pause-btn')?.addEventListener('click', (ev) => { ev.stopPropagation(); cbPauseProject(e.project, !e.paused) })
+    card.querySelector('.cb-pause-btn')?.addEventListener('click', (ev) => { ev.stopPropagation(); cbPauseProject(e.project, cbProjectOn(e.paused)) })
     // A TOMORITES ES A TORLES GOMB IS KIVEVE A KARTYAROL.
     //
     // Boss, 2026-08-26: "hat magat a torles gombot torold ki onnan. akkor minek
@@ -7882,12 +7884,15 @@ function renderCodeBridgeAgentCards(agentsGrid, addBtn) {
 function openCodeBridgeModal(project) {
   // #987: which card the window was opened from -- its row is marked in the project list.
   window._cbModalProject = typeof project === 'string' ? project : ''
+  window._cbWindowSeq = (window._cbWindowSeq || 0) + 1
   const overlay = document.getElementById('cbOverlay')
   if (!overlay) return
   // Mint barmelyik masik ugynok-ablak: nyitaskor az Attekintes all elol.
   // Enelkul a masodik megnyitas ott folytatna, ahol az elozo abbamaradt, es a
   // "hol vagyok?" kerdes minden korben ujra feltevodne.
   if (typeof window.cbSwitchTab === 'function') window.cbSwitchTab('overview')
+  // #999: nothing of the previously opened programmer stays on screen (or clickable) while this one loads.
+  if (typeof window._cbResetWindow === 'function') window._cbResetWindow()
   openModal(overlay)
   callPageLoader('loadCodeBridgePage')
 }
@@ -47240,7 +47245,7 @@ async function _intezoCfgSave() {
     })
   }
 
-  function cbRenderHealth(h) {
+  function cbRenderHealth(h, mine) {
     const box = document.getElementById('cbHealthBox')
     const el = document.getElementById('cbHealthText')
     if (!box || !el) return
@@ -47266,13 +47271,19 @@ async function _intezoCfgSave() {
       lines.push(t('cb.health.no_project'))
     }
 
+    // #999: one programmer's window counts only that programmer's commands; totals belong to the general view.
     const bits = []
-    bits.push(t('cb.health.projects', { n: h.sessions }))
-    bits.push(t('cb.health.queued', { n: h.queued }))
-    bits.push(t('cb.health.running', { n: h.running }))
-    if (h.done24h) bits.push(t('cb.health.done24', { n: h.done24h }))
-    if (h.failed24h) bits.push('<strong>' + escapeHtml(t('cb.health.failed24', { n: h.failed24h })) + '</strong>')
-    lines.push(bits.join(' · '))
+    if (mine) {
+      if (typeof mine.queued === 'number') bits.push(t('cb.health.queued', { n: mine.queued }))
+      if (typeof mine.running === 'number') bits.push(t('cb.health.running', { n: mine.running }))
+    } else {
+      bits.push(t('cb.health.projects', { n: h.sessions }))
+      bits.push(t('cb.health.queued', { n: h.queued }))
+      bits.push(t('cb.health.running', { n: h.running }))
+      if (h.done24h) bits.push(t('cb.health.done24', { n: h.done24h }))
+      if (h.failed24h) bits.push('<strong>' + escapeHtml(t('cb.health.failed24', { n: h.failed24h })) + '</strong>')
+    }
+    if (bits.length) lines.push(bits.join(' · '))
 
     if (!h.botConfigured) {
       lines.push(tHtml('cb.health.no_bot'))
@@ -47778,18 +47789,36 @@ async function _intezoCfgSave() {
   // ---- betoltes --------------------------------------------------------
 
   async function cbRefresh() {
+    // Which opening of the window this refresh belongs to: a window opened meanwhile must not get its answer.
+    const opening = window._cbWindowSeq
+    const moved = function () { return window._cbWindowSeq !== opening }
     // Az allapot ELOSZOR es KULON: kikapcsolt hidnal a tobbi vegpont szandekosan
     // 503-at ad, es egy kozos Promise.all-bol 'nem sikerult lekerdezni' lenne --
     // pont az az egy mondat veszne el, ami szamit ('ki van kapcsolva, itt a kapcsolo').
     let health = null
+    let rows = null
+    let keepScroll = null
     try {
       health = await cbFetch('/api/code/health')
+      // The list answers with the bridge off too (#987). A failure is `null`, never "no projects".
+      try { rows = (await cbFetch('/api/code/projects')).projects } catch (_) { rows = null }
+      if (moved()) return
       _cbLastHealth = health
-      cbRenderHealth(health)
+      // #482: the 5 s refresh redraws these lists in place inside the window.
+      keepScroll = preserveScrollBegin(document.getElementById('cbModalBody'), { view: _cbTab })
+      const mine = cbWindowRow(rows)
+      cbRenderWindowHead(mine)
+      cbRenderHealth(health, mine)
       // Az Attekintes ful harom uj eleme. Kikapcsolt hidnal is KELL: pont akkor
       // kell latni az identitast es az "Inditas" gombot.
       cbRenderIdentity(health)
-      cbRenderService(health)
+      cbRenderService(health, mine)
+      cbRenderServiceProjects(health, rows)
+      if (Array.isArray(rows)) cbRenderProjects(cbWindowOnly(rows))
+      else {
+        const table = document.getElementById('cbProjectsTable')
+        if (table) table.innerHTML = '<p class="subtitle">' + escapeHtml(t('cb.service.projects_unknown')) + '</p>'
+      }
       cbRenderTiles(health)
     } catch (e) {
       const el = document.getElementById('cbHealthText')
@@ -47797,34 +47826,28 @@ async function _intezoCfgSave() {
       return
     }
     if (health && health.enabled === false) {
-      cbRenderProjects([])
-      // The list answers with the bridge off too: the per-project switches stay visible (#987).
-      try { cbRenderServiceProjects(health, (await cbFetch('/api/code/projects')).projects) } catch (_) { cbRenderServiceProjects(health, null) }
       cbRenderTasks([])
       cbRenderCandidates({ disabled: true })
       cbRenderTabs({ disabled: true })
+      keepScroll()
       return
     }
     try {
-      const [projects, tasks, cands, tabs] = await Promise.all([
-        cbFetch('/api/code/projects'),
-        cbFetch('/api/code/tasks?limit=25'),
+      const only = window._cbModalProject ? '&project=' + encodeURIComponent(window._cbModalProject) : ''
+      const [tasks, cands, tabs] = await Promise.all([
+        cbFetch('/api/code/tasks?limit=25' + only),
         // Sajat catch: egy hibas jeloltlista NE vigye magaval a projekt- es a
         // feladat-tablat is -- a sajat dobozaban mondja meg, mi a baj.
         cbFetch('/api/code/candidates').catch(function (e) { return { error: e.message } }),
         cbFetch('/api/code/tabs').catch(function (e) { return { error: e.message } }),
       ])
-      // #482: the 5 s refresh redraws these lists in place inside the window.
-      const keepScroll = preserveScrollBegin(document.getElementById('cbModalBody'), { view: _cbTab })
-      cbRenderProjects(projects.projects)
-      cbRenderServiceProjects(health, projects.projects)
-      cbRenderTiles(health)
+      if (moved()) return
       if (_cbTab === 'skills') cbLoadSkills()
       cbRenderTasks(tasks.tasks)
       cbRenderCandidates(cands)
       // A fulek a projektek UTAN: a legordulo a kivalasztott projekthez tartozo
       // fuleket mutatja, tehat kell hozza a mar kirajzolt projekt-lista.
-      cbRenderTabs(tabs)
+      cbRenderTabs(tabs && Array.isArray(tabs.projects) ? Object.assign({}, tabs, { projects: cbWindowOnly(tabs.projects) }) : tabs)
       keepScroll()
     } catch (e) {
       const el = document.getElementById('cbTasksList')
@@ -47926,7 +47949,7 @@ async function _intezoCfgSave() {
       t('cb.restart.bot'))
     void cbMountRestart('cbOpsRestart', opsPending,
       t('cb.restart.saved'))
-    void cbMountRestart('cbServiceRestart', opsPending,
+    void cbMountRestart('cbServiceRestart', opsPending && !window._cbModalProject,
       t('cb.restart.saved'))
     // Ugyanaz a gomb a felderitett mappak ALATT is: a kizarast ott lehet
     // feloldani, es egy gomb, amiert at kell gorgetni egy masik kartyahoz, a
@@ -48072,7 +48095,64 @@ async function _intezoCfgSave() {
   //   * a Windows-VEGREHAJTO -- ez egy masik gepen fut, innen NEM inditható.
   // A masodikhoz ezert nincs gomb: gomb helyett megmondjuk, hol vegezheto el.
   // Egy gomb, ami nem tud hatni, rosszabb a hianyzo gombnal.
-  function cbRenderService(health) {
+  // #999: a window opened from a card belongs to THAT programmer only. `null` = the general view (no card).
+  // `rows === null` = the list could not be read: the window stays scoped and says nothing it did not measure.
+  function cbWindowRow(rows) {
+    const project = window._cbModalProject
+    if (!project) return null
+    if (!Array.isArray(rows)) return { project: project, unknown: true }
+    const row = rows.find(function (r) { return r.project === project })
+    // The project was removed meanwhile: back to the general view.
+    if (!row) window._cbModalProject = ''
+    return row || null
+  }
+
+  function cbWindowOnly(list) {
+    const project = window._cbModalProject
+    return project ? (list || []).filter(function (x) { return x.project === project }) : (list || [])
+  }
+
+  function cbRenderWindowHead(mine) {
+    const title = document.getElementById('cbModalTitle')
+    const name = document.getElementById('cbDetailName')
+    let where = ''
+    if (mine) {
+      // Literal keys, so the lang-parity check sees every one of them.
+      const kind = cbWorkspaceKind(mine.workspacePath)
+      where = kind === 'wsl' ? 'WSL' : kind === 'windows' ? 'Windows' : kind === 'linux' ? 'Linux' : ''
+    }
+    const label = mine ? mine.project + (where ? ' (' + where + ')' : '') : ''
+    // A scoped window drops the translation key, otherwise a language switch would write the general title back.
+    const head = function (el, key, scoped) {
+      if (!el) return
+      if (mine) el.removeAttribute('data-i18n')
+      else el.setAttribute('data-i18n', key)
+      el.textContent = scoped
+    }
+    head(title, 'cb.modal.title', mine ? t('cb.modal.title_one', { name: label }) : t('cb.modal.title'))
+    head(name, 'cb.agent.name', mine ? label : t('cb.agent.name'))
+    // "Projects: N" has no meaning in a window that is one project.
+    const tile = document.getElementById('cbTileProjectsBox')
+    if (tile) tile.hidden = !!mine
+    document.querySelectorAll('.cb-shared-note').forEach(function (el) { el.hidden = !mine })
+  }
+
+  function cbResetWindow() {
+    cbRenderWindowHead(window._cbModalProject ? { project: window._cbModalProject } : null)
+    for (const id of ['cbServiceStartBtn', 'cbServiceStopBtn']) {
+      const btn = document.getElementById(id)
+      if (btn) btn.hidden = true
+    }
+    for (const id of ['cbServiceLabel', 'cbServiceWorker', 'cbServiceProjects', 'cbHealthText', 'cbProjectsTable', 'cbTasksList', 'cbTabsBox']) {
+      const el = document.getElementById(id)
+      if (el) el.textContent = ''
+    }
+    const dot = document.getElementById('cbServiceDot')
+    if (dot) dot.className = 'process-dot'
+  }
+  window._cbResetWindow = cbResetWindow
+
+  function cbRenderService(health, mine) {
     const dot = document.getElementById('cbServiceDot')
     const label = document.getElementById('cbServiceLabel')
     const worker = document.getElementById('cbServiceWorker')
@@ -48080,21 +48160,35 @@ async function _intezoCfgSave() {
     const stopBtn = document.getElementById('cbServiceStopBtn')
     if (!dot || !label) return
     const on = !(health && health.enabled === false)
-    // A MENTETT allapot kulon a futotol: a hid indulaskor olvassa a beallitast,
-    // ezert egy "Leallitas" utan a mentett mar 0, a folyamat meg fut. Ha ezt
-    // nem mondjuk ki, a gomb ugy nez ki, mintha nem mukodne.
+    // The saved value can differ from the running one only on an older server; the field is still compared.
     const saved = (health && typeof health.savedEnabled === 'boolean') ? health.savedEnabled : on
-    const pending = saved !== on
-    // A 'restarting' a haz meglevo sarga, pulzalo pontja -- pontosan azt jelenti,
-    // hogy egy mentett valtozas ujrainditasra var. Uj osztalyt nem talalunk ki.
-    dot.className = 'process-dot ' + (pending ? 'restarting' : (on ? 'running' : 'stopped'))
-    label.textContent = pending
-      ? (saved ? t('cb.service.on_pending') : t('cb.service.off_pending'))
-      : (on ? t('cb.service.on') : t('cb.service.off'))
-    // A gombok a MENTETT allapotot kovetik: ha mar leallitottad, ne a
-    // "Leallitas" alljon ott masodszor is.
-    if (startBtn) startBtn.hidden = saved
-    if (stopBtn) stopBtn.hidden = !saved
+    const show = function (btn, visible, key) {
+      if (!btn) return
+      btn.hidden = !visible
+      btn.textContent = t(key)
+    }
+    if (mine) {
+      // #999: this programmer's own state and own button. Nothing here touches another one.
+      const running = saved && mine.paused !== true
+      dot.className = 'process-dot ' + (mine.unknown ? 'unknown' : (running ? 'running' : 'stopped'))
+      label.textContent = mine.unknown ? t('cb.service.projects_unknown') : t(running ? 'agents.status.running' : 'agents.status.stopped')
+      show(startBtn, !mine.unknown && !running, 'cb.card.resume')
+      show(stopBtn, !mine.unknown && running, 'cb.card.pause')
+      for (const btn of [startBtn, stopBtn]) if (btn) btn.dataset.cbProject = mine.project
+    } else {
+      const pending = saved !== on
+      // A 'restarting' a haz meglevo sarga, pulzalo pontja -- egy mentett valtozas meg nem el.
+      dot.className = 'process-dot ' + (pending ? 'restarting' : (on ? 'running' : 'stopped'))
+      label.textContent = pending
+        ? (saved ? t('cb.service.on_pending') : t('cb.service.off_pending'))
+        : (on ? t('cb.service.on') : t('cb.service.off'))
+      // The shared switch is offered only while there is no programmer at all (fresh install). With programmers,
+      // each one has its own button -- there is no "all of them" button.
+      const none = !!health && health.sessions === 0
+      show(startBtn, none && !saved, 'cb.service.start')
+      show(stopBtn, none && saved, 'cb.service.stop')
+      for (const btn of [startBtn, stopBtn]) if (btn) delete btn.dataset.cbProject
+    }
     if (!worker) return
     if (!health) { worker.textContent = ''; return }
     // Harom allapot, mert harom kulon teendo. A "meg soha nem jelentkezett" NEM
@@ -48105,11 +48199,12 @@ async function _intezoCfgSave() {
     else worker.textContent = t('cb.service.worker_never')
   }
 
-  // #987: every project has its own Pause / Resume here, next to the whole-bridge button -- stopping one must
-  // never need the button that stops them all. `rows === null`: the list could not be read.
+  // The general view (opened without a card): one row per programmer, each with its own Start / Stop (#987, #999).
+  // A card's window shows no rows -- it is about one programmer only. `rows === null`: the list could not be read.
   function cbRenderServiceProjects(health, rows) {
     const box = document.getElementById('cbServiceProjects')
     if (!box) return
+    if (window._cbModalProject) { box.innerHTML = ''; return }
     if (!Array.isArray(rows)) {
       box.innerHTML = '<p class="subtitle">' + escapeHtml(t('cb.service.projects_unknown')) + '</p>'
       return
@@ -48118,17 +48213,14 @@ async function _intezoCfgSave() {
     const bridgeOff = !!health && (typeof health.savedEnabled === 'boolean' ? !health.savedEnabled : health.enabled === false)
     box.innerHTML = '<div class="cb-service-projects-title">' + escapeHtml(t('cb.service.projects_title')) + '</div>' +
       rows.map(function (r) {
-        const paused = r.paused === true
-        const state = bridgeOff ? t(paused ? 'cb.service.row_off_paused' : 'cb.service.row_off')
-          : t(paused ? 'cb.card.paused_label' : 'agents.status.running')
-        const here = r.project === window._cbModalProject
-        return '<div class="cb-service-row' + (here ? ' is-here' : '') + '" data-cb-service-row="' + escapeAttr(r.project) + '">' +
-          '<span class="process-dot ' + (bridgeOff || paused ? 'stopped' : 'running') + '"></span>' +
+        const running = !bridgeOff && r.paused !== true
+        return '<div class="cb-service-row" data-cb-service-row="' + escapeAttr(r.project) + '">' +
+          '<span class="process-dot ' + (running ? 'running' : 'stopped') + '"></span>' +
           '<span class="cb-service-row-name" title="' + escapeAttr(r.workspacePath || '') + '"><strong>' + escapeHtml(r.project) + '</strong>' +
           '<small>' + escapeHtml(r.workspacePath || '') + '</small></span>' +
-          '<span class="cb-service-row-state">' + escapeHtml(state) + '</span>' +
-          '<button type="button" class="btn-secondary btn-compact" data-cb-row-pause="' + escapeAttr(r.project) + '" data-cb-paused="' + (paused ? '1' : '0') + '"' +
-          ' title="' + escapeAttr(t(paused ? 'cb.card.resume_help' : 'cb.card.pause_help')) + '">' + escapeHtml(t(paused ? 'cb.card.resume' : 'cb.card.pause')) + '</button>' +
+          '<span class="cb-service-row-state">' + escapeHtml(t(running ? 'agents.status.running' : 'agents.status.stopped')) + '</span>' +
+          '<button type="button" class="btn-secondary btn-compact" data-cb-row-pause="' + escapeAttr(r.project) + '" data-cb-paused="' + (running ? '0' : '1') + '"' +
+          ' title="' + escapeAttr(t(running ? 'cb.card.pause_help' : 'cb.card.resume_help')) + '">' + escapeHtml(t(running ? 'cb.card.pause' : 'cb.card.resume')) + '</button>' +
           '</div>'
       }).join('')
   }
@@ -48301,18 +48393,26 @@ async function _intezoCfgSave() {
       return
     }
 
-    if (tgt.id === 'cbServiceStartBtn') { await cbSetService(true); return }
+    // #999: in a card's window the button belongs to that one programmer.
+    if (tgt.id === 'cbServiceStartBtn' || tgt.id === 'cbServiceStopBtn') {
+      const start = tgt.id === 'cbServiceStartBtn'
+      const project = tgt.dataset.cbProject
+      if (project) {
+        tgt.disabled = true
+        try {
+          await cbPauseProject(project, !start)
+          await cbRefresh()
+        } finally { tgt.disabled = false }
+        return
+      }
+      if (!start && !confirm(t('cb.service.stop_confirm_none'))) return
+      await cbSetService(start)
+      return
+    }
     if (tgt.dataset && tgt.dataset.cbRowPause) {
       tgt.disabled = true
       await cbPauseProject(tgt.dataset.cbRowPause, tgt.dataset.cbPaused !== '1')
       await cbRefresh()
-      return
-    }
-    if (tgt.id === 'cbServiceStopBtn') {
-      const names = _cbProjects.map(function (p) { return p.project })
-      if (!names.length) names.push.apply(names, codeBridgeCards.projects.map(function (p) { return p.project }))
-      if (!confirm(t(names.length ? 'cb.service.stop_confirm' : 'cb.service.stop_confirm_none', { n: names.length, projects: names.join(', ') }))) return
-      await cbSetService(false)
       return
     }
 
@@ -48354,10 +48454,12 @@ async function _intezoCfgSave() {
     }
 
     if (tgt.id === 'cbTasksClearBtn') {
-      if (!confirm(t('cb.tasks.clear_confirm'))) return
+      // #999: in one programmer's window only that programmer's history is cleared, and the question says whose.
+      const one = window._cbModalProject
+      if (!confirm(one ? t('cb.tasks.clear_confirm_one', { name: one }) : t('cb.tasks.clear_confirm'))) return
       tgt.setAttribute('disabled', 'disabled')
       try {
-        const out = await cbFetch('/api/code/tasks', { method: 'DELETE' })
+        const out = await cbFetch('/api/code/tasks' + (one ? '?project=' + encodeURIComponent(one) : ''), { method: 'DELETE' })
         showToast(t('cb.tasks.cleared', { n: out && out.removed != null ? out.removed : 0 }))
         cbRefresh()
       } catch (err) {

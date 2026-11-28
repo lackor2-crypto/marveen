@@ -978,6 +978,14 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     const alias = safeDecode(pauseMatch[1]!)
     const body = await parseJsonBody<{ paused?: boolean }>(ctx)
     if (!body || typeof body.paused !== 'boolean') { json(res, { error: 'paused (boolean) is required', errorKey: 'cb.err.invalid_json' }, 400); return true }
+    // #999: every bridge is started on its own. If the bridge as a whole is switched off, starting THIS one must
+    // not bring the others along: they are stopped first, then the shared switch goes on.
+    if (!body.paused && !codeBridgeEnabled() && getCodeSession(alias)) {
+      const mine = getCodeSession(alias)!.project
+      for (const s of listCodeSessions()) if (s.project !== mine) setCodeProjectPaused(s.project, true)
+      const out = setOverride('CODE_BRIDGE_ENABLED', '1')
+      if (!out.ok) { json(res, { error: out.error, errorKey: 'cb.err.config_invalid', errorParams: { key: 'CODE_BRIDGE_ENABLED', detail: out.error } }, 400); return true }
+    }
     const ok = setCodeProjectPaused(alias, body.paused)
     json(res, ok ? { project: alias, paused: body.paused } : { error: 'unknown project', errorKey: 'cb.err.unknown_project' }, ok ? 200 : 404)
     return true
@@ -1338,7 +1346,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
   // throwaway test rounds is hand-editing SQLite -- which a fresh install has
   // no business needing.
   if (path === '/api/code/tasks' && method === 'DELETE') {
-    json(res, { removed: clearFinishedCodeTasks() })
+    json(res, { removed: clearFinishedCodeTasks(url.searchParams.get('project') ?? undefined) })
     return true
   }
 

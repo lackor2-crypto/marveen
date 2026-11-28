@@ -6,6 +6,8 @@ import { Readable } from 'node:stream'
 import type http from 'node:http'
 
 vi.mock('../web/code-bridge-switch.js', () => ({ codeBridgeEnabled: () => false }))
+// #999: resuming while the bridge is off also switches it on -- the test must not write the real settings file.
+vi.mock('../settings-store.js', async (orig) => ({ ...(await orig<object>()), setOverride: () => ({ ok: true }) }))
 
 import { initDatabase } from '../db.js'
 import { resetCodeBridgeTablesForTests, upsertCodeSession, getCodeSession } from '../web/code-bridge-store.js'

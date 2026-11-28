@@ -81,13 +81,13 @@ const app = readFileSync(join(root, 'web/app.js'), 'utf8')
 
   it('exposes DELETE /api/code/tasks', () => {
     expect(route).toContain(`if (path === '/api/code/tasks' && method === 'DELETE')`)
-    expect(route).toContain('clearFinishedCodeTasks()')
+    expect(route).toContain('clearFinishedCodeTasks(')
   })
 
   it('has a button for it on the page, not just an endpoint', () => {
     expect(html).toContain('id="cbTasksClearBtn"')
     expect(app).toContain(`t.id === 'cbTasksClearBtn'`)
-    expect(app).toContain(`cbFetch('/api/code/tasks', { method: 'DELETE' })`)
+    expect(app).toMatch(/cbFetch\('\/api\/code\/tasks'[^\n]*\{ method: 'DELETE' \}\)/)
   })
 
   it('asks before deleting -- history is not recoverable', () => {

@@ -2717,6 +2717,7 @@ main.email-active .page-header { flex-shrink: 0; }
   animation: pulse-dot 2s ease-in-out infinite;
 }
 .process-dot.stopped { background: var(--text-muted); }
+.process-dot.unknown { background: var(--warning, #d4a52c); }
 .process-dot.restarting {
   background: var(--warning, #d4a52c);
   box-shadow: 0 0 6px rgba(212, 165, 44, 0.6);
@@ -2923,6 +2924,8 @@ main.email-active .page-header { flex-shrink: 0; }
   gap: 12px;
   margin-top: 20px;
 }
+/* #999: the display rule below would beat the `hidden` attribute. */
+.agent-overview-item[hidden] { display: none; }
 .agent-overview-item {
   display: flex;
   flex-direction: column;
@@ -11956,7 +11959,6 @@ details.upstream-box > summary > h4 {
 .cb-service-projects { margin: 10px 0 16px; display: flex; flex-direction: column; gap: 6px; }
 .cb-service-projects-title { font-size: 12px; opacity: .75; }
 .cb-service-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; border: 1px solid var(--border, #333); border-radius: 8px; }
-.cb-service-row.is-here { border-color: var(--accent, #d97757); }
 .cb-service-row-name { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; }
 .cb-service-row-name small { opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cb-service-row-state { font-size: 13px; }

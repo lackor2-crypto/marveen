@@ -5473,7 +5473,7 @@
   <div class="modal-overlay" id="cbOverlay">
     <div class="modal modal-agent-detail">
       <div class="modal-header">
-        <h2 data-i18n="cb.modal.title">Kód-híd &mdash; VS Code Claude Code</h2>
+        <h2 id="cbModalTitle" data-i18n="cb.modal.title">Kód-híd &mdash; VS Code Claude Code</h2>
         <button class="modal-close" id="cbModalClose">&times;</button>
       </div>
       <div class="modal-body" id="cbModalBody" style="padding-top:0">
@@ -5497,7 +5497,7 @@
             </div>
             <div class="detail-info">
               <div class="detail-name-row">
-                <h3 data-i18n="cb.agent.name">Kód-híd</h3>
+                <h3 id="cbDetailName" data-i18n="cb.agent.name">Kód-híd</h3>
                 <span class="federated-badge">VS Code</span>
               </div>
               <p data-i18n="cb.agent.desc">Programozási feladat átadása a projekt saját, már futó VS Code Claude Code sessionjének — előzményekkel, Marvin megkerülésével.</p>
@@ -5536,7 +5536,7 @@
               <span class="meta-label" data-i18n="cb.tile.skills">Skillek</span>
               <span class="meta-value" id="cbTileSkills">-</span>
             </div>
-            <div class="agent-overview-item">
+            <div class="agent-overview-item" id="cbTileProjectsBox">
               <span class="meta-label" data-i18n="cb.tile.projects">Projektek</span>
               <span class="meta-value" id="cbTileProjects">-</span>
             </div>
@@ -5643,6 +5643,7 @@
         </div>
 
         <div class="tab-panel" id="cbTabSettings" hidden>
+          <p class="subtitle cb-shared-note" data-i18n="cb.settings.shared_note" hidden>Az itteni beállítások közösek: minden programozóra érvényesek, nem csak erre.</p>
       <!-- 7. MUKODES. -->
       <div class="card" id="cbOpsCard">
         <h2 data-i18n="cb.html.ops_title">Működés</h2>
@@ -5727,6 +5728,7 @@
         </div>
 
         <div class="tab-panel" id="cbTabChannel" hidden>
+          <p class="subtitle cb-shared-note" data-i18n="cb.settings.shared_note" hidden>Az itteni beállítások közösek: minden programozóra érvényesek, nem csak erre.</p>
       <!-- 6. TELEGRAM KOD-BOT. -->
       <div class="card" id="cbBotCard">
         <h2 data-i18n="cb.html.bot_title">Telegram kód-bot</h2>

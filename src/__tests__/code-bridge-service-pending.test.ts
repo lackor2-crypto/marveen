@@ -41,8 +41,8 @@ describe('kod-hid: a mentett es a futo allapot kulon latszik', () => {
     expect(fn).toContain('cb.service.on_pending')
     // A gombok a MENTETT allapotot kovetik: ne alljon ott masodszor is a
     // "Leallitas", miutan mar leallitottad.
-    expect(fn).toMatch(/startBtn\.hidden = saved/)
-    expect(fn).toMatch(/stopBtn\.hidden = !saved/)
+    expect(fn).toMatch(/show\(startBtn, none && !saved,/)
+    expect(fn).toMatch(/show\(stopBtn, none && saved,/)
   })
 
   it('a kartyan KIVUL is latszik', () => {
