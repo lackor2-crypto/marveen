@@ -2986,6 +2986,28 @@ describe('#433: elkattintas utan a keszulo valasz, sorba allitas, Allj (Boss, 20
     expect(h.rootEl.innerHTML).toContain('data-wb-act="chat-send"')
   })
 
+  it('#987: a question waiting for a paused bridge says "paused", not "thinking" or "still running"', async () => {
+    let paused = true
+    h.respond((url) => {
+      if (url.indexOf('/api/workbench/agent/status') >= 0) return STATUS
+      if (url.indexOf('/api/workbench/agent/session') >= 0) {
+        return { status: 200, body: { session: { id: 's1' }, running: true, paused, toolCalls: [], messages: [{ role: 'user', content: 'kérdés' }] } }
+      }
+      return { status: 200, body: itemsBody([]) }
+    })
+    h.win.MarvinWorkbench.open('p1', 'Kovács weboldal')
+    await vi.waitFor(() => expect(h.rootEl.innerHTML).toContain('workbench.chat.resumed_paused'))
+    expect(h.rootEl.innerHTML).toContain('workbench.chat.act_paused')
+    expect(h.rootEl.innerHTML).not.toContain('workbench.chat.resumed_running')
+    expect(h.rootEl.innerHTML).not.toContain('workbench.chat.act_thinking')
+    // Resume pressed meanwhile: the next look says it is being worked on again.
+    paused = false
+    await vi.advanceTimersByTimeAsync(3100)
+    await vi.waitFor(() => expect(h.rootEl.innerHTML).toContain('workbench.chat.resumed_running'))
+    expect(h.rootEl.innerHTML).not.toContain('workbench.chat.act_paused')
+    expect(h.rootEl.innerHTML).not.toContain('workbench.chat.resumed_paused')
+  })
+
   // Valos eset (Boss, 2026-09-28 19:01): a teljes erteku ugynok valasza a
   // szerveren elkeszult es a beszelgetesbe mentodott (7825 karakter), a chat
   // viszont csak "code-bridge ... Kesz"-t mutatott, szoveg nelkul. A folyam
@@ -3024,6 +3046,24 @@ describe('#433: elkattintas utan a keszulo valasz, sorba allitas, Allj (Boss, 20
       await vi.waitFor(() => expect(h.rootEl.innerHTML).toContain('workbench.chat.tool_queued'))
       expect(h.rootEl.innerHTML).not.toContain('workbench.chat.tool_running')
     })
+
+    // The question left the code bridge for another way (no worker took it, or its project got paused): the
+    // answer that now streams in is not "queued" and not "paused".
+    for (const [why, before] of [['queued', []], ['paused', [{ type: 'notice', code: 'code_bridge_paused', message: 'Szünetel.' }]]] as const) {
+      it(`#987: after the move to another way the activity line no longer says "${why}"`, async () => {
+        const events = [...HANDED, ...before,
+          { type: 'tool', name: 'code-bridge', status: 'ok' },
+          { type: 'notice', code: 'code_bridge_limit_fallback', message: 'Elindítottam másik úton.' },
+          { type: 'text', text: 'Már válaszolok' }]
+        serve({ running: true, answered: false }, { status: 200, body: '', chunks: [sse(events)], hold: true })
+        await send()
+        await vi.advanceTimersByTimeAsync(1100)
+        await vi.waitFor(() => expect(h.rootEl.innerHTML).toContain('Már válaszolok'))
+        expect(h.rootEl.innerHTML).toContain('workbench.chat.act_writing')
+        expect(h.rootEl.innerHTML).not.toContain('workbench.chat.act_bridge_queued')
+        expect(h.rootEl.innerHTML).not.toContain('workbench.chat.act_paused')
+      })
+    }
 
     it('nem mondja kesznek: a szerveren mar elmentett valaszt betolti a chatbe', async () => {
       const state = { running: false, answered: false }

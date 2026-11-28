@@ -75,6 +75,18 @@ export const MESSAGES = {
     hu: 'Átadtam a teljes értékű ügynöknek (feladat {id}). A válasza itt jelenik meg, amint kész. A részletes lépések a Kód-híd nézetben is látszanak.',
     en: 'Handed to the full agent (task {id}). Its answer appears here when ready. The detailed steps are also visible in the Code Bridge view.',
   },
+  code_bridge_paused: {
+    hu: 'Ennek a programozónak a kód-hídja le van állítva, ezért a feladat ({id}) sorban vár. Nem veszett el: a programozó Indítás gombja után indul (az Ügynökök oldalon, a kártyáján).',
+    en: 'The code bridge of this programmer is stopped, so the task ({id}) is waiting in the queue. It is not lost: it starts after you press its Start button (on its card on the Agents page).',
+  },
+  code_bridge_paused_elsewhere: {
+    hu: 'Ennek a programozónak a kód-hídja le van állítva, ezért nem vette át a kérdést.',
+    en: 'The code bridge of this programmer is stopped, so it did not take the question.',
+  },
+  code_bridge_paused_fallback: {
+    hu: 'Ennek a programozónak a kód-hídja le van állítva, ezért a kérdést azonnal elindítottam másik úton (fiók: {to}).',
+    en: 'The code bridge of this programmer is stopped, so the question was started another way at once (account: {to}).',
+  },
   code_bridge_queued: {
     hu: 'A feladat még nem indult el ({minutes} perce vár a kód-híd sorában). A kérdésed megvan, és amint a kód-híd felveszi, indul.',
     en: 'The task has not started yet (waiting {minutes} min in the code bridge queue). Your message is received and starts as soon as the code bridge picks it up.',

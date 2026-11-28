@@ -463,6 +463,24 @@ export function lastAgentRunSession(project: string): {
   return { sessionId: row.session_id, taskId: row.id, at: Number(row.at) || 0, running: row.status === 'running' }
 }
 
+/** #987: a team view may call a project's executor "running" only when the worker answers AND the owner has not
+ *  paused that project. */
+export function codeSessionRunning(session: Pick<CodeSession, 'paused'>, workerOnline: boolean): boolean {
+  return workerOnline && !session.paused
+}
+
+/** #987: the task still waits and will keep waiting until the owner presses Resume on its project. Whoever tells
+ *  him what happens with a message he just sent asks this first. */
+export function codeTaskHeldByPause(taskId: string): boolean {
+  ensureTables()
+  return getDb()
+    .prepare(
+      `SELECT 1 FROM code_tasks t JOIN code_sessions s ON s.project = t.project
+        WHERE t.id = ? AND t.status = 'queued' AND s.paused = 1`,
+    )
+    .get(taskId) !== undefined
+}
+
 /** #923: pause / resume ONE project. Returns false when the project does not exist. */
 export function setCodeProjectPaused(project: string, paused: boolean): boolean {
   ensureTables()
@@ -3257,14 +3275,17 @@ export function codeBridgeActivity(now = Date.now()): CodeBridgeActivity {
   const sessions = Number(
     (db.prepare(`SELECT COUNT(*) AS n FROM code_sessions`).get() as Record<string, unknown> | undefined)?.['n'] ?? 0,
   )
+  // #987: a command of a PAUSED project waits on purpose: it is not work in progress, so it neither lights the
+  // "working" signal nor shows up as the work being done. It stays queued (the project list still counts it).
+  const NOT_PAUSED = `project NOT IN (SELECT project FROM code_sessions WHERE paused = 1)`
   const queued = Number(
-    (db.prepare(`SELECT COUNT(*) AS n FROM code_tasks WHERE status = 'queued'`).get() as Record<string, unknown> | undefined)?.['n'] ?? 0,
+    (db.prepare(`SELECT COUNT(*) AS n FROM code_tasks WHERE status = 'queued' AND ${NOT_PAUSED}`).get() as Record<string, unknown> | undefined)?.['n'] ?? 0,
   )
   // A SORBAN ALLO feladatok sorai is kellenek, nem csak a darabszam: ezekbol lesz
   // a "mit csinal epp" farok-sor, amig a feladat az inditasra var. Ugyanaz a
   // felso hatar, mint a `running`-nal -- ez egy 3 masodperces vegpont.
   const queuedRows = db
-    .prepare(`SELECT project, prompt FROM code_tasks WHERE status = 'queued' ORDER BY created_at LIMIT 8`)
+    .prepare(`SELECT project, prompt FROM code_tasks WHERE status = 'queued' AND ${NOT_PAUSED} ORDER BY created_at LIMIT 8`)
     .all() as Array<Record<string, unknown>>
   const rows = db
     .prepare(`SELECT project, prompt, session_id, run_session_id, start_fresh FROM code_tasks WHERE status = 'running' ORDER BY started_at LIMIT 8`)
@@ -3377,6 +3398,10 @@ export function codeBridgeActivity(now = Date.now()): CodeBridgeActivity {
     return ts == null || now - ts <= LIVE_SESSION_STALE_MS
   }).map((c) => byPath.get(workspaceKey(c.workspacePath))!.project))]
   const countsByProject = codeTaskCountsByProject()
+  for (const s of registered) {
+    const counts = countsByProject[s.project]
+    if (s.paused && counts) countsByProject[s.project] = { ...counts, queued: 0 }
+  }
   return {
     liveMarvinOwnedActiveProjects,
     countsByProject,

@@ -51,7 +51,7 @@ import {
 import { LiveSessionPool, realLiveDeps, guardSettingsJson, type LiveStartSpec } from '../../workbench-agent/live-session.js'
 import { effectiveWorkbenchModel, liveModelLaunch, loggedInConfigDir, ollamaUnreachable, STRIPPED_ENV, workbenchRoute } from '../../workbench-agent/provider-anthropic.js'
 import { tryResolveFromPath } from '../../platform.js'
-import { codeBridgeHealth, resolveProject, enqueueCodeTask, getCodeTask, cancelCodeTask, activeWorkbenchTaskForChat, effectiveRunSessionId, findCodeTabLocation, type CodeTask } from '../code-bridge-store.js'
+import { codeBridgeHealth, resolveProject, enqueueCodeTask, getCodeTask, cancelCodeTask, activeWorkbenchTaskForChat, codeTaskHeldByPause, effectiveRunSessionId, findCodeTabLocation, type CodeTask } from '../code-bridge-store.js'
 import { projectFileTarget } from '../../project-files.js'
 import { updateWindowsClaudeForBridge, windowsUpdatePossible, type WindowsUpdateOutcome } from '../../windows-claude-updater.js'
 import {
@@ -677,13 +677,20 @@ const BRIDGE_START_WAIT_MS = 20_000
 function releaseUnstartedBridgeTask(sessionId: string, lang: Lang): void {
   const waiting = activeWorkbenchTaskForChat(sessionId)
   if (!waiting || waiting.status !== 'queued' || Date.now() - waiting.createdAt <= BRIDGE_START_WAIT_MS) return
+  // Read before the cancel: only a still-queued task counts as held by a pause.
+  const why = msg(codeTaskHeldByPause(waiting.id) ? 'code_bridge_paused_elsewhere' : 'code_bridge_not_started', lang)
   markBridgeTaskContinued(waiting.id)
   cancelCodeTask(waiting.id)
-  addAgentMessage(sessionId, 'system', msg('code_bridge_not_started', lang))
+  addAgentMessage(sessionId, 'system', why)
 }
 /** #998: the chat's bridge task waits in the queue -- the screen must not call that "working". */
 function bridgeStillQueued(sessionId: string): boolean {
   return activeWorkbenchTaskForChat(sessionId)?.status === 'queued'
+}
+/** #987: the chat's code-bridge task is waiting for Resume on a paused project (the browser says so). */
+function bridgeHeldByPause(sessionId: string): boolean {
+  const task = activeWorkbenchTaskForChat(sessionId)
+  return !!task && codeTaskHeldByPause(task.id)
 }
 /** Ilyen suruen megy egy SSE-megjegyzes a csendes chat-kapcsolaton. */
 export const SSE_PING_MS = 15_000
@@ -898,6 +905,7 @@ export async function tryHandleWorkbenchAgent(ctx: RouteContext): Promise<boolea
         // meg KESZUL a szerveren (es megvarja), nem pedig elveszett.
         running: isTurnRunning(turnKey(project.id, null)) || pendingResume.has(turnKey(project.id, null)) || bridgeStillWorking(session.id),
         queued: bridgeStillQueued(session.id),
+        paused: bridgeHeldByPause(session.id),
       })
       return true
     }
@@ -913,6 +921,7 @@ export async function tryHandleWorkbenchAgent(ctx: RouteContext): Promise<boolea
       toolCalls: listCaseToolCalls(session.id),
       running: isTurnRunning(turnKey(item.project_id, item.id)) || pendingResume.has(turnKey(item.project_id, item.id)) || bridgeStillWorking(session.id),
       queued: bridgeStillQueued(session.id),
+      paused: bridgeHeldByPause(session.id),
     })
     return true
   }
@@ -1392,6 +1401,7 @@ export async function tryHandleWorkbenchAgent(ctx: RouteContext): Promise<boolea
             let bridgeError = false
             let bridgeIncomplete = false
             let bridgeNotStarted = false
+            let bridgePaused = false
             let bridgeRefusal: string | null = null
             const liveDir = liveFolder && liveFolder.ok ? liveFolder.dirAbs : null
             let bridgeFeed: TranscriptToolFeed | null = null
@@ -1437,6 +1447,7 @@ export async function tryHandleWorkbenchAgent(ctx: RouteContext): Promise<boolea
                 canContinueElsewhere: () => !account && !ac.signal.aborted && !!liveResolver(key, liveDir, account),
                 wasContinued: (id) => wasBridgeTaskContinued(id),
                 startElsewhereAfterMs: bridgeStartWaitMs(codeBridgeEnabled(), BRIDGE_START_WAIT_MS),
+                heldByPause: (id) => codeTaskHeldByPause(id),
                 getTask: (id) => {
                   const t = getCodeTask(id)
                   return t ? { status: t.status, result: t.result, summary: t.summary, error: t.error } : null
@@ -1479,7 +1490,7 @@ export async function tryHandleWorkbenchAgent(ctx: RouteContext): Promise<boolea
               // futas (`code_bridge_incomplete` -- hianyzik a teljes-kesz jel) is
               // folytatodik egy masik fiokkal, nem csak a keret/elakadas/elavult --
               // amig a munka nincs kesz. Ha nincs szabad fiok, a sor kiirodik (lent).
-              if (ev.type === 'error' && (ev.code === 'code_bridge_limit' || ev.code === 'code_bridge_stalled' || ev.code === 'code_bridge_outdated' || ev.code === 'code_bridge_login' || ev.code === 'code_bridge_error' || ev.code === 'code_bridge_incomplete' || ev.code === 'code_bridge_not_started' || ev.code === 'code_bridge_enqueue_failed')) {
+              if (ev.type === 'error' && (ev.code === 'code_bridge_limit' || ev.code === 'code_bridge_stalled' || ev.code === 'code_bridge_outdated' || ev.code === 'code_bridge_login' || ev.code === 'code_bridge_error' || ev.code === 'code_bridge_incomplete' || ev.code === 'code_bridge_paused_elsewhere' || ev.code === 'code_bridge_not_started' || ev.code === 'code_bridge_enqueue_failed')) {
                 // A signed-out worker fails every run the same way: the next messages go straight to a working
                 // account for a while, so the owner does not get the same failure line under every answer.
                 if (ev.code === 'code_bridge_limit' || ev.code === 'code_bridge_outdated' || ev.code === 'code_bridge_login') bridgeLimitedUntil = Date.now() + BRIDGE_LIMIT_COOLDOWN_MS
@@ -1491,7 +1502,8 @@ export async function tryHandleWorkbenchAgent(ctx: RouteContext): Promise<boolea
                   bridgeLogin = ev.code === 'code_bridge_login'
                   bridgeError = ev.code === 'code_bridge_error'
                   bridgeIncomplete = ev.code === 'code_bridge_incomplete'
-                  bridgeNotStarted = ev.code === 'code_bridge_not_started' || ev.code === 'code_bridge_enqueue_failed'
+                  bridgePaused = ev.code === 'code_bridge_paused_elsewhere'
+                  bridgeNotStarted = bridgePaused || ev.code === 'code_bridge_not_started' || ev.code === 'code_bridge_enqueue_failed'
                   if (bridgeTaskId) markBridgeTaskContinued(bridgeTaskId)
                   break
                 }
@@ -1505,6 +1517,8 @@ export async function tryHandleWorkbenchAgent(ctx: RouteContext): Promise<boolea
               const to = liveFallback.account || '?'
               const switched = bridgeRefusal !== null
                 ? msg('code_bridge_refused_fallback', lang, { detail: bridgeRefusal, to })
+                : bridgePaused
+                ? msg('code_bridge_paused_fallback', lang, { to })
                 : bridgeNotStarted
                 ? msg('code_bridge_not_started_fallback', lang, { to })
                 : bridgeStalled
