@@ -135,6 +135,7 @@ export function buildFreshnessInfo(ageMs: number, newerFromSameSender: number): 
 export function classifyAgentMessage(
   fromAgent: string,
   toAgent: string,
+  ownerVerified?: number,
 ): { category: AgentMessageCategory; safeFrom: string } | null {
   // Federation FIRST -- this ordering is LOAD-BEARING, not defence-in-depth.
   // A slash-qualified from like "local-agent/projects" satisfies
@@ -150,6 +151,9 @@ export function classifyAgentMessage(
     return { category: 'federated', safeFrom: formatQualifiedId(fed.system, fed.agent) }
   }
   const safeFrom = sanitizeAgentIdent(fromAgent)
+  // #1003: the row carries the proof (a signed-in browser wrote it), so the
+  // owner's display name does not matter -- not even one with no ASCII letter.
+  if (ownerVerified === 1) return { category: 'owner-request', safeFrom: safeFrom || OWNER_DASHBOARD_SENDER }
   if (!safeFrom) return null
   if (CHANNEL_COORDINATOR_AGENTS.has(safeFrom)) return { category: 'channel-inbound', safeFrom }
   if (safeFrom === OWNER_DASHBOARD_SENDER) return { category: 'owner-request', safeFrom }

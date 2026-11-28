@@ -93,11 +93,11 @@ describe('Messages view maps the main agent id to BOT_NAME (regression #519/#520
 
 describe('Messages view wiring: all four display points route through chatDisplayName', () => {
   it('the thread-sidebar item label uses chatDisplayName(name)', () => {
-    expect(src).toMatch(/const displayName = owner && name === owner \? owner \+ ' \(te\)' : chatDisplayName\(name\)/)
+    expect(src).toMatch(/const displayName = owner && name === owner \? t\('messages\.you_label', \{ name: owner \}\) : chatDisplayName\(name\)/)
   })
 
   it('the thread header label uses chatDisplayName(agentName)', () => {
-    expect(src).toMatch(/const threadDisplayName = owner && agentName === owner \? owner \+ ' \(te\)' : chatDisplayName\(agentName\)/)
+    expect(src).toMatch(/const threadDisplayName = owner && agentName === owner \? t\('messages\.you_label', \{ name: owner \}\) : chatDisplayName\(agentName\)/)
   })
 
   it('the compose placeholder uses chatDisplayName(agentName)', () => {

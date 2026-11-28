@@ -8773,6 +8773,9 @@ button.activity-badge[hidden] { display: none; }
   flex-shrink: 0;
 }
 .chat-compose-row { display: flex; gap: 8px; align-items: flex-end; }
+.chat-owner-hint { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--text-muted); }
+.chat-owner-hint[hidden] { display: none; }
+.chat-owner-hint span { flex: 1 1 220px; }
 .chat-compose-input {
   flex: 1;
   resize: none;
@@ -8800,6 +8803,13 @@ button.activity-badge[hidden] { display: none; }
   flex-shrink: 0;
   font-size: 13px !important;
   align-self: flex-end;
+}
+
+/* #1003: on a phone the 240px list left ~100px for the thread; stack them. */
+@media (max-width: 700px) {
+  .chat-layout { flex-direction: column; height: calc(100vh - 90px); min-height: 520px; }
+  .chat-sidebar { width: 100%; max-height: 30%; border-right: 0; border-bottom: 1px solid var(--border); }
+  .chat-thread-panel { min-height: 0; }
 }
 
 /* Unread badge */

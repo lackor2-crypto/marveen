@@ -59,8 +59,8 @@ const MAX_INJECT_FAILURES = 3
 
 /** #998 (owner law, TG 7958): did a person type this into a chat? A dashboard request, a relayed channel message, or
  *  the dashboard agent chat (sent under the owner's name). Delivery timing only -- the trust framing is not touched. */
-export function isOwnerTypedMessage(fromAgent: string, toAgent: string): boolean {
-  const category = classifyAgentMessage(fromAgent, toAgent)?.category
+export function isOwnerTypedMessage(fromAgent: string, toAgent: string, ownerVerified?: number): boolean {
+  const category = classifyAgentMessage(fromAgent, toAgent, ownerVerified)?.category
   return category === 'owner-request' || category === 'channel-inbound' || fromAgent.trim() === currentOwnerName()
 }
 
@@ -588,7 +588,7 @@ export async function runMessageRouterTick(): Promise<void> {
       // Busy session: Claude Code queues the wakeup for the next turn boundary.
       if (isMainAgent) {
         // #998: a fresh message of the owner wakes at once, once.
-        const ownerWake = !ownerWokenFor.has(msg.id) && isOwnerTypedMessage(msg.from_agent, msg.to_agent)
+        const ownerWake = !ownerWokenFor.has(msg.id) && isOwnerTypedMessage(msg.from_agent, msg.to_agent, msg.owner_verified)
         if (!mainAgentWakeupFiredThisTick && (ownerWake || now - lastMainAgentWakeupMs >= MAIN_AGENT_WAKEUP_COOLDOWN_MS)) {
           if (ownerWake) ownerWokenFor.add(msg.id)
           mainAgentWakeupFiredThisTick = true
@@ -633,7 +633,7 @@ export async function runMessageRouterTick(): Promise<void> {
       let intoRunningTurn = false
       let notReady = notReadyThisTick.has(paneKey) || !(await isSessionReadyForPrompt(session, host))
       // #998: what the owner typed does not wait for the end of a long turn.
-      if (notReady && isOwnerTypedMessage(msg.from_agent, msg.to_agent) && await canTypeIntoRunningTurn(session, host)) {
+      if (notReady && isOwnerTypedMessage(msg.from_agent, msg.to_agent, msg.owner_verified) && await canTypeIntoRunningTurn(session, host)) {
         notReadyThisTick.add(paneKey)
         intoRunningTurn = true
         notReady = false
@@ -709,7 +709,7 @@ export async function runMessageRouterTick(): Promise<void> {
       // main-agent pull endpoint frame messages identically (no security drift).
       // Trace context (card def5a189): stamp if not yet set. channel-inbound
       // messages (user → agent) are excluded -- only inter-agent spans.
-      const cls = classifyAgentMessage(msg.from_agent, msg.to_agent)
+      const cls = classifyAgentMessage(msg.from_agent, msg.to_agent, msg.owner_verified)
       if (!cls) {
         logger.warn({ id: msg.id, rawFrom: msg.from_agent }, 'Agent message rejected: from_agent empty after sanitize')
         if (!markMessageFailed(msg.id, 'Invalid or empty from_agent')) {
