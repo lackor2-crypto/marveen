@@ -22296,8 +22296,10 @@
           if (WB.projectId === lkPid) {
             if (r.data && r.data.work_folders) WB.workFolders = r.data.work_folders
             load(lkPid)
-            // Linked into an item's Attachments / Uploads folder: that item's own lists follow.
-            if (r.data && r.data.item && WB.selectedId === r.data.item) loadDetail(r.data.item)
+            // Linked into an item's Attachments / Uploads folder: that item's own lists follow, and so does an open
+            // language version of it (#990: it shows the annexes of its original).
+            var shown = WB.detail && WB.detail.outline && WB.detail.outline.variant
+            if (r.data && r.data.item && WB.selectedId && (WB.selectedId === r.data.item || (shown && shown.source_item_id === r.data.item))) loadDetail(WB.selectedId)
           }
         })
       }, { fileLink: true })

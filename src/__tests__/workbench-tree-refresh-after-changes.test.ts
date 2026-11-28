@@ -19,6 +19,7 @@ describe('tree refresh after file changes', () => {
     expect(src).toMatch(/loadProjectDocs\(\)\s*\n\s*refreshTree\(\)/)
   })
   it('a link into an item folder reloads the open item', () => {
-    expect(src).toMatch(/r\.data\.item && WB\.selectedId === r\.data\.item\) loadDetail/)
+    // #990: the open item, or an open language version of it (behaviour: workbench-link-annex-variant-refresh.test.ts).
+    expect(src).toMatch(/r\.data\.item && WB\.selectedId && \(WB\.selectedId === r\.data\.item \|\| .*\) loadDetail\(WB\.selectedId\)/)
   })
 })

@@ -47,6 +47,8 @@ export interface WorkbenchHarness {
   opened: string[]
   respond: (fn: (url: string, init?: RequestInit) => Reply) => void
   renders: string[]
+  /** The fake `document`: a test that needs more of the DOM (a pop-up) adds it here. */
+  doc: Record<string, any>
 }
 
 /** Egy kattintas-esemeny: a `closest()` a megadott attributumokbol valaszol. */
@@ -149,6 +151,7 @@ export function workbenchHarness(opts: { storage?: Record<string, string>; confi
 
   return {
     win,
+    doc,
     rootEl,
     html: () => rootEl.innerHTML,
     inputs,

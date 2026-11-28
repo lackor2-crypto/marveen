@@ -570,7 +570,17 @@ function* linkedAnnexRows(project: ProjectRow, folders: string[], files: Record<
     rows = getDb().prepare(`SELECT w.folder AS folder, a.life_rel AS life_rel, a.path AS path, a.id AS id, a.work_item_id AS item FROM wb_doc_annexes a JOIN work_items w ON w.id = a.work_item_id
       WHERE w.project_id = ? AND w.deleted_at IS NULL AND w.folder IS NOT NULL AND w.folder != '' ORDER BY a.position`).all(project.id) as typeof rows
   } catch { return /* no annex table yet: nothing is linked */ }
+  // #990: a language version shows its original's annexes. One that keeps its OWN folder lists them there too, else a
+  // file linked into that folder is reported as linked and is nowhere to be seen.
+  try {
+    rows = rows.concat(getDb().prepare(`SELECT w.folder AS folder, a.life_rel AS life_rel, a.path AS path, a.id AS id, a.work_item_id AS item FROM wb_doc_annexes a
+      JOIN work_items o ON o.id = a.work_item_id AND o.deleted_at IS NULL AND o.project_id = ?
+      JOIN wb_doc_variants v ON v.source_item_id = o.id JOIN work_items w ON w.id = v.work_item_id
+      WHERE w.project_id = o.project_id AND w.deleted_at IS NULL AND w.folder IS NOT NULL AND w.folder != '' AND w.folder IS NOT o.folder ORDER BY a.position`).all(project.id) as typeof rows)
+  } catch { /* no language version was ever made */ }
   const have = new Set(folders)
+  // The same annex can stand in several folders: its file is asked about once (slow drives).
+  const seen = new Map<string, { size: number; at: number } | null>()
   for (const r of rows) {
     // A plain annex (#794, 7216) is a file of the project folder, a linked one ("doc:") a Life-tree document.
     const plain = !String(r.path).startsWith('doc:')
@@ -581,13 +591,16 @@ function* linkedAnnexRows(project: ProjectRow, folders: string[], files: Record<
     if (!key) continue
     const name = rel.slice(rel.lastIndexOf('/') + 1)
     if ((files[key] || []).some((f) => f.name === name)) continue
-    yield
-    const abs = resolveLifePath(rel)
-    if (!abs) continue
-    let size = 0
-    let at = 0
-    try { const st = statSync(abs); if (!st.isFile()) continue; size = st.size; at = fileStamp(st) } catch { continue }
-    ;(files[key] = files[key] || []).push({ name, size, at, rel, linked: true, annex: true, link: { kind: 'annex', item: r.item, id: r.id } })
+    let found = seen.get(rel)
+    if (found === undefined) {
+      yield
+      const abs = resolveLifePath(rel)
+      found = null
+      if (abs) { try { const st = statSync(abs); if (st.isFile()) found = { size: st.size, at: fileStamp(st) } } catch { /* not there */ } }
+      seen.set(rel, found)
+    }
+    if (!found) continue
+    ;(files[key] = files[key] || []).push({ name, size: found.size, at: found.at, rel, linked: true, annex: true, link: { kind: 'annex', item: r.item, id: r.id } })
   }
 }
 
