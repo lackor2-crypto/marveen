@@ -3,10 +3,15 @@
 // `claude setup-token` hands out a token that works for about a year, while the
 // normal login of an account runs out roughly monthly. The owner asked for one
 // such key PER ACCOUNT, created from the Accounts page, shown with its expiry,
-// tried on one account first, and removable. Nothing switches by itself: a new
-// key is stored DISABLED and only the owner's switch makes agents use it. The
-// account's normal login is never touched, so switching the key off brings the
-// previous behaviour back.
+// testable and removable. #1007 (owner: every agent uses the yearly key by
+// default): a new key is stored ENABLED, tried out at once, and switched off
+// again only if Claude rejects it (or by the owner). The account's normal login
+// is never touched, so switching the key off brings the previous behaviour back.
+//
+// MEASURED (claude 2.1.332, a real key, empty config dir): a channel message
+// arrives and is answered, and the statusline still carries rate_limits. The
+// key is inference-only, so claude.ai connectors and Remote Control do not work
+// with it -- the page says so.
 //
 // MEASURED (claude 2.1.332, fake credentials against a local fake API): with
 // both a .credentials.json in the config dir and CLAUDE_CODE_OAUTH_TOKEN in the
@@ -128,7 +133,7 @@ export function saveYearKey(slot: string, token: string, opts: { approvedEmail?:
   const record: YearKeyRecord = {
     createdAt: now,
     expiresAt: now + YEAR_KEY_LIFETIME_MS,
-    enabled: false,
+    enabled: true,
     approvedEmail: opts.approvedEmail ?? null,
     test: null,
   }

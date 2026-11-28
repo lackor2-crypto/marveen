@@ -16,7 +16,8 @@
 // ONE login flow at a time, though: they all drive the same tmux window, and two
 // people pasting codes into one pane helps nobody.
 import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
-import { MAIN_SLOT, saveYearKey } from './claude-year-key.js'
+import { MAIN_SLOT, readYearKey, recordYearKeyTest, saveYearKey, setYearKeyEnabled } from './claude-year-key.js'
+import { liveProbeAuth } from './claude-credentials-guard.js'
 import { execFile } from 'node:child_process'
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -1065,6 +1066,34 @@ async function sweepSetupDirs(): Promise<void> {
   }
 }
 
+const testingNewKeys = new Set<string>()
+
+/** Slots whose brand new key is being tried out right now. */
+export function yearKeyTestingSlots(): string[] {
+  return [...testingNewKeys]
+}
+
+/** #1007: a new key is already in use, so it is tried at once. Only a clear
+ *  rejection switches it off; an unclear answer leaves it on and says so. */
+async function tryNewYearKey(slot: string, token: string): Promise<void> {
+  testingNewKeys.add(slot)
+  try {
+    const result = await liveProbeAuth({ CLAUDE_CODE_OAUTH_TOKEN: token }, CLAUDE())
+    // Removed or replaced while we were asking: this answer is about nothing.
+    if (readYearKey(slot) !== token) return
+    recordYearKeyTest(slot, result)
+    if (result === 'auth-rejected') {
+      setYearKeyEnabled(slot, false)
+      invalidateAccountCache()
+      logger.warn({ slot }, 'claude-auth: Claude rejected the new one-year key, switched it off')
+    }
+  } catch (err) {
+    logger.warn({ err: (err as Error).message, slot }, 'claude-auth: the new key could not be tried')
+  } finally {
+    testingNewKeys.delete(slot)
+  }
+}
+
 /** Make a one-year key for one account. `planId` null = the default account. */
 export function startYearKey(planId: string | null): Promise<StartLoginResult> {
   return inTurn(() => startYearKeyNow(planId))
@@ -1147,7 +1176,9 @@ async function yearKeyStatusNow(
       logger.error({ err: (err as Error).message, slot: yk.slot }, 'claude-auth: the new key could not be saved')
       return finish({ ok: false, reason: 'not_saved', detail: (err as NodeJS.ErrnoException).code ?? null })
     }
-    logger.info({ slot: yk.slot }, 'claude-auth: one-year key saved (switched off)')
+    logger.info({ slot: yk.slot }, 'claude-auth: one-year key saved and switched on')
+    invalidateAccountCache()
+    void tryNewYearKey(yk.slot, token)
     return finish({ ok: true })
   }
   if (Date.now() - flow.startedAt > LOGIN_MAX_AGE_MS) return finish({ ok: false, reason: 'timeout' })

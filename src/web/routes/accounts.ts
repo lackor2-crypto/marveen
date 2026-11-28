@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { PROJECT_ROOT, TELEGRAM_BOT_TOKEN } from '../../config.js'
 import { getSecret, listSecrets, vaultFileState } from '../vault.js'
 import { json, readBody } from '../http-helpers.js'
-import { startLogin, loginStatus, submitCode, cancelLogin, machineIdentityAsync, logoutAccount, invalidateAccountCache, listAccountsAsync, identityAuditAsync, startYearKey, claudeBinPath } from '../claude-auth-runner.js'
+import { startLogin, loginStatus, submitCode, cancelLogin, machineIdentityAsync, logoutAccount, invalidateAccountCache, listAccountsAsync, identityAuditAsync, startYearKey, claudeBinPath, yearKeyTestingSlots } from '../claude-auth-runner.js'
 import { MAIN_SLOT, isValidSlot, listYearKeys, readYearKey, recordYearKeyTest, removeYearKey, setYearKeyEnabled, slotForConfigDir, yearKeyInfo } from '../claude-year-key.js'
 import { liveProbeAuth } from '../claude-credentials-guard.js'
 import { resolveMainAgentConfigDir } from '../agent-config.js'
@@ -80,6 +80,7 @@ export async function tryHandleAccounts(ctx: RouteContext): Promise<boolean> {
       identityBlind: audit.blind,
       // #1004: dates and switches only, never the keys themselves.
       yearKeys: listYearKeys(),
+      yearKeyTesting: yearKeyTestingSlots(),
     })
     return true
   }
