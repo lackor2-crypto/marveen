@@ -13,6 +13,7 @@
  * token is reported as reachable:false with a reason, and nothing is concluded
  * from its (non-)listing -- in particular, nothing is pruned.
  */
+import { systemLayout, systemSubName } from './cloud-layout.js'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteFileSync } from '../web/atomic-write.js'
@@ -128,7 +129,7 @@ export function resolveDestinations(cfg: BackupConfig, deps: DestinationDeps): D
   }
   if (cfg.cloud.kind && cfg.cloud.account) {
     const folderName = cfg.cloud.folderName ?? defaultCloudFolder(deps.lang)
-    out.push({ id: 'cloud', kind: cfg.cloud.kind, enabled: true, where: `${cfg.cloud.account} / ${folderName}`, account: cfg.cloud.account, folderName })
+    out.push({ id: 'cloud', kind: cfg.cloud.kind, enabled: true, where: `${cfg.cloud.account} / ${folderName}/${systemSubName(deps.lang)}`, account: cfg.cloud.account, folderName })
   } else {
     out.push({ id: 'cloud', kind: 'gdrive', enabled: false, where: null, off: 'not_configured' })
   }
@@ -320,7 +321,7 @@ export function realMega(): CloudApi {
         throw new Error(r.stderr.trim().slice(-300) || `rclone exit ${r.code}`)
       }
       const arr = JSON.parse(r.stdout || '[]')
-      return (Array.isArray(arr) ? arr : []).map((x: any) => ({ name: String(x.Name || x.Path), size: Number(x.Size || 0), ref: String(x.Path) }))
+      return (Array.isArray(arr) ? arr : []).map((x: any) => ({ name: String(x.Name || x.Path), size: Number(x.Size || 0), ref: withSub(sub ?? '', String(x.Path)).replace(/^\//, '') }))
     },
     async upload(account, folder, name, file, sub) {
       const { mega, mb, bin } = await rc()
@@ -350,8 +351,9 @@ export async function realDeps(storeDir: string): Promise<DestinationDeps> {
       const root = depot.depotRoot()
       return root ? join(root, depot.DEPOT_BACKUPS) : null
     },
-    gdrive: realGdrive(),
-    mega: realMega(),
+    // #1029: the system backups live in their own sub-folder of the one common Marveen folder.
+    gdrive: systemLayout(realGdrive(), APP_LANG === 'en' ? 'en' : 'hu'),
+    mega: systemLayout(realMega(), APP_LANG === 'en' ? 'en' : 'hu'),
     lang: APP_LANG === 'en' ? 'en' : 'hu',
   }
 }
