@@ -53,7 +53,8 @@ describe('land-pr.sh warns loudly on UI work (#763)', () => {
   it('prints the FELULET warning when the diff touches web/', async () => {
     const { readFileSync } = await import('node:fs')
     const sh = readFileSync(new URL('../../scripts/land-pr.sh', import.meta.url), 'utf8')
-    expect(sh).toMatch(/git diff --name-only "\$MAIN_REF"\.\.\.HEAD[^\n]*grep -q '\^web\/'/)
+    // #1010: collected first, then checked -- never piped straight into `grep -q`.
+    expect(sh).toMatch(/CHANGED_FILES="\$\(git diff --name-only "\$MAIN_REF"\.\.\.HEAD[^\n]*\nif grep -q '\^web\/' <<<"\$CHANGED_FILES"/)
     expect(sh).toContain('FELULET: ez a landolas a web/ mappat erinti')
   })
 })

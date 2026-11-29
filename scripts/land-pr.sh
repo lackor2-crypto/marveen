@@ -142,7 +142,10 @@ echo "land-pr: branch='$BRANCH'  cim='$TITLE'  (HEAD $AHEAD commit-tal elorebb a
 
 # #763: a felulet (web/) erintese eseten a landolas NEM "kesz": a kartya csak bongeszos vegigkattintas nyoma mellett mehet
 # waiting-be (a szerver 409-cel vissza is utasitja). Hangos figyelmeztetes, hogy a landolas ne zarja le a munkat.
-if git diff --name-only "$MAIN_REF"...HEAD 2>/dev/null | grep -q '^web/'; then
+# #1010: under pipefail a producer piped into an early-quitting reader (grep -q, head) dies of SIGPIPE and the whole
+# pipeline "fails". So the output is collected first, and the check reads it from a here-string.
+CHANGED_FILES="$(git diff --name-only "$MAIN_REF"...HEAD 2>/dev/null || true)"
+if grep -q '^web/' <<<"$CHANGED_FILES"; then
   echo "land-pr: ======================================================================" >&2
   echo "land-pr: FELULET: ez a landolas a web/ mappat erinti. Bongeszos vegigkattintas" >&2
   echo "land-pr: nelkul NINCS KESZ: kulon, ures web-only peldanyon, valodi bongeszoben" >&2
@@ -154,7 +157,8 @@ fi
 
 # #766: uj kulso fuggoseg (Vault-azonosito) a diffben -> kell hozza varazslo-sor (SetupItem.vaultIds) vagy indokolt kivetel.
 # A CI kapu (external-deps-gate.test.ts) ugyis megbukik; ez azert szol HANGOSAN, hogy ne a CI-n derulljon ki.
-if git diff -U0 "$MAIN_REF"...HEAD -- src 2>/dev/null | grep -E '^\+' | grep -vE '^\+\+\+' | grep -qE "getSecret\(['\"]|VAULT[A-Z0-9_]* *= *['\"]"; then
+ADDED_SRC="$(git diff -U0 "$MAIN_REF"...HEAD -- src 2>/dev/null | grep -E '^\+' | grep -vE '^\+\+\+' || true)"
+if grep -qE "getSecret\(['\"]|VAULT[A-Z0-9_]* *= *['\"]" <<<"$ADDED_SRC"; then
   echo "land-pr: ======================================================================" >&2
   echo "land-pr: KULSO FUGGOSEG: a diff uj Vault-azonositot hoz be. Kell hozza sor a" >&2
   echo "land-pr: Beallitasok varazslojaba (setup-wizard-registry.ts, vaultIds) es az" >&2
@@ -170,7 +174,8 @@ fi
 NOTEST_FIXES=""
 while IFS= read -r c; do
   [ -n "$c" ] || continue
-  if ! git show --name-only --format= "$c" 2>/dev/null | grep -q '\.test\.'; then
+  COMMIT_FILES="$(git show --name-only --format= "$c" 2>/dev/null || true)"
+  if ! grep -q '\.test\.' <<<"$COMMIT_FILES"; then
     NOTEST_FIXES="$NOTEST_FIXES$(git show -s --format='  %h %s' "$c" | cut -c1-150)"$'\n'
   fi
 done < <(git log --no-merges --format='%h' --grep='^fix' "$MAIN_REF"..HEAD 2>/dev/null)
@@ -328,8 +333,8 @@ while true; do
   head_and_roll="$(gh pr view "$PR_URL" -R "$REPO" --json headRefOid,statusCheckRollup --jq '.headRefOid + "\n" + (.statusCheckRollup | tojson)' 2>&1)"
   roll_rc=$?
   set -e
-  pr_head="$(printf '%s\n' "$head_and_roll" | head -n1)"
-  roll="$(printf '%s\n' "$head_and_roll" | tail -n +2)"
+  # #1010: no pipe here. `printf | head -n1` killed the whole landing with exit 141, silently, in the middle of the wait.
+  { IFS= read -r pr_head; roll="$(cat)"; } <<<"$head_and_roll"
 
   if [ "$roll_rc" -ne 0 ]; then
     # (c) NEM LATOK ODA. Egy-ket atmeneti hiba belefer, tartos hiba nem.
