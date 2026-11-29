@@ -60,7 +60,7 @@ import { brakeAlertText, planRemoteDeletions } from '../../drive-remote-delete.j
 import { getApproval } from '../../db.js'
 import { sendMarveenAlert } from '../telegram.js'
 import { notifyLang } from '../code-bridge-notify.js'
-import { resolveLifePath, toLifeRel, trashLife } from '../../life-explorer.js'
+import { resolveLifePath, toLifeRel } from '../../life-explorer.js'
 import { matchCloudFiles, type CloudMatch } from '../../life-dup-index.js'
 import { driveErrorKind, driveHibaUzenet, driveVeglegesenElutasitva } from '../../drive-error-kind.js'
 import { DRIVE_QUOTA_PATH, loadDriveQuotas, parseStorageQuota, recordDriveQuota } from '../../drive-quota.js'
@@ -2242,12 +2242,12 @@ export function phoneSummary(r: PhoneResult): string {
  * `approve: false` (NEM): semmihez nem nyulunk, a tetel kikerul, es a
  * kovetkezo futas sem kerdezi ujra, amig a helyzet fennall.
  *
- * `approve: true` (IGEN), es ez sem vegleges torles:
- *   * `up`   -> a Drive-peldany a Drive KUKAJABA megy.
- *   * `down` -> a helyi peldany a raktar Kukajaba (a gyokerbeli Kuka) megy.
+ * `approve: true` (IGEN) csak `up` tetelre ervenyes, es ez sem vegleges
+ * torles: a Drive-peldany a Drive KUKAJABA megy. `down` tetelre elutasitas
+ * (#1024): a Drive-on torolt fajl helyi peldanya mindig megmarad.
  *
  * Minden igen elott UJRA megnezzuk, hogy a helyzet fennall-e: ha a fajl kozben
- * visszakerult a gepre (up), vagy mar nincs meg (down), nem torlunk semmit.
+ * visszakerult a gepre, nem torlunk semmit.
  * Futo szinkron kozben nem dontunk -- a futas a sajat nyilvantartasat irja,
  * es a ketto felulirna egymast.
  */
@@ -2259,6 +2259,11 @@ export async function decideDeletion(id: string, approve: boolean, reupload = fa
   if (!approve) {
     removeQueueItem(id, true)
     return { status: 200, body: { ok: true, done: 'kept' } }
+  }
+  // #1024 (owner, 2026-11-29): a deletion on the Drive never removes the local
+  // copy. Such an item can only be kept (or, from a backup, uploaded again).
+  if (item.direction === 'down') {
+    return { status: 400, body: { error: 'local_delete_removed', code: 'local_delete_removed' } }
   }
   const cfg = loadSyncConfig()
   if (cfg.corrupt) return { status: 409, body: { error: 'config_broken', code: 'config_broken' } }
@@ -2272,30 +2277,20 @@ export async function decideDeletion(id: string, approve: boolean, reupload = fa
   // ujra, igy egy kezzel atirt sor-fajl sem tud a raktaron kivulre mutatni.
   const abs = join(hely.base, item.relPath)
   const state = cfg.state[pair.id] || {}
-  if (item.direction === 'up') {
-    if (existsSync(abs)) {
-      removeQueueItem(id)
-      return { status: 409, body: { error: 'came_back', code: 'came_back' } }
-    }
-    try {
-      await trashDriveFile(item.driveId, tokenSzolgaltato(item.account))
-    } catch (err: any) {
-      return { status: 502, body: { error: String(err?.message || err).slice(0, 200), code: 'drive_failed' } }
-    }
-  } else {
-    if (!existsSync(abs)) {
-      removeQueueItem(id)
-      return { status: 409, body: { error: 'already_gone', code: 'already_gone' } }
-    }
-    const rel = toLifeRel(abs)
-    const r = rel ? trashLife(rel) : { ok: false, message: 'outside' }
-    if (!r.ok) return { status: 500, body: { error: r.message, code: 'trash_failed' } }
+  if (existsSync(abs)) {
+    removeQueueItem(id)
+    return { status: 409, body: { error: 'came_back', code: 'came_back' } }
+  }
+  try {
+    await trashDriveFile(item.driveId, tokenSzolgaltato(item.account))
+  } catch (err: any) {
+    return { status: 502, body: { error: String(err?.message || err).slice(0, 200), code: 'drive_failed' } }
   }
   delete state[item.driveId]
   cfg.state[pair.id] = state
   saveSyncConfig(cfg)
   removeQueueItem(id)
-  return { status: 200, body: { ok: true, done: item.direction === 'up' ? 'drive_trash' : 'local_trash' } }
+  return { status: 200, body: { ok: true, done: 'drive_trash' } }
 }
 
 /**
