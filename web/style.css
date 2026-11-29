@@ -13298,3 +13298,12 @@ body.sidebar-collapsed .sidebar-collapse-btn { left: 0; }
 .kanban-work.kanban-work-answered { box-shadow: inset 4px 0 0 #1e9e4a; }
 .prj-answered { margin: 6px 0; }
 .prj-answered > summary { cursor: pointer; color: var(--text-muted); font-size: 13px; margin-bottom: 6px; }
+
+/* #1005: one programmer's own settings in the code bridge window. */
+.cb-own-card .cb-own-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.cb-own-card .cb-own-row > label:not(.cb-own-check) { font-size: 13px; min-width: 150px; }
+.cb-own-card .cb-own-row > select, .cb-own-card .cb-own-row > input.input { width: 360px; max-width: 100%; }
+.cb-own-check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.cb-own-steps { font-size: 14px; line-height: 1.7; margin-top: 10px; padding-left: 22px; }
+.cb-own-steps > li > .cb-own-row { margin-bottom: 10px; }
+.cb-own-cmd { flex: 1; min-width: 0; flex-basis: 260px; white-space: pre-wrap; word-break: break-all; padding: 8px; border-radius: 6px; display: block; background: rgba(127, 127, 127, .12); }

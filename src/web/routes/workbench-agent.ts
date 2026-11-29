@@ -52,7 +52,7 @@ import {
 import { LiveSessionPool, realLiveDeps, guardSettingsJson, type LiveStartSpec } from '../../workbench-agent/live-session.js'
 import { effectiveWorkbenchModel, liveModelLaunch, loggedInConfigDir, ollamaUnreachable, STRIPPED_ENV, workbenchRoute } from '../../workbench-agent/provider-anthropic.js'
 import { tryResolveFromPath } from '../../platform.js'
-import { codeBridgeHealth, resolveProject, enqueueCodeTask, getCodeTask, cancelCodeTask, activeWorkbenchTaskForChat, codeTaskHeldByPause, effectiveRunSessionId, findCodeTabLocation, type CodeTask } from '../code-bridge-store.js'
+import { codeBridgeHealth, codeProjectWorkerOnline, resolveProject, enqueueCodeTask, getCodeTask, cancelCodeTask, activeWorkbenchTaskForChat, codeTaskHeldByPause, effectiveRunSessionId, findCodeTabLocation, type CodeTask } from '../code-bridge-store.js'
 import { projectFileTarget } from '../../project-files.js'
 import { updateWindowsClaudeForBridge, windowsUpdatePossible, type WindowsUpdateOutcome } from '../../windows-claude-updater.js'
 import {
@@ -1098,7 +1098,10 @@ export async function tryHandleWorkbenchAgent(ctx: RouteContext): Promise<boolea
     const liveSpec = fullAgentEnabled
       ? liveResolver(key, liveFolder && liveFolder.ok ? liveFolder.dirAbs : null, account)
       : null
-    const workerOnline = fullAgentEnabled ? codeBridgeHealth().workerOnline : false
+    // #1005: the executor that would take THIS project's task; an unconnected folder falls back to any.
+    const bridgeTarget = fullAgentEnabled ? resolveProject(project.name || project.id) : null
+    const workerOnline = !bridgeTarget ? false
+      : 'error' in bridgeTarget ? codeBridgeHealth().workerOnline : codeProjectWorkerOnline(bridgeTarget.session.project)
     // Boss (2026-09-28): ha van online kod-hid, az valaszoljon (a VS Code
     // rendszere); kifejezetten valasztott fioknal a helyi munkamenet fut.
     // An interrupted live turn continues in the live session that has its context.

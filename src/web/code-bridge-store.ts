@@ -46,6 +46,7 @@ import { locateLocalTranscript, readTranscriptTailMeta } from './code-conversati
 import { getDb, getKanbanCard, listKanbanCards, moveKanbanCard, addKanbanComment, type KanbanCard } from '../db.js'
 import { CODE_BRIDGE_EXCLUDE, APP_TZ, MAIN_AGENT_ID } from '../config.js'
 import { currentWakePhase, wakePhaseHoldsOrigin } from './wake-phase.js'
+import { ensureCodeProjectSettingsTable, listCodeProjectSettings, projectHasOwnWorker } from './code-bridge-project-settings.js'
 import { parseUsageLimitResetAt } from '../usage-limit-reset.js'
 import { logger } from '../logger.js'
 import {
@@ -133,6 +134,8 @@ export interface CodeTask {
   holdCard: string | null
   /** #774: when the owner asked a RUNNING task to stop (null = never). */
   stopRequestedAt: number | null
+  /** #1005: the Telegram code bot that received the request (`codeBotKey`), null for every other origin. */
+  botKey?: string | null
 }
 
 // A claimed task whose worker went silent (crash, reboot, network drop) must not
@@ -284,6 +287,15 @@ function ensureTables(): void {
   } catch (err) {
     if (!/duplicate column/i.test(String((err as Error)?.message ?? ''))) throw err
   }
+  // #1005: a worker started for ONE project (`-Project`) says so; empty = the shared worker.
+  try {
+    db.exec(`ALTER TABLE code_workers ADD COLUMN project TEXT`)
+  } catch (err) {
+    if (!/duplicate column/i.test(String((err as Error)?.message ?? ''))) throw err
+  }
+  // #1005: which Telegram code bot received the task (a hash, never the token); the answer goes back there.
+  try { db.exec('ALTER TABLE code_tasks ADD COLUMN bot_key TEXT') } catch { /* already there */ }
+  ensureCodeProjectSettingsTable()
   // #550: the executor's login ran out. One row per executor SIDE (the WSL VS Code and the Windows one each
   // have their own login): while `resets_at` is in the future, a queued task of that side is not handed out.
   db.exec(`
@@ -916,6 +928,7 @@ function rowToTask(row: Record<string, unknown>): CodeTask {
     topicState: (row['topic_state'] as string | null) ?? null,
     holdCard: (row['hold_card'] as string | null) ?? null,
     stopRequestedAt: (row['stop_requested_at'] as number | null) ?? null,
+    botKey: (row['bot_key'] as string | null) ?? null,
   }
 }
 
@@ -964,6 +977,8 @@ export interface EnqueueInput {
   side?: CodeSessionSide | null
   /** The language of the screen that sends it (#995): for the measured details quoted inside a warning. */
   lang?: OwnerLang
+  /** #1005: `codeBotKey()` of the Telegram code bot that received the request. */
+  botKey?: string | null
 }
 
 /** Amit a kiadas melle MONDANI kell, de nem allitja meg: mar landolt munka a
@@ -1122,8 +1137,8 @@ export function enqueueCodeTask(input: EnqueueInput): { task: CodeTask; warning?
   const now = Date.now()
   getDb()
     .prepare(
-      `INSERT INTO code_tasks (id, project, prompt, status, origin, requested_by, chat_id, target_session_id, created_at, card_ref, start_fresh)
-       VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO code_tasks (id, project, prompt, status, origin, requested_by, chat_id, target_session_id, created_at, card_ref, start_fresh, bot_key)
+       VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
@@ -1138,6 +1153,7 @@ export function enqueueCodeTask(input: EnqueueInput): { task: CodeTask; warning?
       // #427: a kenyszeritett uj beszelgetes csak cimzes NELKUL ertelmes (cimzett
       // fulnel a cimzes eros). A claim ezt kesobb ugyis a valos ertekre irja.
       input.startFresh && !targetSessionId ? 1 : 0,
+      input.botKey ?? null,
     )
   return warning ? { task: getCodeTask(id)!, warning } : { task: getCodeTask(id)! }
 }
@@ -1233,7 +1249,7 @@ export function isOwnerMessage(task: { origin: string; requestedBy?: string | nu
 export const OWNER_LANE_WANTED_MS = 8_000
 
 /** How many typed messages wait although nothing but a free lane is missing: the worker opens one for them. */
-export function ownerMessagesWaiting(now = Date.now()): number {
+export function ownerMessagesWaiting(now = Date.now(), scope = ''): number {
   ensureTables()
   const rows = getDb().prepare(
     `SELECT * FROM code_tasks t WHERE status = 'queued' AND ${OWNER_MESSAGE_SQL} AND created_at <= ?
@@ -1242,6 +1258,8 @@ export function ownerMessagesWaiting(now = Date.now()): number {
   return rows.map(rowToTask).filter((t) => {
     const session = getCodeSession(t.project)
     if (!session || session.paused) return false
+    // #1005: a worker opens a lane only for messages it may take.
+    if (codeWorkerScope(t.project) !== scope) return false
     if (t.origin !== 'workbench' && activeCodeBridgeLimit(sessionSide(session.workspacePath), now)) return false
     return !(t.targetSessionId && conversationInUse(t.project, t.targetSessionId))
   }).length
@@ -1281,7 +1299,7 @@ export function codeTaskQueueAhead(taskId: string, now = Date.now()): CodeTaskQu
   if (me['status'] !== 'queued') return none
   const project = me['project'] as string
   const createdAt = me['created_at'] as number
-  const chatLane = chatLaneAlive(now)
+  const chatLane = chatLaneAlive(now, codeWorkerScope(project))
   const typed = isOwnerMessage(rowToTask(me))
   const sameQueue = typed ? OWNER_MESSAGE_SQL : `NOT ${OWNER_MESSAGE_SQL}`
   // A typed message is held back by its own conversation only; automatic work by the project's.
@@ -1311,7 +1329,7 @@ export function codeTaskQueueAhead(taskId: string, now = Date.now()): CodeTaskQu
     )
     .all(now) as Record<string, unknown>[]).map(rowToTask)
   const busyHosts = new Set(busy.map((t) => t.host))
-  const liveHosts = listCodeWorkers().filter((w) => now - w.lastSeenAt <= WORKER_STALE_MS).map((w) => w.host)
+  const liveHosts = codeWorkersFor(project).filter((w) => now - w.lastSeenAt <= WORKER_STALE_MS).map((w) => w.host)
   // #998: no chat lane, so a typed message needs a free worker. One that is running this
   // project's task does hold it back.
   const sameProject = typed ? busy.find((t) => t.project === project) : undefined
@@ -1319,7 +1337,7 @@ export function codeTaskQueueAhead(taskId: string, now = Date.now()): CodeTaskQu
   // A free live worker takes this task next; no live worker at all is a
   // stopped worker, not "busy with another project".
   if (liveHosts.length === 0 || liveHosts.some((h) => !busyHosts.has(h))) return { ...none, ahead }
-  return { running: null, ahead, busyElsewhere: busy[0] ?? null }
+  return { running: null, ahead, busyElsewhere: busy.find((t) => liveHosts.includes(t.host ?? '')) ?? null }
 }
 
 /** Why the OLDEST queued task of a project has not started (#812, Boss TG 4492: "mire vár?"). The kinds follow the
@@ -1360,7 +1378,7 @@ export function codeProjectWaitReason(project: string, now = Date.now()): CodeTa
   const ahead = codeTaskQueueAhead(task.id, now)
   if (ahead?.running) return { kind: 'same_project', project: ahead.running.project, ...base }
   if (ahead?.busyElsewhere) return { kind: 'busy_elsewhere', project: ahead.busyElsewhere.project, ...base }
-  const alive = listCodeWorkers().some((w) => now - w.lastSeenAt <= WORKER_STALE_MS)
+  const alive = codeProjectWorkerOnline(project, now)
   return { kind: alive ? 'starting' : 'no_worker', ...base }
 }
 
@@ -1572,14 +1590,16 @@ function liveTopicSessionDeps(session: CodeSession): TopicSessionDeps {
  *  the lane claims every few seconds, so a restart refills it at once. */
 export type CodeClaimLane = 'chat'
 export const CHAT_LANE_ALIVE_MS = 30_000
-let chatLaneSeenAt = 0
+/** Keyed by worker scope (#1005): '' = the shared worker, else the project its own worker serves. */
+const chatLaneSeenAt = new Map<string, number>()
 
-export function noteChatLaneSeen(now = Date.now()): void {
-  chatLaneSeenAt = now
+export function noteChatLaneSeen(now = Date.now(), scope = ''): void {
+  chatLaneSeenAt.set(scope, now)
 }
 
-export function chatLaneAlive(now = Date.now()): boolean {
-  return chatLaneSeenAt > 0 && now - chatLaneSeenAt <= CHAT_LANE_ALIVE_MS
+export function chatLaneAlive(now = Date.now(), scope = ''): boolean {
+  const at = chatLaneSeenAt.get(scope) ?? 0
+  return at > 0 && now - at <= CHAT_LANE_ALIVE_MS
 }
 
 /** #602: a timed-out topic check defaults to "continue": point the task at the previous chat's session. */
@@ -1591,28 +1611,37 @@ function continueInPreviousChat(task: CodeTask, sessionId: string | undefined | 
 
 /** Test hook: forget the chat lane's liveness. */
 export function resetChatLaneForTest(): void {
-  chatLaneSeenAt = 0
+  chatLaneSeenAt.clear()
 }
 
 /** Log the wake-phase hold once per window, not on every claim poll. */
 let lastWakeHoldLogAt: number | null = null
 
-export function claimNextCodeTask(host: string, now = Date.now(), lane?: CodeClaimLane): CodeTask | null {
+export function claimNextCodeTask(host: string, now = Date.now(), lane?: CodeClaimLane, workerProject?: string | null): CodeTask | null {
   ensureTables()
   const db = getDb()
-  if (lane === 'chat') noteChatLaneSeen(now)
+  const scope = workerProject ? normalizeAlias(workerProject) : ''
+  if (lane === 'chat') noteChatLaneSeen(now, scope)
   // chat lanes: typed messages only. main lane: everything, except a typed message
   // a live chat lane is about to take -- one that waited OWNER_LANE_WANTED_MS (every
   // lane busy) goes to whoever asks first.
   const originFilter = lane === 'chat'
     ? `AND ${OWNER_MESSAGE_SQL}`
-    : chatLaneAlive(now) ? `AND (NOT ${OWNER_MESSAGE_SQL} OR created_at <= ${Math.floor(now - OWNER_LANE_WANTED_MS)})` : ''
+    : chatLaneAlive(now, scope) ? `AND (NOT ${OWNER_MESSAGE_SQL} OR created_at <= ${Math.floor(now - OWNER_LANE_WANTED_MS)})` : ''
+  // #1005: a project worker takes only its own project, and only while that project asks for one; the shared
+  // worker takes everything else. In SQL, so tasks of a stopped project worker cannot fill the LIMIT below.
+  const ownWorkerProjects = listCodeProjectSettings().filter((s) => s.ownWorker).map((s) => s.project)
+  if (scope && !ownWorkerProjects.includes(scope)) return null
+  const scopeArgs = scope ? [scope] : ownWorkerProjects
+  const scopeFilter = scope
+    ? 'AND project = ?'
+    : ownWorkerProjects.length ? `AND project NOT IN (${ownWorkerProjects.map(() => '?').join(', ')})` : ''
   const claim = db.transaction((): CodeTask | null => {
     // Typed messages first; then oldest first, rowid breaking a created_at tie in
     // insertion order -- the order the Telegram receipt promises (codeTaskQueueAhead).
     const rows = db
-      .prepare(`SELECT * FROM code_tasks WHERE status = 'queued' ${originFilter} ORDER BY ${OWNER_MESSAGE_SQL} DESC, created_at, rowid LIMIT 50`)
-      .all() as Record<string, unknown>[]
+      .prepare(`SELECT * FROM code_tasks WHERE status = 'queued' ${originFilter} ${scopeFilter} ORDER BY ${OWNER_MESSAGE_SQL} DESC, created_at, rowid LIMIT 50`)
+      .all(...scopeArgs) as Record<string, unknown>[]
 
     // One running AUTOMATIC task per project, enforced here rather than by
     // trusting the worker to be a singleton: two `claude --resume` processes on
@@ -2331,6 +2360,8 @@ export interface CodeWorker {
    *  amikor a verziojeloles bekerult. Ez NEM ugyanaz, mint a "nem latok oda":
    *  a jelentes megerkezett, csak verzio nelkul. */
   version: string | null
+  /** #1005: the one project this worker was started for; `null` = the shared worker. */
+  project: string | null
 }
 
 /** A worker that has not called in for this long is treated as DOWN. It polls
@@ -2358,15 +2389,19 @@ export function recordCodeWorkerSeen(
   sessionsReported?: number,
   now = Date.now(),
   version?: string | null,
+  project?: string | null,
 ): void {
   ensureTables()
   const id = (host || 'windows').trim().slice(0, 120) || 'windows'
+  const own = typeof project === 'string' && project.trim() ? normalizeAlias(project) || null : null
   const ver = typeof version === 'string' && version.trim() ? version.trim().slice(0, 40) : null
   getDb().prepare(
-    `INSERT INTO code_workers (host, last_seen_at, last_action, sessions_reported, worker_version)
-     VALUES (@host, @now, @action, @reported, @version)
+    `INSERT INTO code_workers (host, last_seen_at, last_action, sessions_reported, worker_version, project)
+     VALUES (@host, @now, @action, @reported, @version, @project)
      ON CONFLICT(host) DO UPDATE SET
        last_seen_at = excluded.last_seen_at,
+       -- A claim or discovery of a project worker names it; a heartbeat or result does not, and keeps it.
+       project = COALESCE(excluded.project, code_workers.project),
        last_action = excluded.last_action,
        -- Only a discovery round knows the session count; a claim/heartbeat must
        -- not blank out what the last discovery reported.
@@ -2391,6 +2426,7 @@ export function recordCodeWorkerSeen(
     action: action.slice(0, 40),
     reported: sessionsReported ?? null,
     version: ver,
+    project: own,
     isDiscovery: action === 'discovery' ? 1 : 0,
   })
 }
@@ -2511,7 +2547,9 @@ export function recordCodeCandidates(
   const id = (host || 'windows').trim().slice(0, 120) || 'windows'
   // A jelentes a TELJES lista errol a geprol, tehat felulirja az elozot --
   // kulonben egy bezart projekt orokre a valaszthato listaban maradna.
-  const others = codeCandidates.filter((c) => c.host !== id)
+  // #1005: a project worker and the shared worker may see the same conversation; the newest report wins.
+  const reportedIds = new Set(sessions.map((s) => s.sessionId))
+  const others = codeCandidates.filter((c) => c.host !== id && !reportedIds.has(c.sessionId))
   const mine: CodeCandidate[] = []
   // Egy REGI worker egyaltalan nem kuld `primary`-t. Olyankor minden bejelentett
   // sor primary (a 2026-08-23 elotti viselkedes), kulonben a frissites elott
@@ -2585,7 +2623,32 @@ export function listCodeWorkers(): CodeWorker[] {
     lastAction: (row['last_action'] as string | null) ?? null,
     sessionsReported: (row['sessions_reported'] as number | null) ?? null,
     version: (row['worker_version'] as string | null) ?? null,
+    project: (row['project'] as string | null) || null,
   }))
+}
+
+/** #1005: the worker row's project; `null` for the shared worker and for a host never seen. */
+export function getCodeWorkerProject(host: string): string | null {
+  ensureTables()
+  const id = (host || 'windows').trim().slice(0, 120) || 'windows'
+  const row = getDb().prepare('SELECT project FROM code_workers WHERE host = ?').get(id) as { project: string | null } | undefined
+  return row?.project || null
+}
+
+/** #1005: the queue a project's tasks wait in: its own name when it has its own worker, '' for the shared one. */
+export function codeWorkerScope(project: string): string {
+  ensureTables()
+  return projectHasOwnWorker(project) ? project : ''
+}
+
+/** #1005: the workers (live or not) that take this project's tasks. */
+export function codeWorkersFor(project: string): CodeWorker[] {
+  const scope = codeWorkerScope(project)
+  return listCodeWorkers().filter((w) => (w.project ?? '') === scope)
+}
+
+export function codeProjectWorkerOnline(project: string, now = Date.now()): boolean {
+  return codeWorkersFor(project).some((w) => now - w.lastSeenAt <= WORKER_STALE_MS)
 }
 
 /** Egy chat ful egy projekt mappajaban. A `sessionId` a cimezheto azonosito,
@@ -2699,9 +2762,11 @@ export function requestCodeTabClose(sessionId: string, now = Date.now()): void {
 }
 
 /** A worker jelentesekor: elviszi a kereseket. A lejartakat NEM adjuk ki. */
-export function takeCodeTabCloseRequests(now = Date.now()): string[] {
+export function takeCodeTabCloseRequests(now = Date.now(), onlySessions?: ReadonlySet<string>): string[] {
   const out: string[] = []
   for (const [id, at] of codeTabCloseRequests) {
+    // #1005: with several workers a request goes to the one that reports the conversation; the others leave it.
+    if (onlySessions && !onlySessions.has(id) && now - at <= CLOSE_REQUEST_TTL_MS) continue
     if (now - at <= CLOSE_REQUEST_TTL_MS) out.push(id)
     codeTabCloseRequests.delete(id)
   }
@@ -3041,7 +3106,7 @@ export function findCodeTabLocation(sessionId: string, now = Date.now()): CodeTa
           tab: tb,
           project: g.project,
           workspacePath: g.workspacePath,
-          workerOnline: view.workerOnline,
+          workerOnline: g.project ? codeProjectWorkerOnline(g.project, now) : view.workerOnline,
         }
       }
     }
@@ -3116,6 +3181,8 @@ export interface CodeBridgeActivity {
    *  "dolgozik" fogalom. A `live === null` (regi worker, nem latunk oda) NEM
    *  elo: csak a kifejezett igen szamit meresnek. */
   liveSessions: Array<{ project: string; title: string | null; sessionId: string; current: boolean }>
+  /** #1005: connected projects whose serving worker (their own, or the shared one) is silent right now. */
+  offlineProjects: string[]
   /** Mertuk-e egyaltalan az eloseget EBBEN a folyamatban.
    *
    *  A jeloltlista memoriaban el: a Marveen ujrainditasa utan a worker online,
@@ -3407,6 +3474,7 @@ export function codeBridgeActivity(now = Date.now()): CodeBridgeActivity {
     countsByProject,
     present: lastSeen > 0 || sessions > 0,
     workerOnline: lastSeen > 0 && now - lastSeen <= WORKER_STALE_MS,
+    offlineProjects: registered.filter((r) => !codeProjectWorkerOnline(r.project, now)).map((r) => r.project),
     queued,
     queuedTasks: queuedRows.map((r) => ({
       project: String(r['project'] ?? ''),
@@ -3507,6 +3575,8 @@ export function codeBridgeProjectDisplayStates(
     ...Object.keys(act.countsByProject),
     ...act.liveMarvinOwnedActiveProjects,
     ...act.running.map((r) => r.project),
+    // #1005: one programmer's worker is down while the bridge as a whole answers: its card must say so.
+    ...(act.workerOnline ? act.offlineProjects : []),
   ])
   const owned = new Set(act.liveMarvinOwnedActiveProjects)
   const out: Record<string, { state: 'limited' | 'stopped' | 'working' | 'unknown' | 'idle'; queuedOnly: boolean; codeSessionId: string | null; waitReason: CodeTaskWaitReason | null }> = {}
@@ -3519,7 +3589,7 @@ export function codeBridgeProjectDisplayStates(
       ? running
       : [{ project, prompt: '', sessionId: null }]
     const { state, queuedOnly } = codeBridgeDisplayState(
-      { ...act, running: runningList, queued: counts.queued, liveMarvinOwnedActive: owned.has(project) },
+      { ...act, workerOnline: act.workerOnline && !act.offlineProjects.includes(project), running: runningList, queued: counts.queued, liveMarvinOwnedActive: owned.has(project) },
       bridgeEnabled,
     )
     const live = act.liveSessions.find((l) => l.project === project && l.current)

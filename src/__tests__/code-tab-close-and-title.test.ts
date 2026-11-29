@@ -87,7 +87,7 @@ describe('bezaras: a feluletrol le lehet allitani egy beszelgetest', () => {
     expect(code).toContain("error: 'no-pid', errorKey: 'cb.err.tab_no_pid' }, 409)")
     expect(code).toContain("error: 'worker-offline', errorKey: 'cb.err.worker_offline' }, 409)")
     // A worker a jelentes VALASZABAN kapja meg a kereseket.
-    expect(code).toContain('closeSessions: takeCodeTabCloseRequests()')
+    expect(code).toContain('closeSessions: takeCodeTabCloseRequests(Date.now(), ')
   })
 
   it('a worker nem lo ki idegen folyamatot', () => {

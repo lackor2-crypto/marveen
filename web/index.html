@@ -5646,7 +5646,46 @@
         </div>
 
         <div class="tab-panel" id="cbTabSettings" hidden>
-          <p class="subtitle cb-shared-note" data-i18n="cb.settings.shared_note" hidden>Az itteni beállítások közösek: minden programozóra érvényesek, nem csak erre.</p>
+          <!-- #1005: ONE programmer's own settings. Shown only in a window opened from that programmer's card. -->
+      <div class="card cb-own-card" id="cbOwnCard" hidden>
+        <h2 data-i18n="cb.own.title">Saját beállítások (csak ez a programozó)</h2>
+        <p class="subtitle" data-i18n="cb.own.intro">Ami itt „Közös beállítás”, az a lenti, minden programozóra érvényes dobozokból jön. Amit itt átállítasz, csak ennél a programozónál változik, és mentés után azonnal él.</p>
+        <div class="cb-own-row">
+          <label for="cbOwnPerm" data-i18n="cb.html.perm_label">Jogosultság:</label>
+          <select id="cbOwnPerm" class="input"></select>
+        </div>
+        <div class="cb-own-row">
+          <label for="cbOwnModel" data-i18n="cb.ops.model_label">Modell:</label>
+          <select id="cbOwnModel" class="input"></select>
+        </div>
+        <div class="cb-own-row">
+          <label class="cb-own-check"><input type="checkbox" id="cbOwnWorker"> <span data-i18n="cb.own.worker_check">Saját végrehajtó program ehhez a programozóhoz</span></label>
+        </div>
+        <p class="subtitle" data-i18n="cb.own.worker_help">Bekapcsolva ennek a programozónak a feladatait csak a saját végrehajtója veszi fel: ha a közös leáll, ez dolgozik tovább, és fordítva. Amíg a saját végrehajtót nem indítod el, a feladatai a sorban várnak.</p>
+        <div id="cbOwnInstall" hidden>
+          <ol class="cb-own-steps">
+            <li><span data-i18n="cb.html.step_download">Töltsd le mindkét fájlt, és tedd őket ebbe a mappába:</span> <code>%USERPROFILE%\marvin-code-worker\</code>
+              <div class="cb-own-row">
+                <button type="button" class="btn-secondary btn-compact" data-cb-dl="ps1">marvin-code-worker.ps1</button>
+                <button type="button" class="btn-secondary btn-compact" data-cb-dl="cmd">marvin-code-worker.cmd</button>
+              </div>
+            </li>
+            <li><span data-i18n="cb.own.step_run">Nyisd meg a PowerShellt (Start menü, írd be: PowerShell), illeszd be ezt, és nyomj Entert. Rendszergazda nem kell. Az ablak maradhat nyitva a háttérben.</span>
+              <div class="cb-own-row">
+                <code id="cbOwnInstallCmd" class="cb-own-cmd"></code>
+                <button type="button" class="btn-secondary btn-compact" id="cbOwnCopy" data-i18n="cb.html.copy">Másolás</button>
+              </div>
+            </li>
+          </ol>
+          <p class="subtitle" id="cbOwnInstallNote" hidden></p>
+        </div>
+        <p class="subtitle" id="cbOwnWorkerSeen"></p>
+        <div class="cb-own-row">
+          <button type="button" class="btn-primary btn-compact" id="cbOwnSaveBtn" data-i18n="cb.own.save">Mentés ennél a programozónál</button>
+          <span id="cbOwnStatus" class="subtitle"></span>
+        </div>
+      </div>
+          <p class="subtitle cb-shared-note" data-i18n="cb.settings.shared_note" hidden>A lenti dobozok közösek: minden programozóra érvényesek. Ami csak ennél legyen más, azt a legfelső „Saját” dobozban add meg.</p>
       <!-- 7. MUKODES. -->
       <div class="card" id="cbOpsCard">
         <h2 data-i18n="cb.html.ops_title">Működés</h2>
@@ -5731,7 +5770,32 @@
         </div>
 
         <div class="tab-panel" id="cbTabChannel" hidden>
-          <p class="subtitle cb-shared-note" data-i18n="cb.settings.shared_note" hidden>Az itteni beállítások közösek: minden programozóra érvényesek, nem csak erre.</p>
+          <!-- #1005: ONE programmer's own Telegram bot. -->
+      <div class="card cb-own-card" id="cbOwnBotCard" hidden>
+        <h2 data-i18n="cb.own.bot_title">Saját Telegram bot (csak ez a programozó)</h2>
+        <p class="subtitle" data-i18n="cb.own.bot_intro">Nem kötelező. Saját bot nélkül ezt a programozót a lenti, közös kód-bot szolgálja ki. Saját bottal külön beszélgetésben írhatsz neki, a válasz is onnan jön, és ez a bot csak erről a programozóról válaszol.</p>
+        <ol class="cb-own-steps">
+          <li data-i18n-html="cb.own.bot_step1">Telegramon nyisd meg a <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> beszélgetést, és küldd el: <code>/newbot</code>. Adj nevet, majd egy <code>bot</code>-ra végződő felhasználónevet.</li>
+          <li data-i18n="cb.own.bot_step2">A BotFather küld egy hosszú kódot (token). Másold be az alábbi mezőbe, és nyomd meg a Mentést. Minden programozónak külön botot készíts.</li>
+          <li data-i18n-html="cb.own.bot_step3">Nyisd meg az új botod beszélgetését, és küldj neki egy <code>/start</code>-ot.</li>
+        </ol>
+        <div class="cb-own-row">
+          <label for="cbOwnBotToken" data-i18n="cb.own.token_label">A bot kódja (token):</label>
+          <input id="cbOwnBotToken" class="input" type="password" placeholder="123456:AA…" autocomplete="off">
+        </div>
+        <p class="subtitle" id="cbOwnBotState"></p>
+        <div class="cb-own-row">
+          <label for="cbOwnChats" data-i18n="cb.html.chats_label">Engedélyezett chatek:</label>
+          <input id="cbOwnChats" class="input" data-i18n-placeholder="cb.own.chats_ph" placeholder="üresen: ugyanaz, mint a közös botnál">
+        </div>
+        <p class="subtitle" data-i18n="cb.own.chats_help">Csak akkor töltsd ki, ha rajtad kívül más is írhat ennek a botnak. Üresen hagyva a közös bot beállítása érvényes (ha az is üres: csak te).</p>
+        <div class="cb-own-row">
+          <button type="button" class="btn-primary btn-compact" id="cbOwnBotSaveBtn" data-i18n="cb.own.save">Mentés ennél a programozónál</button>
+          <button type="button" class="btn-secondary btn-compact" id="cbOwnBotClearBtn" data-i18n="cb.html.token_clear" hidden>Token törlése</button>
+          <span id="cbOwnBotStatus" class="subtitle"></span>
+        </div>
+      </div>
+          <p class="subtitle cb-shared-note" data-i18n="cb.settings.shared_note" hidden>A lenti dobozok közösek: minden programozóra érvényesek. Ami csak ennél legyen más, azt a legfelső „Saját” dobozban add meg.</p>
       <!-- 6. TELEGRAM KOD-BOT. -->
       <div class="card" id="cbBotCard">
         <h2 data-i18n="cb.html.bot_title">Telegram kód-bot</h2>

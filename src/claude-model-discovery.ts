@@ -49,6 +49,8 @@ export interface ClaudeModelScan {
   cliSeen: boolean
   /** Miert nem lattunk oda (ures, ha lattunk). Emberi mondat, nem hibakod. */
   reason: string
+  /** The same reason as a key, so the screen can say it in the viewer's language (the path is `cliPath`). */
+  reasonKey?: 'not_found' | 'unreadable'
   /** A program utvonala, ha megtalaltuk. */
   cliPath: string
   /** A program verzioja, ha le tudtuk kerdezni. */
@@ -221,6 +223,7 @@ export async function scanInstalledClaude(force = false): Promise<ClaudeModelSca
   if (!path) {
     return valaszol({
       cliSeen: false,
+      reasonKey: 'not_found',
       reason: 'A telepített Claude programot nem találtam meg a gépen (a „claude" parancs nincs az elérési úton), ezért nem tudom, ismer-e újabb modellt.',
       cliPath: '', cliVersion: '', models: [], scannedAt: new Date().toISOString(),
     })
@@ -242,6 +245,7 @@ export async function scanInstalledClaude(force = false): Promise<ClaudeModelSca
     // sajatjait. Ha egyet sem latunk, a fajlt nem ertettuk meg.
     return valaszol({
       cliSeen: false,
+      reasonKey: 'unreadable',
       reason: `A Claude programot megtaláltam (${path}), de egyetlen modell-azonosítót sem tudtam kiolvasni belőle, ezért nem állítom, hogy nincs újabb modell. Lehet, hogy indítóprogram, nem maga a program.`,
       cliPath: path, cliVersion: verzio, models: [], scannedAt: new Date().toISOString(),
     })

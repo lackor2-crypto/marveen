@@ -11,6 +11,10 @@
 // token: CODE_BOT_TOKEN. Add it to the same chat and the owner sees one
 // conversation; under the hood the two bots are independent.
 //
+// ONE BOT PER PROGRAMMER (#1005): besides the shared bot, a project may name its
+// own token. Every distinct token gets its own reader, offset file and name; an
+// own bot serves only the project(s) that name it.
+//
 // Everything in this file is string handling. No model is called on either leg
 // -- not to parse the command, not to write the reply.
 
@@ -29,12 +33,13 @@ import {
   enqueueCodeTask, listCodeSessions, listCodeTasks, latestCodeTaskForProject,
   getCodeTaskByPrefix, getCodeTask, cancelCodeTask, formatDuration, normalizeAlias,
   listCodeTabs, codeTaskQueueAhead, codeTaskHeldByPause,
-  isExcludedProject, openTopicCardForProject, previousChatForProject, markTopicPending, resolveTopicCheck, markTopicAsking, askingTaskForProject, answerTopicQuestion,
+  isExcludedProject, resolveProject, openTopicCardForProject, previousChatForProject, markTopicPending, resolveTopicCheck, markTopicAsking, askingTaskForProject, answerTopicQuestion,
   type OpenTopicCard,
 } from './code-bridge-store.js'
 import { classifyTopic, parseTopicAnswer, type TopicVerdict } from './code-topic-classifier.js'
 import { shortId, chunkMessage } from './code-bridge-notify.js'
 import { transcribeWithBotToken } from './routes/voice.js'
+import { listCodeBots, getCodeProjectSettings, type CodeBot } from './code-bridge-project-settings.js'
 import { ol, uiString } from '../owner-lang.js'
 
 // Re-exported for callers/tests that historically imported it from here --
@@ -83,51 +88,56 @@ const CODE_BOT_NAME_TTL_MS = 60 * 60 * 1000
 // egy halott halozat kulonben minden health-hivasra rarakna a timeoutot.
 const CODE_BOT_RETRY_MS = 5 * 60 * 1000
 
-let codeBotIdentity: CodeBotIdentity = { name: null, username: null, reason: 'not-configured', error: null }
-let codeBotFetchedAt = 0
-let codeBotInflight: Promise<void> | null = null
+const NOT_CONFIGURED: CodeBotIdentity = { name: null, username: null, reason: 'not-configured', error: null }
+
+interface IdentityCache { identity: CodeBotIdentity; fetchedAt: number; inflight: Promise<void> | null }
+/** Keyed by token (#1005): every bot has its own name. */
+const identities = new Map<string, IdentityCache>()
 
 /** Csak teszthez: uritsd a gyorsitotarat. */
 export function _resetCodeBotIdentityCache(): void {
-  codeBotIdentity = { name: null, username: null, reason: 'not-configured', error: null }
-  codeBotFetchedAt = 0
-  codeBotInflight = null
+  identities.clear()
 }
 
-export async function resolveCodeBotIdentity(now = Date.now()): Promise<CodeBotIdentity> {
-  if (CODE_BOT_TOKEN.length === 0) {
-    codeBotIdentity = { name: null, username: null, reason: 'not-configured', error: null }
-    codeBotFetchedAt = 0
-    return codeBotIdentity
+export async function resolveCodeBotIdentity(now = Date.now(), token: string = CODE_BOT_TOKEN): Promise<CodeBotIdentity> {
+  if (token.length === 0) return NOT_CONFIGURED
+  let cache = identities.get(token)
+  if (!cache) {
+    cache = { identity: NOT_CONFIGURED, fetchedAt: 0, inflight: null }
+    identities.set(token, cache)
   }
-  const ttl = codeBotIdentity.reason === 'ok' ? CODE_BOT_NAME_TTL_MS : CODE_BOT_RETRY_MS
-  if (codeBotFetchedAt !== 0 && now - codeBotFetchedAt < ttl) return codeBotIdentity
-  if (!codeBotInflight) {
-    codeBotInflight = (async () => {
-      const r = await validateTelegramToken(CODE_BOT_TOKEN)
-      codeBotFetchedAt = Date.now()
-      codeBotIdentity = r.ok && r.botUsername
+  const ttl = cache.identity.reason === 'ok' ? CODE_BOT_NAME_TTL_MS : CODE_BOT_RETRY_MS
+  if (cache.fetchedAt !== 0 && now - cache.fetchedAt < ttl) return cache.identity
+  const entry = cache
+  if (!entry.inflight) {
+    entry.inflight = (async () => {
+      const r = await validateTelegramToken(token)
+      entry.fetchedAt = Date.now()
+      entry.identity = r.ok && r.botUsername
         ? { name: displayBotName(r.botUsername), username: `@${r.botUsername}`, reason: 'ok', error: null }
         : { name: null, username: null, reason: 'unresolved', error: r.error ?? null }
-      codeBotInflight = null
+      entry.inflight = null
     })()
   }
-  await codeBotInflight
-  return codeBotIdentity
+  await entry.inflight
+  return entry.identity
 }
 
-const OFFSET_FILE = join(STORE_DIR, 'code-bot-offset')
+/** The cached name without waiting for Telegram: a list must not hang on it. Asks in the background. */
+export function peekCodeBotIdentity(token: string): CodeBotIdentity | null {
+  if (!token) return null
+  void resolveCodeBotIdentity(Date.now(), token).catch(() => {})
+  const cache = identities.get(token)
+  return cache && cache.fetchedAt !== 0 ? cache.identity : null
+}
+
 const LONGPOLL_SEC = 30
 
-let timer: NodeJS.Timeout | null = null
-let stopped = false
-let running = false
 // Grows only while the API keeps refusing us. A bad token answers instantly, so
 // without this the "retry in a second" loop turns one typo into a log flood
 // that buries every other warning in the file.
 const POLL_MIN_MS = 1000
 const POLL_MAX_MS = 60_000
-let backoffMs = POLL_MIN_MS
 
 /** Exported for the test: the delay after n consecutive failures. */
 export function nextBackoffMs(current: number, ok: boolean): number {
@@ -135,24 +145,58 @@ export function nextBackoffMs(current: number, ok: boolean): number {
   return Math.min(current * 2, POLL_MAX_MS)
 }
 
+/** One bot's reader. Kept after a stop: a long poll still in flight must not get a second reader beside it. */
+interface Poller {
+  bot: CodeBot
+  timer: NodeJS.Timeout | null
+  stopped: boolean
+  running: boolean
+  backoffMs: number
+}
+const pollers = new Map<string, Poller>()
+
 // ---- offset persistence -------------------------------------------------
 
-function readOffset(): number {
+/** The shared bot keeps the file it always had; every other bot reads from its own. */
+export function offsetFileFor(bot: Pick<CodeBot, 'shared' | 'key'>): string {
+  return join(STORE_DIR, bot.shared ? 'code-bot-offset' : `code-bot-offset-${bot.key}`)
+}
+
+function readOffset(file: string): number {
   try {
-    if (!existsSync(OFFSET_FILE)) return 0
-    const n = parseInt(readFileSync(OFFSET_FILE, 'utf-8').trim(), 10)
+    if (!existsSync(file)) return 0
+    const n = parseInt(readFileSync(file, 'utf-8').trim(), 10)
     return Number.isFinite(n) ? n : 0
   } catch {
     return 0
   }
 }
 
-function writeOffset(offset: number): void {
+function writeOffset(file: string, offset: number): void {
   try {
-    writeFileSync(OFFSET_FILE, String(offset), { mode: 0o600 })
+    writeFileSync(file, String(offset), { mode: 0o600 })
   } catch (err) {
     logger.warn({ err }, 'code-bot: offset persist failed')
   }
+}
+
+// ---- which projects a bot serves ----------------------------------------
+
+/** An own bot (#1005) serves the project(s) that name it; the shared bot (or no bot given) serves every one. */
+function botServes(bot: CodeBot | undefined, project: string): boolean {
+  return !bot || bot.shared || bot.projects.includes(project)
+}
+
+function sessionsFor(bot: CodeBot | undefined) {
+  return listCodeSessions().filter((s) => botServes(bot, s.project))
+}
+
+function otherBotReply(bot: CodeBot, project: string): string {
+  const mine = bot.projects.join(', ')
+  return ol(
+    `Ez a bot csak ezt a programozot szolgalja ki: ${mine}. A(z) "${project}" projektnek a kozos kod-boton vagy a sajat botjan irj.`,
+    `This bot only serves: ${mine}. For the project "${project}" write to the shared code bot or to that project's own bot.`,
+  )
 }
 
 // ---- allowlist ----------------------------------------------------------
@@ -269,14 +313,14 @@ function tabTitle(sessionId: string): string {
  * Pure command -> reply text. Separated from the transport so the whole command
  * surface is unit-testable without a bot token.
  */
-export function handleCodeCommand(cmd: ParsedCommand, chatId: string, from: string): string | null {
+export function handleCodeCommand(cmd: ParsedCommand, chatId: string, from: string, bot?: CodeBot): string | null {
   switch (cmd.command) {
     case 'start':
     case 'help':
       return help()
 
     case 'projects': {
-      const sessions = listCodeSessions()
+      const sessions = sessionsFor(bot)
       if (sessions.length === 0) return ol('Meg nincs regisztralt session. Indul a Windows worker?', 'No registered session yet. Is the Windows worker running?')
       return [ol('Projektek:', 'Projects:'), ...sessions.map(sessionLine)].join('\n')
     }
@@ -285,7 +329,8 @@ export function handleCodeCommand(cmd: ParsedCommand, chatId: string, from: stri
     // sem nev-kitalalas, sem UUID: a cimeket olvassa vissza, es a sor vegen ott
     // a rovid azonosito, amit Marvin (vagy a tulaj) atadhat a feladatnak.
     case 'tabs': {
-      const view = listCodeTabs()
+      const all = listCodeTabs()
+      const view = { ...all, projects: all.projects.filter((p) => !bot || bot.shared || (!!p.project && bot.projects.includes(p.project))) }
       const wanted = normalizeAlias(cmd.args.trim())
       const shown = wanted
         ? view.projects.filter(
@@ -330,7 +375,9 @@ export function handleCodeCommand(cmd: ParsedCommand, chatId: string, from: stri
     case 'code': {
       const split = splitProjectAndPrompt(cmd.args)
       if (!split) return ol(`Hasznalat: /code <projekt> <feladat>\n\n${help()}`, `Usage: /code <project> <task>\n\n${help()}`)
-      return enqueueFromTelegram(split.project, split.tab, split.prompt, chatId, from)
+      const target = resolveProject(split.project)
+      if (bot && !('error' in target) && !botServes(bot, target.session.project)) return otherBotReply(bot, target.session.project)
+      return enqueueFromTelegram(split.project, split.tab, split.prompt, chatId, from, bot)
     }
 
     case 'status': {
@@ -338,10 +385,11 @@ export function handleCodeCommand(cmd: ParsedCommand, chatId: string, from: stri
       // Normalized the same way the alias itself was, so "/status Trading Bot"
       // finds `tradingbot` instead of quietly matching nothing.
       const wanted = normalizeAlias(project)
-      const active = listCodeTasks({ limit: 50 }).filter((t) => t.status === 'running' || t.status === 'queued')
+      const active = listCodeTasks({ limit: 50 }).filter((t) => (t.status === 'running' || t.status === 'queued') && botServes(bot, t.project))
       const filtered = wanted ? active.filter((t) => t.project.startsWith(wanted)) : active
       if (filtered.length === 0) {
-        const last = project ? latestCodeTaskForProject(project) : listCodeTasks({ limit: 1 })[0]
+        const found = project ? latestCodeTaskForProject(project) : listCodeTasks({ limit: 50 }).find((t) => botServes(bot, t.project))
+        const last = found && botServes(bot, found.project) ? found : null
         if (!last) return ol('Nincs feladat.', 'No task.')
         return [
           ol('Nincs futo feladat.', 'No running task.'),
@@ -364,7 +412,8 @@ export function handleCodeCommand(cmd: ParsedCommand, chatId: string, from: stri
       const arg = cmd.args.trim()
       const task = arg
         ? (getCodeTask(arg) ?? getCodeTaskByPrefix(arg) ?? latestCodeTaskForProject(arg))
-        : (listCodeTasks({ limit: 1 })[0] ?? null)
+        : (listCodeTasks({ limit: 50 }).find((t) => botServes(bot, t.project)) ?? null)
+      if (task && bot && !botServes(bot, task.project)) return otherBotReply(bot, task.project)
       if (!task) return ol('Nincs ilyen feladat.', 'No such task.')
       if (task.status === 'queued') return `⏸ ${ol('Meg nem indult el', 'Not started yet')}: ${task.project} (${shortId(task.id)})`
       if (task.status === 'running') return `▶️ ${ol('Meg fut', 'Still running')}: ${task.project} (${shortId(task.id)})`
@@ -378,6 +427,7 @@ export function handleCodeCommand(cmd: ParsedCommand, chatId: string, from: stri
       if (!arg) return ol('Hasznalat: /cancel <id>', 'Usage: /cancel <id>')
       const task = getCodeTask(arg) ?? getCodeTaskByPrefix(arg)
       if (!task) return ol('Nincs ilyen feladat.', 'No such task.')
+      if (bot && !botServes(bot, task.project)) return otherBotReply(bot, task.project)
       if (task.status === 'running') {
         return ol(
           `▶️ Mar fut (${shortId(task.id)}) - a futo CLI-t nem lehet innen leallitani.`,
@@ -408,7 +458,7 @@ export async function routeByTopic(
   chatId: string,
   card: OpenTopicCard,
   classify: (c: OpenTopicCard, m: string) => Promise<TopicVerdict> = classifyTopic,
-  notify: (chat: string, text: string) => Promise<void> = reply,
+  notify: (chat: string, text: string) => Promise<void> = (chat, text) => reply(CODE_BOT_TOKEN, chat, text),
 ): Promise<TopicVerdict> {
   let verdict: TopicVerdict = 'related'
   try { verdict = await classify(card, message) } catch { verdict = 'related' }
@@ -442,7 +492,7 @@ export async function routeByTopic(
 /** Marker for "accepted, say nothing" (an empty string is falsy, so it cannot be mistaken for an unknown command's null). */
 const SILENT_ACK = ''
 
-function enqueueFromTelegram(project: string, tab: string | null, prompt: string, chatId: string, from: string): string {
+function enqueueFromTelegram(project: string, tab: string | null, prompt: string, chatId: string, from: string, bot?: CodeBot): string {
   // #602: a "1" / "2" answers the pending "which topic?" question instead of becoming a new task.
   const answer = parseTopicAnswer(prompt)
   const asking = answer ? askingTaskForProject(project) : null
@@ -456,9 +506,11 @@ function enqueueFromTelegram(project: string, tab: string | null, prompt: string
     origin: 'telegram',
     requestedBy: from,
     chatId,
+    botKey: bot?.key ?? null,
   })
   if ('error' in out) {
-    const cand = out.candidates?.length ? `\n${ol('Projektek', 'Projects')}: ${out.candidates.join(', ')}` : ''
+    const names = (out.candidates ?? []).filter((c) => botServes(bot, c))
+    const cand = names.length ? `\n${ol('Projektek', 'Projects')}: ${names.join(', ')}` : ''
     // The dashboard's translated sentence, not the raw English `error` (#416).
     return `⚠️ ${uiString(out.errorKey, out.errorParams, out.error)}${cand}`
   }
@@ -466,7 +518,7 @@ function enqueueFromTelegram(project: string, tab: string | null, prompt: string
   const open = openTopicCardForProject(out.task.project, out.task.id) ?? previousChatForProject(out.task.project, out.task.id)
   if (open && !out.task.cardRef && !out.task.targetSessionId) {
     markTopicPending(out.task.id)
-    void routeByTopic(out.task.id, prompt, chatId, open)
+    void routeByTopic(out.task.id, prompt, chatId, open, classifyTopic, (c, t) => reply(bot?.token ?? CODE_BOT_TOKEN, c, t))
   }
   // Boss (TG 3172/3176): the bot must NOT answer a handed-over message with "Atadva: <project> (id) / N waiting
   // ahead" -- it read like the message went to Marvin, and he wants no hand-over talk at all. But total silence
@@ -542,9 +594,18 @@ export function defaultProjectForPlainText(
 }
 
 /** A plain sentence (or a voice transcript) in the private chat -> a task. */
-export function plainTextTask(text: string, chatId: string, from: string): string {
-  const pick = defaultProjectForPlainText(listCodeSessions().filter((x) => !isExcludedProject(x.project)))
-  if ('project' in pick) return enqueueFromTelegram(pick.project, null, text, chatId, from)
+export function plainTextTask(text: string, chatId: string, from: string, bot?: CodeBot): string {
+  let candidates = sessionsFor(bot).filter((x) => !isExcludedProject(x.project))
+  // A sentence in the shared bot is meant for a programmer without a bot of their own, if there is one (#1005).
+  if (bot?.shared) {
+    const without = candidates.filter((x) => {
+      const own = getCodeProjectSettings(x.project).botToken
+      return !own || own === bot.token
+    })
+    if (without.length > 0) candidates = without
+  }
+  const pick = defaultProjectForPlainText(candidates)
+  if ('project' in pick) return enqueueFromTelegram(pick.project, null, text, chatId, from, bot)
   if (pick.ask.length === 0) return ol(
       'Meg nincs regisztralt projekt, ezert nincs kinek atadnom. Indul a Windows worker (VS Code)?',
       'No registered project yet, so there is nobody to hand it to. Is the Windows worker (VS Code) running?',
@@ -575,10 +636,11 @@ export function replyForInbound(
   chatId: string,
   from: string,
   isPrivate: boolean,
+  bot?: CodeBot,
 ): string | null {
   const cmd = parseCommand(text)
   if (cmd) {
-    const answer = handleCodeCommand(cmd, chatId, from)
+    const answer = handleCodeCommand(cmd, chatId, from, bot)
     if (answer === SILENT_ACK) return null
     if (answer) return answer
     return isPrivate ? help() : null
@@ -586,16 +648,16 @@ export function replyForInbound(
   // A plain sentence in the bot's own chat is a task (defaultProjectForPlainText).
   // In a group it stays silent: Marvin's bot reads the same lines.
   if (!isPrivate || !text.trim()) return null
-  const plain = plainTextTask(text.trim(), chatId, from)
+  const plain = plainTextTask(text.trim(), chatId, from, bot)
   return plain === SILENT_ACK ? null : plain
 }
 
 // ---- transport ----------------------------------------------------------
 
-async function reply(chatId: string, text: string): Promise<void> {
+async function reply(token: string, chatId: string, text: string): Promise<void> {
   for (const part of chunkMessage(text)) {
     try {
-      await sendTelegramMessage(CODE_BOT_TOKEN, chatId, part)
+      await sendTelegramMessage(token, chatId, part)
     } catch (err) {
       logger.warn({ err }, 'code-bot: reply failed')
       return
@@ -616,38 +678,42 @@ interface TgUpdate {
   }
 }
 
-async function pollOnce(): Promise<void> {
-  const offset = readOffset()
-  const url = `https://api.telegram.org/bot${CODE_BOT_TOKEN}/getUpdates?timeout=${LONGPOLL_SEC}&offset=${offset}&allowed_updates=%5B%22message%22%5D`
+async function pollOnce(poller: Poller): Promise<void> {
+  // Read once per poll: the projects and the allowlist may change while this one waits.
+  const offsetFile = offsetFileFor(poller.bot)
+  const offset = readOffset(offsetFile)
+  const url = `https://api.telegram.org/bot${poller.bot.token}/getUpdates?timeout=${LONGPOLL_SEC}&offset=${offset}&allowed_updates=%5B%22message%22%5D`
   const resp = await fetch(url, { signal: AbortSignal.timeout((LONGPOLL_SEC + 15) * 1000) })
   if (!resp.ok) {
     const body = await resp.text().catch(() => '')
-    backoffMs = nextBackoffMs(backoffMs, false)
+    poller.backoffMs = nextBackoffMs(poller.backoffMs, false)
     // 409 means another poller holds this token. Loud, because it silently
     // eats every command until resolved -- but backed off, because a permanent
     // 401/404 would otherwise repeat this line every second forever.
     logger.warn(
-      { status: resp.status, body: body.slice(0, 200), retryInMs: backoffMs },
+      { status: resp.status, body: body.slice(0, 200), retryInMs: poller.backoffMs, projects: poller.bot.projects },
       'code-bot: getUpdates failed',
     )
     return
   }
-  backoffMs = POLL_MIN_MS
+  poller.backoffMs = POLL_MIN_MS
   const data = (await resp.json()) as { ok: boolean; result?: TgUpdate[] }
   if (!data.ok || !Array.isArray(data.result)) return
   // Switched off while this long poll was waiting: leave the offset alone, so Telegram hands the same messages
   // over again when the bridge is started.
-  if (stopped) return
+  if (poller.stopped) return
 
+  const bot = poller.bot
+  const say = (chat: string, text: string) => reply(bot.token, chat, text)
   const ownerChat = resolveOwnerChatId()
   for (const update of data.result) {
     // The switch can go off while an earlier message of this batch is still being answered.
-    if (stopped) return
-    writeOffset(update.update_id + 1)
+    if (poller.stopped) return
+    writeOffset(offsetFile, update.update_id + 1)
     const msg = update.message
     const chatId = msg?.chat?.id !== undefined ? String(msg.chat.id) : null
     if (!chatId) continue
-    if (!isAllowedChat(chatId, CODE_BOT_ALLOWED_CHAT_IDS, ownerChat)) {
+    if (!isAllowedChat(chatId, bot.allowedChatIds, ownerChat)) {
       logger.warn({ chatId }, 'code-bot: message from a chat that is not allowlisted -- ignored')
       continue
     }
@@ -663,12 +729,12 @@ async function pollOnce(): Promise<void> {
       if (!isPrivate) continue
       const voiceId = msg?.voice?.file_id ?? msg?.audio?.file_id ?? msg?.video_note?.file_id
       if (!voiceId) {
-        await reply(chatId, `${ol('Csak szoveget vagy hangüzenetet ertek.', 'I only understand text or voice messages.')}\n\n${help()}`)
+        await say(chatId, `${ol('Csak szoveget vagy hangüzenetet ertek.', 'I only understand text or voice messages.')}\n\n${help()}`)
         continue
       }
-      const heard = await transcribeWithBotToken(voiceId, CODE_BOT_TOKEN)
+      const heard = await transcribeWithBotToken(voiceId, bot.token, bot.shared ? undefined : bot.key)
       if ('error' in heard) {
-        await reply(chatId, heard.error === 'not_installed'
+        await say(chatId, heard.error === 'not_installed'
           ? ol(
               '⚠️ A hangüzenetet nem tudom leirni: a hangfelismero nincs telepitve ezen a gepen (Beallitasok / Kulso programok). Ird le szovegben, es atadom.',
               '⚠️ I cannot transcribe the voice message: speech recognition is not installed on this machine (Settings / External programs). Write it as text and I will hand it over.',
@@ -679,51 +745,77 @@ async function pollOnce(): Promise<void> {
             ))
         continue
       }
-      await reply(chatId, `🎙 ${ol('Ezt ertettem', 'I heard')}: ${heard.text}`)
+      await say(chatId, `🎙 ${ol('Ezt ertettem', 'I heard')}: ${heard.text}`)
       text = heard.text
       if (msg?.caption) text = `${msg.caption}\n${text}`
     }
     let answer: string | null
     try {
-      answer = replyForInbound(text, chatId, from, isPrivate)
+      answer = replyForInbound(text, chatId, from, isPrivate, bot)
     } catch (err) {
       logger.error({ err }, 'code-bot: command handler threw')
       answer = `⚠️ ${ol('Belso hiba', 'Internal error')}: ${err instanceof Error ? err.message : String(err)}`
     }
-    if (answer) await reply(chatId, answer)
+    if (answer) await say(chatId, answer)
   }
 }
 
-async function loop(): Promise<void> {
-  if (running || stopped) return
-  running = true
+async function loop(poller: Poller): Promise<void> {
+  if (poller.running || poller.stopped) return
+  poller.running = true
   try {
-    await pollOnce()
+    await pollOnce(poller)
   } catch (err) {
-    backoffMs = nextBackoffMs(backoffMs, false)
-    logger.warn({ err, retryInMs: backoffMs }, 'code-bot: poll error')
+    poller.backoffMs = nextBackoffMs(poller.backoffMs, false)
+    logger.warn({ err, retryInMs: poller.backoffMs }, 'code-bot: poll error')
   } finally {
-    running = false
-    if (!stopped) timer = setTimeout(() => void loop(), backoffMs)
+    poller.running = false
+    if (!poller.stopped) poller.timer = setTimeout(() => void loop(poller), poller.backoffMs)
   }
 }
 
-/** No token -> no poller, no error: the bridge works fine over REST alone. */
-export function startCodeBotPoller(): boolean {
-  if (!codeBridgeEnabled() || !CODE_BOT_TOKEN) return false
+function startPoller(bot: CodeBot): void {
+  let poller = pollers.get(bot.token)
+  if (!poller) {
+    poller = { bot, timer: null, stopped: true, running: false, backoffMs: POLL_MIN_MS }
+    pollers.set(bot.token, poller)
+  }
+  poller.bot = bot
   // The switch watcher calls this every couple of seconds; during a long poll no timer is pending yet.
-  if (!stopped && (running || timer)) return true
-  stopped = false
-  backoffMs = POLL_MIN_MS
-  logger.info('code-bot: Telegram poller started (dedicated /code bot)')
-  void loop()
-  return true
+  if (!poller.stopped && (poller.running || poller.timer)) return
+  poller.stopped = false
+  poller.backoffMs = POLL_MIN_MS
+  logger.info({ shared: bot.shared, projects: bot.projects }, 'code-bot: Telegram poller started')
+  void loop(poller)
+}
+
+function stopPoller(poller: Poller): void {
+  poller.stopped = true
+  if (poller.timer) {
+    clearTimeout(poller.timer)
+    poller.timer = null
+  }
+}
+
+/** Brings the readers in step with the configured bots. No token -> no poller, no error: the bridge works fine
+ *  over REST alone. Called every couple of seconds, so a project's new token starts (and a removed one stops)
+ *  without a restart. */
+export function startCodeBotPoller(): boolean {
+  if (!codeBridgeEnabled()) return false
+  let bots: CodeBot[]
+  try {
+    const sharedChats = CODE_BOT_ALLOWED_CHAT_IDS
+    bots = listCodeBots(CODE_BOT_TOKEN, sharedChats)
+  } catch (err) {
+    logger.warn({ err }, 'code-bot: bot list unreadable')
+    return false
+  }
+  const wanted = new Set(bots.map((b) => b.token))
+  for (const [token, poller] of pollers) if (!wanted.has(token)) stopPoller(poller)
+  for (const bot of bots) startPoller(bot)
+  return bots.length > 0
 }
 
 export function stopCodeBotPoller(): void {
-  stopped = true
-  if (timer) {
-    clearTimeout(timer)
-    timer = null
-  }
+  for (const poller of pollers.values()) stopPoller(poller)
 }

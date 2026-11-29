@@ -193,7 +193,7 @@ async function resolveCostPerMInput(model: string): Promise<number | null> {
 }
 import { getTokenSummary } from '../token-usage.js'
 import { listScheduledTasks } from '../scheduled-tasks-io.js'
-import { listCodeSessions, codeSessionRunning, codeBridgeHealth, codeBridgeActivity, codeBridgeDisplayState, codeBridgeProjectDisplayStates, CODE_BRIDGE_ACTIVITY_ID } from '../code-bridge-store.js'
+import { listCodeSessions, codeSessionRunning, codeBridgeHealth, codeProjectWorkerOnline, codeBridgeActivity, codeBridgeDisplayState, codeBridgeProjectDisplayStates, CODE_BRIDGE_ACTIVITY_ID } from '../code-bridge-store.js'
 import { resolveCodeBotIdentity } from '../code-bridge-telegram.js'
 import { claudeModelOptions } from '../../claude-models.js'
 import { scanInstalledClaude } from '../../claude-model-discovery.js'
@@ -833,6 +833,8 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       claudeUj: mertClaude.models.map((m) => ({ id: m.id, label: m.name })),
       claudeCliSeen: mertClaude.cliSeen,
       claudeCliReason: mertClaude.reason,
+      claudeCliReasonKey: mertClaude.reasonKey ?? '',
+      claudeCliPath: mertClaude.cliPath,
       claudeCliVersion: mertClaude.cliVersion,
       deepseek: hasDeepseek
         ? [
@@ -2033,7 +2035,6 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     // amit a szerep-kioszto (tervezo/megvalosito/ellenorzo) is hasznal, tehat a
     // ket felulet ugyanarrol a csomopontrol beszel.
     const codeBot = await resolveCodeBotIdentity()
-    const codeWorkerOnline = codeBridgeHealth().workerOnline
     for (const s of listCodeSessions()) {
       nodes.push({
         id: `vscode:${s.project}`,
@@ -2059,7 +2060,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
         // A hid akkor "fut", ha a vegrehajto valaszol -- ugyanaz a mero, mint a
         // kartyan. Nem talalgatunk: ha a worker nem jelentkezik, ez allo.
         // #987: a paused project is greyed out here too, like its card.
-        running: codeSessionRunning(s, codeWorkerOnline),
+        running: codeSessionRunning(s, codeProjectWorkerOnline(s.project)),
         model: 'claude code',
         costPerMInput: null,
         hasAvatar: false,
@@ -2084,7 +2085,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
         role: 'member',
         reportsTo: MAIN_AGENT_ID,
         delegatesTo: [],
-        running: codeWorkerOnline,
+        running: codeBridgeHealth().workerOnline,
         model: 'claude code',
         costPerMInput: null,
         hasAvatar: false, // az org chart /api/agents/<id>/avatar-t kerne, ami ehhez nincs -> monogram
