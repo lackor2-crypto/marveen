@@ -439,7 +439,7 @@ export async function tryHandleStorages(ctx: RouteContext): Promise<boolean> {
   // token-nel biro agenst, es kiadja neki a munkat. A HTTP-kod az EREDMENYT
   // koveti: dispatched/nothing -> 200, no_agent -> 409, root_error -> 503.
   if (path === '/api/storages/git-commit-push' && method === 'POST') {
-    const out = await dispatchCommitPush()
+    const out = await dispatchCommitPush({ lang: reqLang(req, ctx.url) })
     const status = out.ok ? 200 : (out.kind === 'no_agent' ? 409 : 503)
     json(res, out, status)
     return true

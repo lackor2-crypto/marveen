@@ -392,9 +392,9 @@ const NOTICE_TEXT: Record<string, { hu: string; en: string }> = {
 /** Behelyettesitett, ember-olvashato mondat a telepites nyelven. Ismeretlen
  *  kulcsnal a kulcsot adja vissza -- az legalabb kereshetó, szemben egy ures
  *  sztringgel, ami ugy nezne ki, mintha nem lett volna figyelmeztetes. */
-export function cardWorkNotice(key: string, params: Record<string, string>): CardWorkNotice {
+export function cardWorkNotice(key: string, params: Record<string, string>, lang: string = APP_LANG): CardWorkNotice {
   const row = NOTICE_TEXT[key]
-  const raw = row ? (APP_LANG === 'en' ? row.en : row.hu) : key
+  const raw = row ? (lang === 'en' ? row.en : row.hu) : key
   const message = raw.replace(/\{(\w+)\}/g, (m, name: string) => params[name] ?? m)
   return { key, params, message }
 }

@@ -18,7 +18,7 @@
 
 import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
-import { MAIN_AGENT_ID, STORE_DIR } from '../config.js'
+import { MAIN_AGENT_ID, STORE_DIR, APP_LANG, currentOwnerName } from '../config.js'
 import { createAgentMessage } from '../db.js'
 import { logger } from '../logger.js'
 import { scanReposNeedingCommitPush, type CommitPushRepo, type CommitPushScan } from '../git-sync.js'
@@ -81,13 +81,13 @@ export function buildWorkPackage(repos: CommitPushRepo[]): string {
   lines.push('')
   lines.push('Lépések tárolónként:')
   lines.push('  1. cd a tároló útjába, és nézd meg mi változott: `git status` + `git diff` (és `git diff --staged`).')
-  lines.push('  2. Ellenőrizd, nincs-e a változás közt véletlenül titok/kulcs/nagy bináris. Ha gyanús, NE commitold vakon: hagyd ki azt a fájlt, és a végén jelezd Bossnak.')
+  lines.push('  2. Ellenőrizd, nincs-e a változás közt véletlenül titok/kulcs/nagy bináris. Ha gyanús, NE commitold vakon: hagyd ki azt a fájlt, és a végén jelezd a tulajdonosnak.')
   lines.push('     Csak sorvég-eltérés (LF/CRLF) NEM munka, SOHA ne commitold: `git diff --ignore-cr-at-eol --stat` mutatja a valódi változást. Ami abban nem szerepel, azt `git restore -- <fájl>` állítja vissza (tartalom nem vész el) -- a commitja az egész repót átírná, és eltörné a .sh fájlokat.')
   lines.push('  3. `git add -A`, majd ÉRTELMES commit-üzenettel: `git commit -m "..."` (írd le MIT tartalmaz a változás, ne "wip"/"update").')
   lines.push('  4. `git push`. Ha nincs upstream: `git push -u origin HEAD`.')
-  lines.push('  5. Ha a helyi és a távoli ág SZÉTVÁLT (diverged): SOHA ne `push --force`. Húzd le fetch-csel, nézd meg, és ha nem egyértelmű a feloldás, hagyd ki és jelezd Bossnak -- inkább maradjon, mint hogy elvesszen valami.')
+  lines.push('  5. Ha a helyi és a távoli ág SZÉTVÁLT (diverged): SOHA ne `push --force`. Húzd le fetch-csel, nézd meg, és ha nem egyértelmű a feloldás, hagyd ki és jelezd a tulajdonosnak -- inkább maradjon, mint hogy elvesszen valami.')
   lines.push('')
-  lines.push('Amikor MIND kész: írj Bossnak a Telegram-csatornáján egy rövid sort (hány tároló, mi maradt ki és miért), és hogy most már a "Szinkron most" csont nélkül lefut.')
+  lines.push('Amikor MIND kész: írj a tulajdonosnak a Telegram-csatornáján egy rövid sort (hány tároló, mi maradt ki és miért), és hogy most már a "Szinkron most" csont nélkül lefut.')
   lines.push('A tárolók a felhasználó saját git-repói (a Raktárban), NEM a marveen élő fája -- ott a commit+push pontosan a cél.')
   return lines.join('\n')
 }
@@ -104,8 +104,9 @@ export type DispatchOutcome =
  * flottabol epul.
  */
 export async function dispatchCommitPush(
-  opts: { scan?: CommitPushScan; candidates?: WorkerCandidate[]; now?: number } = {},
+  opts: { scan?: CommitPushScan; candidates?: WorkerCandidate[]; now?: number; lang?: string } = {},
 ): Promise<DispatchOutcome> {
+  const say = (hu: string, en: string): string => ((opts.lang ?? APP_LANG) === 'en' ? en : hu)
   const scan = opts.scan ?? await scanReposNeedingCommitPush()
 
   // A depo gyokere nem jarhato be -- a NULLA itt "nem lattam oda", nem
@@ -113,14 +114,20 @@ export async function dispatchCommitPush(
   if (scan.rootError) {
     return {
       ok: false, kind: 'root_error',
-      message: `Nem látok a tárolók mappájába (${scan.rootError}). Amíg ez nem áll helyre, nem tudom felmérni, mi maradt el.`,
+      message: say(
+        `Nem látok a tárolók mappájába (${scan.rootError}). Amíg ez nem áll helyre, nem tudom felmérni, mi maradt el.`,
+        `I cannot see into the repositories folder (${scan.rootError}). Until that works again I cannot tell what is behind.`,
+      ),
     }
   }
 
   if (scan.repos.length === 0) {
     return {
       ok: true, kind: 'nothing',
-      message: 'Nincs elmaradt tároló: mindegyik commitolva és feltöltve van. A Szinkron most csont nélkül lefut.',
+      message: say(
+        'Nincs elmaradt tároló: mindegyik commitolva és feltöltve van. A Szinkron most csont nélkül lefut.',
+        'No repository is behind: all are committed and pushed. Sync will now run cleanly.',
+      ),
     }
   }
 
@@ -129,7 +136,10 @@ export async function dispatchCommitPush(
   if (!pick) {
     return {
       ok: false, kind: 'no_agent',
-      message: 'Most egyetlen ágens sem tud dolgozni (be van jelentkezve, fut és van 5 órás kerete). Semmit nem adtam ki. Jelentkeztess be egy fiókot vagy indíts el egy ágenst, és próbáld újra.',
+      message: say(
+        'Most egyetlen ágens sem tud dolgozni (be van jelentkezve, fut és van 5 órás kerete). Semmit nem adtam ki. Jelentkeztess be egy fiókot vagy indíts el egy ágenst, és próbáld újra.',
+        'No agent can work right now (signed in, running and within its 5-hour limit). Nothing was handed out. Sign an account in or start an agent, then try again.',
+      ),
     }
   }
 
@@ -148,6 +158,9 @@ export async function dispatchCommitPush(
   return {
     ok: true, kind: 'dispatched',
     agent: pick.agent, model: pick.model, repoCount: scan.repos.length, messageId: msg.id,
-    message: `${scan.repos.length} tárolót kiadtam a(z) ${pick.agent} ágensnek (${pick.model}) commit+push-ra. Amint kész, Bossnak szól a Telegramon, utána a Szinkron csont nélkül megy.`,
+    message: say(
+      `${scan.repos.length} tárolót kiadtam a(z) ${pick.agent} ágensnek (${pick.model}) commit+push-ra. Amint kész, szól neked (${currentOwnerName()}) a Telegramon, utána a Szinkron csont nélkül megy.`,
+      `Handed ${scan.repos.length} repositories to ${pick.agent} (${pick.model}) to commit and push. It will tell you (${currentOwnerName()}) on Telegram when done; Sync then runs cleanly.`,
+    ),
   }
 }

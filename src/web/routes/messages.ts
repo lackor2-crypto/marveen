@@ -16,8 +16,8 @@ import { sanitizeAgentIdent } from '../../prompt-safety.js'
  *  sender, directly or via the done-echo below. */
 const RESERVED_SENDERS = new Set([COORDINATOR_AGENT_ID, OWNER_DASHBOARD_SENDER])
 import { isKnownAgent } from '../agent-config.js'
-import { APP_LANG, OWNER_NAME, currentOwnerName } from '../../config.js'
-import { readBody, json, jsonMaybeGzip } from '../http-helpers.js'
+import { OWNER_NAME, currentOwnerName } from '../../config.js'
+import { readBody, json, jsonMaybeGzip, reqLang } from '../http-helpers.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
 import { notLiveText } from '../../agent-live-gate.js'
 import { decideLiveRecipient } from '../agent-live-gate-runner.js'
@@ -202,15 +202,16 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
     const sender = sanitizeAgentIdent(from)
     const live = decideLiveRecipient(from.trim(), storedTo)
     if (live.action !== 'deliver') {
-      const why = notLiveText(live.reason, APP_LANG === 'en' ? 'en' : 'hu')
+      const lang = reqLang(req, url)
+      const why = notLiveText(live.reason, lang)
       const self = live.action === 'redirect' && sanitizeAgentIdent(live.to) === sender
       if (live.action === 'refuse' || self) {
-        const notice = cardWorkNotice(self ? 'msg.err.do_it_yourself' : 'msg.err.no_live_agent', { to: storedTo, why })
+        const notice = cardWorkNotice(self ? 'msg.err.do_it_yourself' : 'msg.err.no_live_agent', { to: storedTo, why }, lang)
         logger.warn({ from: from.trim(), to: storedTo, reason: live.reason }, 'Agent message refused: recipient not live')
         json(res, { error: notice.message, errorKey: notice.key, message: notice.message }, 409)
         return true
       }
-      warning = cardWorkNotice('msg.warn.redirected', { to: storedTo, why, standIn: live.to })
+      warning = cardWorkNotice('msg.warn.redirected', { to: storedTo, why, standIn: live.to }, lang)
       logger.warn({ from: from.trim(), to: storedTo, standIn: live.to, reason: live.reason }, 'Agent message redirected to a live agent')
     }
     // #1003: only a browser signed in by name and password speaks as the owner.

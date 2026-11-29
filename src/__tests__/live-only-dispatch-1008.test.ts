@@ -41,6 +41,7 @@ import { NoLiveAgentError } from '../agent-live-gate.js'
 import { registerAgentLiveGate, agentNotLiveReason } from '../web/agent-live-gate-runner.js'
 import { moveWorkOffDeadAgents } from '../web/message-router.js'
 import { pickRequestAgent } from '../project-scope.js'
+import { dispatchCommitPush } from '../web/commit-push-job.js'
 import { MAIN_AGENT_ID } from '../config.js'
 
 state.main = MAIN_AGENT_ID
@@ -104,6 +105,17 @@ describe('work only goes to a live agent (#1008)', () => {
 
   it('a project request has no target when nobody is available (no fallback to the main agent)', () => {
     expect(pickRequestAgent([{ agent: MAIN_AGENT_ID, available: false }], MAIN_AGENT_ID)).toBeNull()
+  })
+})
+
+describe('commit-push refusal speaks the screen language (#1008)', () => {
+  const scan = { rootError: '', repos: [{ rel: 'a', abs: '/a', account: '', dirty: 1, ahead: 0, diverged: false, hasUpstream: true }] }
+
+  it('says in English and in Hungarian that nothing was handed out', async () => {
+    const en = await dispatchCommitPush({ scan, candidates: [], lang: 'en' })
+    const hu = await dispatchCommitPush({ scan, candidates: [], lang: 'hu' })
+    expect(en.message).toContain('Nothing was handed out')
+    expect(hu.message).toContain('Semmit nem adtam ki')
   })
 })
 
