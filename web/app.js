@@ -46141,10 +46141,13 @@ function _bkCloudBadge(e) {
     if (cl.onCloud.indexOf(rel) < 0) return ''
     const target = _bkTargetText({ kind: cl.kind, account: cl.account })
     txt = '☁ ' + target
-    tip = t('backup.tip_cloud_file', { target: target, folder: cl.folderName, at: new Date(cl.checkedAt).toLocaleString(typeof window !== 'undefined' && window._lang === 'en' ? 'en-US' : 'hu-HU') })
+    // #1026: archives kept in a sub-folder lie in the same sub-folder on the cloud.
+    const below = rel.slice(cl.dirRel.length + 1)
+    const folder = below.indexOf('/') > -1 ? cl.folderName + '/' + below.slice(0, below.lastIndexOf('/')) : cl.folderName
+    tip = t('backup.tip_cloud_file', { target: target, folder: folder, at: new Date(cl.checkedAt).toLocaleString(typeof window !== 'undefined' && window._lang === 'en' ? 'en-US' : 'hu-HU') })
     color = cl.kind === 'mega' ? '#c2410c' : '#2563eb'
   } else {
-    if (!/\.mbk$/.test(rel)) return ''
+    if (!/\.(mbk|tar\.gz)$/i.test(rel)) return ''
     const why = cl.reason === 'cloud_auth' ? t('backup.cloud_why_auth') : cl.reason === 'cloud_offline' ? t('backup.cloud_why_offline') : t('backup.cloud_why_other')
     txt = '☁ ?'
     tip = t('backup.tip_cloud_unknown', { account: cl.account, why: why })

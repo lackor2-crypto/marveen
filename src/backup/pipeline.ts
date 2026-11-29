@@ -6,6 +6,7 @@
  * cannot drift apart.
  */
 import type Database from 'better-sqlite3'
+import { backfillCloud, type BackfillResult } from './backfill.js'
 import { createBackup, acquireBackupLock, type BackupResult, type BackupStage } from './create.js'
 import { keyIdOf, type BackupKind, type EncryptOptions } from './crypto.js'
 import type { InventoryContext } from './inventory.js'
@@ -24,6 +25,8 @@ export interface RunResult extends BackupResult {
   skipped?: boolean
   replicas?: ReplicaResult[]
   pruned?: Partial<Record<string, string[]>>
+  /** What an earlier failed (or never tried) upload left behind (#1026). */
+  backfill?: BackfillResult
 }
 
 export interface RunOptions {
@@ -80,9 +83,32 @@ export async function runFullBackup(o: RunOptions): Promise<RunResult> {
     for (const x of replicas) s.replicas[x.dest] = { at: now(), ok: x.ok, reachable: x.reachable, reason: x.reason, detail: x.detail, name: r.name }
   })
 
+  // The cloud just refused the new file as signed out / offline: the older ones would fail too.
+  const cloudDown = replicas.some((x) => x.dest === 'cloud' && !x.ok && !x.reachable)
+  const backfill = o.kind !== 'pre-restore' && !cloudDown ? await runBackfill(o) : undefined
+
   const pruned = await pruneAll(o, r.name)
   o.onStage?.('done')
-  return { ...r, replicas, pruned }
+  return { ...r, replicas, pruned, ...(backfill ? { backfill } : {}) }
+}
+
+/** Upload what the cloud is missing and record it. Never fails the backup that was just made. */
+export async function runBackfill(o: Pick<RunOptions, 'ctx' | 'deps' | 'now'>): Promise<BackfillResult | undefined> {
+  const storeDir = o.ctx.storeDir
+  const release = acquireBackupLock(storeDir, 'backfill')
+  if (!release) return undefined
+  try {
+    let res: BackfillResult
+    try {
+      const done = await backfillCloud(readConfig(storeDir), o.deps, readState(storeDir).backups ?? {})
+      if (!done) return undefined
+      res = done
+    } catch (e: any) {
+      res = { uploaded: [], conflicts: [], failed: [], reason: 'cloud_failed', detail: String(e?.message || e).slice(0, 300) }
+    }
+    updateState(storeDir, (s) => { s.backfill = { at: (o.now ?? Date.now)(), ...res } })
+    return res
+  } finally { release() }
 }
 
 /** Apply each destination's retention. A destination whose listing failed is left alone. */

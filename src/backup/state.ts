@@ -25,6 +25,8 @@ export interface BackupState {
   /** Wall-clock day (in the install's timezone) of the last scheduled attempt. */
   lastScheduledDay?: string
   replicas?: Partial<Record<DestinationId, ReplicaState>>
+  /** The last catch-up of the cloud copy (#1026). */
+  backfill?: { at: number; uploaded: string[]; conflicts: string[]; failed: string[]; reason?: string; detail?: string }
   lastVerify?: { at: number; ok: boolean; name: string; reason?: string; detail?: string }
   lastVerifyStartedAt?: number
   lastOffsiteStartedAt?: number

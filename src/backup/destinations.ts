@@ -80,8 +80,9 @@ export function writeConfig(storeDir: string, cfg: BackupConfig): void {
 export interface RemoteFile { name: string; size: number; ref: string }
 
 export interface CloudApi {
-  list(account: string, folderName: string): Promise<RemoteFile[]>
-  upload(account: string, folderName: string, name: string, file: string): Promise<void>
+  /** `sub`: a folder below `folderName` ("Old/2026"); listing a missing one is empty and creates nothing. */
+  list(account: string, folderName: string, sub?: string): Promise<RemoteFile[]>
+  upload(account: string, folderName: string, name: string, file: string, sub?: string): Promise<void>
   remove(account: string, folderName: string, ref: string): Promise<void>
   download?(account: string, folderName: string, ref: string, dest: string): Promise<void>
 }
@@ -257,17 +258,31 @@ export function realGdrive(): CloudApi {
     folderIds.set(k, id)
     return id
   }
+  /** The id of a folder below the backup folder; `create: false` answers null for a missing one. */
+  const below = async (account: string, name: string, sub: string | undefined, create: boolean) => {
+    const api = await lib()
+    let id = await folder(account, name)
+    for (const part of (sub ?? '').split('/').filter(Boolean)) {
+      if (create) { id = await api.ensureFolder(part, id, api.token(account)); continue }
+      const hit = (await api.listFolder(id, api.token(account)))
+        .find((f: any) => f.mimeType === 'application/vnd.google-apps.folder' && f.name === part)
+      if (!hit) return null
+      id = String(hit.id)
+    }
+    return id
+  }
   return {
-    async list(account, name) {
+    async list(account, name, sub) {
       const api = await lib()
-      const id = await folder(account, name)
+      const id = await below(account, name, sub, false)
+      if (id === null) return []
       const files = await api.listFolder(id, api.token(account))
       return files.filter((f: any) => f.mimeType !== 'application/vnd.google-apps.folder')
         .map((f: any) => ({ name: String(f.name), size: Number(f.size || 0), ref: String(f.id) }))
     },
-    async upload(account, name, fileName, file) {
+    async upload(account, name, fileName, file, sub) {
       const api = await lib()
-      await api.uploadNewFile(fileName, await folder(account, name), file, api.token(account))
+      await api.uploadNewFile(fileName, (await below(account, name, sub, true))!, file, api.token(account))
     },
     async remove(account, _name, ref) {
       const api = await lib()
@@ -295,10 +310,11 @@ export function realMega(): CloudApi {
     return a.remote
   }
   const dirOf = (remote: string, folder: string) => `${remote}:${folder}`
+  const withSub = (folder: string, sub?: string) => (sub ? `${folder}/${sub}` : folder)
   return {
-    async list(account, folder) {
+    async list(account, folder, sub) {
       const { mega, mb, bin } = await rc()
-      const r = await mb.longRunner(bin, ['lsjson', '--files-only', '--no-mimetype', '--config', mega.rcloneConfigPath(), dirOf(await remoteOf(account), folder)])
+      const r = await mb.longRunner(bin, ['lsjson', '--files-only', '--no-mimetype', '--config', mega.rcloneConfigPath(), dirOf(await remoteOf(account), withSub(folder, sub))])
       if (r.code !== 0) {
         if (/directory not found/i.test(r.stderr)) return []
         throw new Error(r.stderr.trim().slice(-300) || `rclone exit ${r.code}`)
@@ -306,9 +322,9 @@ export function realMega(): CloudApi {
       const arr = JSON.parse(r.stdout || '[]')
       return (Array.isArray(arr) ? arr : []).map((x: any) => ({ name: String(x.Name || x.Path), size: Number(x.Size || 0), ref: String(x.Path) }))
     },
-    async upload(account, folder, name, file) {
+    async upload(account, folder, name, file, sub) {
       const { mega, mb, bin } = await rc()
-      const r = await mb.longRunner(bin, ['copyto', file, `${dirOf(await remoteOf(account), folder)}/${name}`, '--config', mega.rcloneConfigPath()])
+      const r = await mb.longRunner(bin, ['copyto', file, `${dirOf(await remoteOf(account), withSub(folder, sub))}/${name}`, '--config', mega.rcloneConfigPath()])
       if (r.code !== 0) throw new Error(r.stderr.trim().slice(-300) || `rclone exit ${r.code}`)
     },
     async remove(account, folder, ref) {

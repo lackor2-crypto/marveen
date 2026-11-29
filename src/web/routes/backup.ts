@@ -156,7 +156,7 @@ function startJob(): Job {
       if (r.ok && r.file) void spawnVerify(['verify', r.file, '--record'])
       job.result = {
         ok: r.ok, name: r.name, size: r.size, error: r.error, detail: r.detail,
-        replicas: r.replicas, warnings: r.warnings, durationMs: r.durationMs,
+        replicas: r.replicas, backfill: r.backfill, warnings: r.warnings, durationMs: r.durationMs,
       }
     })
     .catch((err) => { job.result = { ok: false, error: 'io_error', detail: String(err?.message || err).slice(0, 300) } })
@@ -191,6 +191,7 @@ async function status(ctx: RouteContext): Promise<boolean> {
       lastSuccessName: state.lastSuccessName ?? null,
       replicas: state.replicas ?? {},
       lastVerify: state.lastVerify ?? null,
+      backfill: state.backfill ?? null,
     },
     config: cfg,
     destinations,
