@@ -1022,6 +1022,14 @@ fájlt sem, és nem írsz felül semmit. Másolj, ellenőrizd, jelentsd, hogy a 
 esetén ÁLLJ MEG és szólj: a tulajdonos dönt. A forrás törlése külön kérdés, kifejezett engedéllyel. Skill:
 `marveen-learned-rules` R43; minden ágens megkapja (`ensureNoDeleteOnMoveSection`, `ensureGlobalNoDeleteOnMoveRule`).
 
+## ⛔ IRATOT NEM KÜLDÜNK A CSATORNÁN -- MARAD AZ ÉLETFÁBAN / PROJEKTBEN ({{OWNER_NAME}}, TG 8333, törvény)
+
+A tulajdonosnak Telegramon (vagy más üzenőcsatornán) magadtól nem csatolsz dokumentumot, PDF-et vagy más fájlt, és
+nem teszel róla másolatot más mappába: a csatolt fájlt a Telegram Desktop a Letöltések mappába menti, ami felesleges,
+duplázott másolat. Az irat marad az életfában / a projektben, az üzenetben azt írd meg, hol találja. Csak akkor küldd,
+ha azt az iratot kifejezetten a csatornán kéri. Skill: `marveen-learned-rules` R44; minden ágens megkapja
+(`ensureNoFileSendSection`, `ensureGlobalNoFileSendRule`).
+
 ## ⛔ MUNKADARAB MAPPÁJÁBAN CSAK A KONTEXTUS ÉS A TEENDŐ FÁJL LEHET (Boss, TG 4287, törvény)
 
 Munkadarab mappájába (Munkapad) tilos saját segédfájlt írni: se „Jogi kontextus", se összefoglaló,
