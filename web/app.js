@@ -39057,6 +39057,19 @@ async function loadDepoPage() {
   bind('depoRestoreFindBtn', () => _depoRestoreFind())
   bind('depoCollectPreviewBtn', () => _depoCollectStart(true))
   bind('depoCollectRunBtn', () => _depoCollectStart(false))
+  bind('depoPhonePickBtn', () => _depoPhonePick())
+  bind('depoPhonePreviewBtn', () => _depoPhoneSend(true, true))
+  bind('depoPhoneOnBtn', () => _depoPhoneSend(false, true))
+  bind('depoPhoneOffBtn', () => _depoPhoneSend(false, false))
+  const phoneAccount = document.getElementById('depoCollectAccount')
+  if (phoneAccount && !phoneAccount._depoBound) { phoneAccount._depoBound = 1; phoneAccount.addEventListener('change', () => _depoPhoneFill()) }
+  for (const id of ['depoPhoneFolder', 'depoPhoneNames']) {
+    const el = document.getElementById(id)
+    if (el && !el._depoBound) {
+      el._depoBound = 1
+      el.addEventListener('input', () => { const f = document.getElementById('depoPhoneFolder'); if (f) f.dataset.dirty = '1' })
+    }
+  }
   bind('depoGoIntezoBtn', () => switchPage('intezo'))
   bind('depoBackupPreviewBtn', () => _depoBackupMeasure())
   bind('depoBackupAddBtn', () => _depoBackupAdd())
@@ -39731,6 +39744,8 @@ async function _depoRefresh() {
   // Kulonben minden oldalfrissites utan "be"-t mutatna, akkor is, ha ki van
   // kapcsolva -- es a user azt hinne, felmegy a munkaja, pedig nem.
   if (s) {
+    _depoPhonePairs = s.pairs || []
+    _depoPhoneFill()
     const up = document.getElementById('depoSyncUpload')
     const del = document.getElementById('depoSyncDeleteUp')
     if (up) up.checked = s.upload !== false
@@ -41100,6 +41115,7 @@ async function _depoLoadSyncAccounts() {
     sel2.innerHTML = opciok
     const sel3 = document.getElementById('depoCollectAccount')
     if (sel3) sel3.innerHTML = opciok
+    _depoPhoneFill()
     // Ha egyetlen fiok sincs bekotve, azt KI KELL MONDANI: ures legordulovel a
     // user azt hinne, elromlott valami.
     if (note) note.textContent = lista.length ? '' : t('dsync.no_accounts')
@@ -41430,6 +41446,86 @@ async function _depoCollectStart(dryRun) {
     _depoStartPoll()
   } catch (e) {
     showToast((e && e.message) ? e.message : t('drestore.failed'))
+  }
+}
+
+// #1019 PHONE BACKUP: the last two versions in one Life-tree folder. The server decides; the page shows its answer.
+var _depoPhonePairs = []
+
+function _depoPhoneFill() {
+  const account = (document.getElementById('depoCollectAccount') || {}).value || ''
+  const folder = document.getElementById('depoPhoneFolder')
+  const names = document.getElementById('depoPhoneNames')
+  if (!folder || !names) return
+  const pair = _depoPhonePairs.find((p) => p.collect && p.account === account)
+  const phone = pair && pair.phone
+  // What the user is typing is never overwritten by a refresh; another account starts from its own settings.
+  if (folder.dataset.account !== account || !folder.dataset.dirty) {
+    folder.value = (phone && phone.folder) || ''
+    names.value = phone && phone.names ? phone.names.join(', ') : 'sms.xml, calls.xml'
+    if (folder.dataset.account !== account) { const res = document.getElementById('depoPhoneResult'); if (res) res.textContent = '' }
+    folder.dataset.account = account
+    delete folder.dataset.dirty
+  }
+  const on = !!(phone && phone.enabled)
+  const off = document.getElementById('depoPhoneOffBtn')
+  if (off) off.hidden = !on
+  const state = document.getElementById('depoPhoneState')
+  if (state) state.textContent = on ? t('dphone.state_on', { folder: phone.folder.split('/').join(' › ') }) : t('dphone.state_off')
+}
+
+async function _depoPhonePick() {
+  const picked = await _lifePickFolder({
+    title: t('dphone.pick_title'), help: t('dphone.pick_help'), hereLabel: t('dphone.pick_here'),
+    noneLabel: t('dphone.pick_none'), okLabel: t('dphone.pick_ok'),
+  })
+  const folder = document.getElementById('depoPhoneFolder')
+  if (picked && folder) { folder.value = picked; folder.dataset.dirty = '1' }
+}
+
+function _depoPhoneShow(d) {
+  const el = document.getElementById('depoPhoneResult')
+  if (!el) return
+  const r = d.result || {}
+  const lines = []
+  const K = d.dryRun ? 'dphone.will_' : 'dphone.did_'
+  for (const name of r.dropped || []) lines.push(t(K + 'drop', { name: name }))
+  for (const x of r.rotated || []) if (!x.fresh) lines.push(t(K + 'rotate', { from: x.from, to: x.to }))
+  // Each storage file with where it ENDS UP (a run may bring two versions of the same backup).
+  const moved = new Set((r.stored || []).map((x) => x.from))
+  for (const x of r.removed || []) {
+    lines.push(moved.has(x.rel) && x.into ? t(K + 'store', { from: x.rel, name: x.into }) : t(K + 'remove', { name: x.rel }))
+  }
+  if (!lines.length && !(d.problems || []).length) lines.push(t('dphone.nothing'))
+  el.innerHTML = '<strong>' + escapeHtml(t(d.dryRun ? 'dphone.preview_head' : 'dphone.done_head')) + '</strong>'
+    + lines.map((l) => '<div>' + escapeHtml(l) + '</div>').join('')
+    + (d.problems || []).map((l) => '<div>⚠ ' + escapeHtml(l) + '</div>').join('')
+}
+
+async function _depoPhoneSend(dryRun, enabled) {
+  const val = (id) => String((document.getElementById(id) || {}).value || '').trim()
+  const account = val('depoCollectAccount')
+  if (!account) { showToast(t('drestore.need_account')); return }
+  const body = { account: account, folder: val('depoPhoneFolder'), names: val('depoPhoneNames'), dryRun: dryRun, enabled: enabled }
+  if (enabled && !dryRun && !confirm(t('dphone.on_confirm', { folder: body.folder, names: body.names }))) return
+  const res = document.getElementById('depoPhoneResult')
+  const buttons = ['depoPhonePreviewBtn', 'depoPhoneOnBtn', 'depoPhoneOffBtn'].map((id) => document.getElementById(id)).filter(Boolean)
+  buttons.forEach((b) => { b.disabled = true })
+  if (res) res.textContent = t('dphone.working')
+  try {
+    const d = await _depoPost('/api/drive/sync/collect/phone?lang=' + (window._lang || 'hu'), body)
+    if (!enabled && !dryRun) { if (res) res.textContent = '' } else _depoPhoneShow(d)
+    if (!dryRun) {
+      const folder = document.getElementById('depoPhoneFolder')
+      if (folder) delete folder.dataset.dirty
+      const s = await _depoGet('/api/drive/sync')
+      _depoPhonePairs = s.pairs || []
+      _depoPhoneFill()
+    }
+  } catch (e) {
+    if (res) res.textContent = (e && e.message) ? e.message : t('drestore.failed')
+  } finally {
+    buttons.forEach((b) => { b.disabled = false })
   }
 }
 

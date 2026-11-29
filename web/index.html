@@ -2141,6 +2141,27 @@
             <button class="btn-primary btn-compact" id="depoCollectRunBtn" data-i18n="dcollect.run_btn">Gyűjtés indítása</button>
           </div>
           <p class="subtitle" id="depoCollectStatus" style="margin:8px 0 0"></p>
+          <!-- #1019: the last two versions of a phone backup, in one Life-tree folder. -->
+          <div id="depoPhoneBox" style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--border, #333)">
+            <h4 style="margin:0 0 6px;font-size:13px" data-i18n="dphone.title">Telefonos mentés: mindig az utolsó két változat</h4>
+            <p class="subtitle" style="margin:0 0 10px" data-i18n-html="dphone.what_html"></p>
+            <div class="form-row" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+              <label for="depoPhoneFolder" style="font-size:13px" data-i18n="dphone.folder">1. Melyik mappába kerüljön a két változat?</label>
+              <input class="input" id="depoPhoneFolder" style="flex:1;min-width:220px" autocomplete="off" data-i18n-placeholder="dphone.folder_ph">
+              <button class="btn-secondary btn-compact" id="depoPhonePickBtn" data-i18n="dphone.pick_btn">Mappa kiválasztása</button>
+            </div>
+            <div class="form-row" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px">
+              <label for="depoPhoneNames" style="font-size:13px" data-i18n="dphone.names">2. Mely fájlok a telefon mentései?</label>
+              <input class="input" id="depoPhoneNames" style="flex:1;min-width:220px" autocomplete="off" data-i18n-placeholder="dphone.names_ph">
+            </div>
+            <div class="form-row" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px">
+              <button class="btn-secondary btn-compact" id="depoPhonePreviewBtn" data-i18n="drestore.preview_btn">Előnézet</button>
+              <button class="btn-primary btn-compact" id="depoPhoneOnBtn" data-i18n="dphone.on_btn">Bekapcsolás és elrendezés most</button>
+              <button class="btn-secondary btn-compact" id="depoPhoneOffBtn" data-i18n="dphone.off_btn" hidden>Kikapcsolás</button>
+            </div>
+            <p class="subtitle" id="depoPhoneState" style="margin:8px 0 0"></p>
+            <div class="subtitle" id="depoPhoneResult" style="margin:6px 0 0;overflow-wrap:anywhere"></div>
+          </div>
         </div>
       </div>
     </div>
