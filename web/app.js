@@ -47564,6 +47564,8 @@ async function _intezoCfgSave() {
         btn.addEventListener('click', function () {
           const target = document.getElementById(s.target)
           if (!target) return
+          // #1014: a card that only the general window shows is opened there first.
+          if (target.hidden && window._cbModalProject) openCodeBridgeModal('', 'settings')
           // The target usually sits on another tab; a hidden element cannot be scrolled to.
           const panel = target.closest('.tab-panel')
           const tab = panel && Object.keys(CB_TABS).find(function (k) { return CB_TABS[k] === panel.id })
@@ -48662,6 +48664,17 @@ async function _intezoCfgSave() {
     const tile = document.getElementById('cbTileProjectsBox')
     if (tile) tile.hidden = !!mine
     document.querySelectorAll('.cb-shared-note').forEach(function (el) { el.hidden = !mine })
+    // #1014: a shared form has no place in one programmer's window, where the same setting
+    // (permission, model, executor, Telegram bot) is already offered for that programmer.
+    // They stay in the general window, one button away.
+    for (const id of ['cbOpsCard', 'cbWorkerCard', 'cbBotCard']) {
+      const el = document.getElementById(id)
+      if (el) el.hidden = !!mine
+    }
+    for (const id of ['cbSharedOpenRow', 'cbSharedOpenChannelRow']) {
+      const el = document.getElementById(id)
+      if (el) el.hidden = !mine
+    }
   }
 
   function cbResetWindow() {
@@ -49245,6 +49258,11 @@ async function _intezoCfgSave() {
         if (status) status.textContent = t('cb.ops.saved_restart')
         cbLoadConfig()
       } catch (err) { if (status) status.textContent = t('cb.err.failed', { msg: err.message }) }
+      return
+    }
+
+    if (tgt.id === 'cbSharedOpenBtn' || tgt.id === 'cbSharedOpenChannelBtn') {
+      openCodeBridgeModal('', tgt.id === 'cbSharedOpenBtn' ? 'settings' : 'channel')
       return
     }
 
