@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { atomicWriteFileSync } from './web/atomic-write.js'
@@ -18,7 +19,23 @@ export function readEnvFile(keys?: string[]): Record<string, string> {
   } catch {
     return {}
   }
+  return parseEnvContent(content, keys)
+}
 
+/** readEnvFile for callers that re-read on a clock: it never blocks the main thread. A missing file reads as
+ *  empty; any other failure throws, so the caller can keep the value it already has. */
+export async function readEnvFileAsync(keys?: string[]): Promise<Record<string, string>> {
+  let content: string
+  try {
+    content = await readFile(join(PROJECT_ROOT, '.env'), 'utf-8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw err
+  }
+  return parseEnvContent(content, keys)
+}
+
+function parseEnvContent(content: string, keys?: string[]): Record<string, string> {
   const result: Record<string, string> = {}
   for (const line of content.split('\n')) {
     const trimmed = line.trim()

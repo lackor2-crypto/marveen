@@ -374,7 +374,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
   // puts it in the browser history, the DOM and every screenshot.
   if (path === '/api/code/config' && method === 'GET') {
     json(res, {
-      CODE_BRIDGE_ENABLED: String(getEffectiveSettingValue('CODE_BRIDGE_ENABLED')),
+      // Always 1/0: .env may spell it true/yes/off, and the page compares with '1' (#993).
+      CODE_BRIDGE_ENABLED: codeBridgeEnabled() ? '1' : '0',
       CODE_PERMISSION_MODE: String(getEffectiveSettingValue('CODE_PERMISSION_MODE')),
       CODE_MODEL: String(getEffectiveSettingValue('CODE_MODEL')),
       CODE_BOT_ALLOWED_CHAT_IDS: String(getEffectiveSettingValue('CODE_BOT_ALLOWED_CHAT_IDS')),
