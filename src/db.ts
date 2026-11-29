@@ -6,7 +6,7 @@ import { getEffectiveSettingValue } from './settings-store.js'
 import { logger } from './logger.js'
 import { TOOL_TIMEOUTS, OLLAMA_EMBED_FAILFAST } from './tool-timeouts.js'
 import { EMBED_MODEL } from './embedding-model.js'
-import { NoLiveAgentError, redirectedContent, type RecipientDecision } from './agent-live-gate.js'
+import { NoLiveAgentError, redirectedContent, returnsReportToAuthor, type RecipientDecision } from './agent-live-gate.js'
 
 let db: Database.Database
 
@@ -2609,7 +2609,9 @@ export function createAgentMessage(
 ): AgentMessage {
   const verdict = agentMessageGate?.(from, to)
   if (verdict && verdict.action !== 'deliver') {
-    if (verdict.action === 'refuse' || options.redirect === false) throw new NoLiveAgentError(to, verdict.reason)
+    if (verdict.action === 'refuse' || options.redirect === false || returnsReportToAuthor(from, content, verdict)) {
+      throw new NoLiveAgentError(to, verdict.reason)
+    }
     content = redirectedContent(to, verdict.reason, content)
     to = verdict.to
   }

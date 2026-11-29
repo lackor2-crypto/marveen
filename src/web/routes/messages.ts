@@ -20,7 +20,7 @@ import { OWNER_NAME, currentOwnerName } from '../../config.js'
 import { readBody, json, jsonMaybeGzip, reqLang } from '../http-helpers.js'
 import { hasNoInbox, isOwnerId } from '../agent-mailbox.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
-import { notLiveText } from '../../agent-live-gate.js'
+import { notLiveText, COMPLETION_REPORT_PREFIX } from '../../agent-live-gate.js'
 import { decideLiveRecipient } from '../agent-live-gate-runner.js'
 import { checkCardWork, cardWorkNotice, claimCardWork, resolveCardRefs, type CardWorkNotice } from '../card-work-guard.js'
 import { parseQualifiedId, formatQualifiedId } from '../federation/address.js'
@@ -307,7 +307,7 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
       // ping-pong chains (the delegator might write back, which would trigger
       // markMessageDone on this notification; we skip creating ANOTHER notification
       // when the original content is already a completion report).
-      if (done && done.from_agent !== done.to_agent && !done.content.startsWith('[Eredmény]')
+      if (done && done.from_agent !== done.to_agent && !done.content.startsWith(COMPLETION_REPORT_PREFIX)
         && !RESERVED_SENDERS.has(sanitizeAgentIdent(done.to_agent))
         // #1015: an undeliverable report became a handoff-failure notice, whose
         // closing queued the next undeliverable report.
@@ -319,7 +319,7 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
           const report = createAgentMessage(
             done.to_agent,
             done.from_agent,
-            `[Eredmény] msg_id:${id} status:${newStatus}\n\n${summary}`,
+            `${COMPLETION_REPORT_PREFIX} msg_id:${id} status:${newStatus}\n\n${summary}`,
           )
           // The owner reads it on the Messages page; left pending it would fail.
           if (report.to_agent === done.from_agent && isOwnerId(report.to_agent)) {

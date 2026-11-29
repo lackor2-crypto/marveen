@@ -45,6 +45,15 @@ export function redirectedContent(original: string, reason: NotLiveReason, conte
   return `[ATIRANYITVA / REDIRECTED: eredeti cimzett ${original} (${REASON_TEXT[reason].hu}); ez a munka most a tied, te vegezd el. / Originally for ${original}, which ${REASON_TEXT[reason].en}; this work is yours now.]\n${content}`
 }
 
+/** The first words of the report a closed task sends back to its delegator. */
+export const COMPLETION_REPORT_PREFIX = '[Eredmény]'
+
+/** #1020: a report tells the delegator what happened. Handed back to the agent
+ *  that wrote it, it would read as new work, so it stays unsent instead. */
+export function returnsReportToAuthor(from: string, content: string, verdict: RecipientDecision): boolean {
+  return verdict.action === 'redirect' && verdict.to === from && content.startsWith(COMPLETION_REPORT_PREFIX)
+}
+
 export class NoLiveAgentError extends Error {
   constructor(readonly recipient: string, readonly reason: NotLiveReason) {
     super(`not queued: agent '${recipient}' ${REASON_TEXT[reason].en} and nobody can take this over`)
