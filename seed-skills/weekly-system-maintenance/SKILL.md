@@ -51,6 +51,7 @@ A futas fo lepeseit naplozd a kozos esemeny-logba (visszanezheto: `tail store/ev
 (pl. `weekly-maint:temp-clean` ok "320 MB", `weekly-maint:sfc` warn "jovahagyasra var"). Hibanal `error` + a rovid hibauzenet.
 
 ## Buktatók
+- Emelt lepesek hatterben, naploval (bevalt 2026-11-29): a PowerShell-scriptet `-EncodedCommand` (UTF-16LE base64) alakban add a `Start-Process powershell -Verb RunAs -Wait -ErrorAction Stop`-nak, a script lepesenkent `=== <LEPES> start/exit` sorokat es a vegen `ALL DONE`-t irjon a Windows `%TEMP%` egyik naplofajljaba (a WSL a `/mnt/c/Users/<felhasznalo>/AppData/Local/Temp/` alol olvassa); a hivast hatterben futtasd. A naplo tele van szazalek-sorokkal es NUL bajtokkal: olvasaskor szurd ki oket. Ha az `sfc` javitott fajlt, a riportban javasold az ujrainditast, de ne inditsd el.
 - WSL user NEM admin -> admin parancs headless NEM fut le; UAC kell ({{OWNER_NAME}}). Ne probald csendben, ne talalj ki elevaciot.
 - `powershell.exe` sokszor nincs PATH-ban -> teljes ut (lasd fent).
 - SSD-n NE defragmentalj (feleslegesen koptat) -> csak `ReTrim`. Eloszor MediaType!
