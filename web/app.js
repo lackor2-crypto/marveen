@@ -43241,6 +43241,8 @@ function _intezoGridHtml(rows, view, heads) {
         + '<div class="intezo-tile-name">' + _intezoBadge(e) + ' '
         + '<a href="#" data-open="' + escapeHtml(e.rel) + '"'
         + (e.caution ? ' style="color:var(--danger,#d33)"' : '') + '>' + escapeHtml(name) + '</a></div>'
+        // #1022: on its own line -- inside the two-line name box it was cut off.
+        + '<div class="intezo-tile-backup">' + _bkBadge(e) + '</div>'
         + '<div class="intezo-tile-btns">'
         + '<button class="btn-secondary intezo-archive-toggle" data-archive="' + escapeHtml(e.rel) + '"'
         + ' aria-pressed="' + (e.archived ? 'true' : 'false') + '"'
@@ -45948,20 +45950,53 @@ async function _cfLoadKids(rows) {
   if (loaded && _cfMode() === 'down') { _intezoRender(); _intezoTreeRender() }
 }
 
-/** The mark next to a folder's name. Empty when no rule reaches the folder. */
+// BACKUP-BADGE-BEGIN
+/** #1022: media types a Google Photos target takes -- the same list as src/photos-upload.ts. */
+const _BK_PHOTO_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff', 'avif', 'mp4', 'mov', 'm4v', 'avi', 'mkv', 'webm', '3gp', 'mpg', 'mpeg', 'wmv'])
+/** The account a file really goes to: a split Google Photos folder shares its LOOSE files over accounts by name. */
+function _bkFileTarget(e, eff) {
+  const rule = (_bkRules || []).find((r) => r.path === eff.from)
+  if (e.isDir || !eff.target || eff.target.kind !== 'photos' || !rule || !rule.split || !rule.split.length) return eff.target
+  const rel = _bkNorm(e.rel)
+  const i = rel.lastIndexOf('/')
+  if ((i > -1 ? rel.slice(0, i) : '') !== eff.from) return eff.target
+  const name = rel.slice(i + 1).toLowerCase()
+  let account = eff.target.account
+  for (const p of rule.split) {
+    if (name >= p.from.toLowerCase()) account = p.account
+    else break
+  }
+  return { kind: eff.target.kind, account: account }
+}
+/**
+ * The mark next to a folder's or a file's name (#1022: files too). Empty when no rule reaches the entry.
+ * The mark shows the ASSIGNMENT only (TG 7166): leave-out lists do not change it, for folders and files alike.
+ */
 function _bkBadge(e) {
-  if (!e || !e.isDir || !_bkRules) return ''
+  if (!e || !_bkRules) return ''
   const eff = _bkEffective(e.rel)
   if (eff.from === null) return ''
-  const txt = eff.target ? '☁ ' + _bkTargetText(eff.target) : '⊘ ' + t('backup.none')
-  const tip = eff.own ? t('backup.tip_own', { target: _bkTargetText(eff.target) })
-    : t('backup.tip_inherited', { target: _bkTargetText(eff.target), from: _bkFromText(eff.from) })
-  const color = eff.target ? (eff.target.kind === 'mega' ? '#c2410c' : eff.target.kind === 'photos' ? '#7c3aed' : '#2563eb') : 'var(--text-muted,#888)'
-  return ' <span class="intezo-backup' + (eff.own ? ' own' : '') + '" title="' + escapeHtml(tip) + '"'
+  // A file never has its own rule: it follows its folder.
+  const own = !!(e.isDir && eff.own)
+  const target = _bkFileTarget(e, eff)
+  const txt = target ? '☁ ' + _bkTargetText(target) : '⊘ ' + t('backup.none')
+  let tip
+  if (e.isDir) {
+    tip = own ? t('backup.tip_own', { target: _bkTargetText(target) })
+      : t('backup.tip_inherited', { target: _bkTargetText(target), from: _bkFromText(eff.from) })
+  } else {
+    tip = t('backup.tip_file', { target: _bkTargetText(target), from: _bkFromText(eff.from) })
+    // Google Photos takes only pictures and videos: said in words for anything else.
+    const ext = String(e.rel).slice(String(e.rel).lastIndexOf('.') + 1).toLowerCase()
+    if (target && target.kind === 'photos' && !_BK_PHOTO_EXT.has(ext)) tip += ' ' + t('backup.tip_photos_type')
+  }
+  const color = target ? (target.kind === 'mega' ? '#c2410c' : target.kind === 'photos' ? '#7c3aed' : '#2563eb') : 'var(--text-muted,#888)'
+  return ' <span class="intezo-backup' + (own ? ' own' : '') + '" title="' + escapeHtml(tip) + '"'
     + ' style="font-size:11px;white-space:nowrap;margin-left:6px;color:' + color
-    + ';opacity:' + (eff.own ? '1' : '.5') + (eff.own ? ';font-weight:600' : '') + '">'
+    + ';opacity:' + (own ? '1' : '.5') + (own ? ';font-weight:600' : '') + '">'
     + escapeHtml(txt) + '</span>'
 }
+// BACKUP-BADGE-END
 
 /**
  * #951: the folder-size column. The server measures in the background and caches; this asks again every

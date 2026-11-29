@@ -109,7 +109,7 @@ describe('Intezo cloud filter (#952)', () => {
     const rules = [{ path: 'P', target: { kind: 'mega', account: 'm' }, exclude: ['Tester', '*.hst'] }]
     const t = (k: string) => k
     const src = block + '\n' + fnSrc('_bkEffective') + '\n' + fnSrc('_bkTargetText') + '\n' + fnSrc('_bkKindName') + '\n' + fnSrc('_bkFromText')
-      + '\n' + fnSrc('_bkBadge') + '\nreturn _bkBadge'
+      + '\n' + fnSrc('_bkFileTarget') + '\n' + fnSrc('_bkBadge') + '\nconst _BK_PHOTO_EXT = new Set()\nreturn _bkBadge'
     // eslint-disable-next-line no-new-func
     const badge = new Function('localStorage', '_bkNorm', '_bkRules', 't', 'escapeHtml', src)({ getItem: () => null, setItem: () => {} }, _bkNorm, rules, t, (x: string) => x)
     expect(badge({ rel: 'P/Tester', isDir: true })).toContain('☁')

@@ -979,6 +979,8 @@ window._i18n.en = {
   'backup.root': 'the whole Marveen folder',
   'backup.tip_own': 'Backup: {target} (this folder’s own rule). Right-click → Backup setting… to change it.',
   'backup.tip_inherited': 'Backup: {target}, inherited from: {from}. Right-click → Backup setting… if this folder needs another target.',
+  'backup.tip_file': 'Backup: {target}, by the rule of the folder {from}. A file has no rule of its own: set it on the folder (right-click → Backup setting…).',
+  'backup.tip_photos_type': 'Note: Google Photos takes only pictures and videos, so this file does not go up there.',
   'backup.pick_title': 'Where should this folder be backed up: {name}?',
   'backup.pick_now_none': 'Now: there is no backup rule for this folder, nor above it.',
   'backup.pick_now_own': 'Now: {target} (own rule).',
