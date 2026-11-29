@@ -9,8 +9,8 @@
 //     -- vegtelen korben, ahanyszor csak fent torolt.
 //
 // A dontes (a tulajdonos "A" valasza, uzenet 1271): a gepen marad, NEM toltjuk
-// vissza, hanem a megerosito sorba kerul harom valasztassal: torold itt is /
-// toltsd vissza / maradjon csak itt a gepen. Ha egyszerre sok fajl tunik el
+// vissza, hanem a megerosito sorba kerul ket valasztassal: toltsd vissza /
+// maradjon csak itt a gepen (a helyi torles lehetoseget a #1024 kivette). Ha egyszerre sok fajl tunik el
 // fent (VESZFEK_KUSZOB felett), az lehet feltores is -- akkor Telegramon szol.
 //
 // Ez a modul TISZTA dontes: fajlhoz, Drive-hoz nem nyul, csak megmondja, mit

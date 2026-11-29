@@ -112,10 +112,10 @@ describe('a szinkron-motor magatol nem torol', () => {
     expect(route.lastIndexOf('async function uploadPhase', i)).toBeLessThan(route.lastIndexOf('export async function decideDeletion', i))
   })
 
-  it('mindket irany a sorba kerul, a helyi torles a Kukaba megy', () => {
+  it('mindket irany a sorba kerul; helyi torles nincs (#1024)', () => {
     expect(route).toContain("syncQueueForPair(pair.id, 'up'")
     expect(route).toContain("syncQueueForPair(pair.id, 'down'")
-    expect(route).toContain('trashLife(rel)')
+    expect(route).not.toContain('trashLife')
     expect(route).toContain("path === '/api/drive/sync/deletions/decide'")
   })
 
@@ -124,7 +124,7 @@ describe('a szinkron-motor magatol nem torol', () => {
     const app = readFileSync(join(ROOT, 'web', 'app.js'), 'utf8')
     expect(html.indexOf('id="depoDelQueue"')).toBeLessThan(html.indexOf('id="depoSyncList"'))
     expect(app).toContain("t('ddel.confirm_up'")
-    expect(app).toContain("t('ddel.confirm_down'")
+    expect(app).not.toContain("t('ddel.confirm_down'")
   })
 
   it('minden ddel-kulcs megvan mindket nyelven', () => {

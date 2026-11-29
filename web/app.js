@@ -39137,8 +39137,8 @@ async function loadDepoPage() {
  *
  * A szinkron magatol SEMMIT nem torol. Ami torlodne, az itt all, a kartya
  * tetejen, csillaggal -- es tetelenkent kell ra igent vagy nemet mondani. Az
- * igen sem vegleges: a fajl a Kukaba megy (fent a Drive Kukajaba, lent a
- * raktar gyokerbeli Kuka mappajaba).
+ * igen sem vegleges: a Drive-peldany a Drive Kukajaba megy. Ami a Drive-rol
+ * tunt el, annak a helyi peldanya mindig marad (#1024).
  */
 function _depoDelErr(code) {
   var k = 'ddel.err_' + String(code || '')
@@ -39198,9 +39198,11 @@ async function _depoDelQueueRefresh() {
         + '<td style="white-space:nowrap">'
         + (it.backup
           ? '<button class="btn-primary btn-compact" data-ddel-re="' + escapeHtml(it.id) + '"' + dis + '>' + escapeHtml(t('ddel.reupload')) + '</button> '
-            + '<button class="btn-secondary btn-compact" data-ddel-no="' + escapeHtml(it.id) + '"' + dis + '>' + escapeHtml(t('ddel.keep_local')) + '</button> '
-            + '<button class="btn-secondary btn-compact" data-ddel-yes="' + escapeHtml(it.id) + '"' + dis + '>' + escapeHtml(t('ddel.delete_here')) + '</button>'
-          : '<button class="btn-primary btn-compact" data-ddel-yes="' + escapeHtml(it.id) + '"' + dis + '>' + escapeHtml(t('ddel.yes')) + '</button> '
+            + '<button class="btn-secondary btn-compact" data-ddel-no="' + escapeHtml(it.id) + '"' + dis + '>' + escapeHtml(t('ddel.keep_local')) + '</button>'
+          // A deletion on the Drive never removes the local copy (#1024): only "keep".
+          : (it.direction === 'up'
+            ? '<button class="btn-primary btn-compact" data-ddel-yes="' + escapeHtml(it.id) + '"' + dis + '>' + escapeHtml(t('ddel.yes')) + '</button> '
+            : '')
             + '<button class="btn-secondary btn-compact" data-ddel-no="' + escapeHtml(it.id) + '"' + dis + '>' + escapeHtml(t('ddel.no')) + '</button>')
         + '</td></tr>'
     }).join('')
@@ -39249,14 +39251,11 @@ async function _depoDelDecide(it, approve, reupload) {
     return
   }
   if (approve) {
-    var msg = it.direction === 'up'
-      ? t('ddel.confirm_up', { file: it.localPath || it.relPath })
-      : t('ddel.confirm_down', { file: it.localPath || it.relPath })
-    if (!confirm(msg)) return
+    if (!confirm(t('ddel.confirm_up', { file: it.localPath || it.relPath }))) return
   }
   try {
-    var r = await _depoPost('/api/drive/sync/deletions/decide', { id: it.id, approve: !!approve })
-    showToast(!approve ? (it.backup ? t('ddel.kept_local') : t('ddel.kept')) : (r && r.done === 'drive_trash' ? t('ddel.done_up') : t('ddel.done_down')))
+    await _depoPost('/api/drive/sync/deletions/decide', { id: it.id, approve: !!approve })
+    showToast(!approve ? (it.backup ? t('ddel.kept_local') : t('ddel.kept')) : t('ddel.done_up'))
   } catch (e) {
     alert(_depoDelErr((e && e.message) ? e.message : String(e)))
   }
