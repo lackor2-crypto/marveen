@@ -485,3 +485,10 @@ után a forrás törlésével. A tulajdonos számára ez törlés volt: „ne h�
 **Szabály:** áthelyezéskor csak másolsz (`cp --update=none`, sosem írsz felül), a forrást és a célnál levő fájlt sem törlöd;
 azonos név vagy tartalom esetén ÁLLJ MEG és szólj. A forrás törlése külön kérdés. Az egyező bájtszám nem engedély.
 Mindenkire áll. Kód: `buildNoDeleteOnMoveBody()`, `NO_DELETE_ON_MOVE_DISPATCH_HU/EN`.
+
+### R44 -- Iratot nem küldünk a csatornán; marad az életfában / projektben (tulajdonos, TG 8333, törvény)
+**Hiba:** két levélvázlat PDF-je Telegram-mellékletként ment ki; a Telegram Desktop a Letöltések mappába mentette
+őket: felesleges, duplázott másolat az életfán kívül („nem kell ez ... ilyet nem szabad csinálni").
+**Szabály:** a tulajdonosnak a csatornán magadtól nem csatolsz iratot, PDF-et vagy más fájlt, és nem másolod ki más
+mappába; írd meg, hol találja. Csak akkor küldd, ha azt az iratot kifejezetten a csatornán kéri. Más ágensnek sem
+adsz ilyen feladatot. Mindenkire áll. Kód: `buildNoFileSendBody()`, `NO_FILE_SEND_DISPATCH_HU/EN`.

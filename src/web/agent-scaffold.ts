@@ -4119,3 +4119,81 @@ export function ensureGlobalNoDeleteOnMoveRule(): void {
   if (updated === existing) return
   atomicWriteFileSync(path, updated)
 }
+
+const NOFILESEND_BEGIN = '<!-- BEGIN GENERATED: no-file-send-rule (auto-generated, do not edit by hand) -->'
+const NOFILESEND_END = '<!-- END GENERATED: no-file-send-rule -->'
+const NOFILESEND_BLOCK_RE = new RegExp(
+  `${NOFILESEND_BEGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?${NOFILESEND_END.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
+)
+
+export function buildNoFileSendBody(): string {
+  return [
+    '## IRATOT NEM KULDUNK A CSATORNAN -- MARAD AZ ELETFABAN / PROJEKTBEN -- A TULAJDONOS TORVENYE',
+    '',
+    'A tulajdonosnak Telegramon (es barmely mas uzenocsatornan) magadtol SOHA nem csatolsz dokumentumot, PDF-et,',
+    'Word-et, tablazatot, zipet vagy mas fajlt, es nem teszel belole masolatot mas mappaba sem. A csatolt fajlt a',
+    'Telegram Desktop a Letoltesek mappaba menti: felesleges, duplazott masolat lesz az eletfan kivul. Az irat marad',
+    'az eletfaban / a projektben; az uzenetben azt ird meg, hol talalja (mappa, munkadarab neve, link a feluletre).',
+    'Vazlatot, jovahagyasra varo iratot is igy mutatsz meg. Csak akkor kuldd, ha a tulajdonos azt az iratot',
+    'kifejezetten a csatornan keri. A cimzettnek meno e-mail melleklete nem ide tartozik (arra a kuldesi szabaly all).',
+    'Mas agensnek sem adsz olyan feladatot, hogy fajlt kuldjon a tulajdonosnak a csatornan.',
+    'Valos eset: ket levelvazlat PDF-je a Letoltesek mappaban kotott ki (2026-11-29, TG 8333).',
+    'Mindenkire all: szakerto, segedmunkas, kod-hid session, projekt chat-asszisztens.',
+    'Reszletek: `marveen-learned-rules` R44.',
+  ].join('\n')
+}
+
+/** Writes the rule (R44, no files over the channel) into an agent's own CLAUDE.md. */
+export function ensureNoFileSendSection(name: string): LandingOutcome {
+  if (name === MAIN_AGENT_ID) return 'skipped-main'
+  const claudeMdPath = join(agentDir(name), 'CLAUDE.md')
+  if (!existsSync(claudeMdPath)) return 'no-file'
+
+  const block = `${NOFILESEND_BEGIN}\n${agentRuleBody('no-file-send', buildNoFileSendBody())}\n${NOFILESEND_END}`
+
+  let existing: string
+  try {
+    existing = readFileSync(claudeMdPath, 'utf-8')
+  } catch {
+    return 'unreadable'
+  }
+
+  const updated = NOFILESEND_BLOCK_RE.test(existing)
+    ? existing.replace(NOFILESEND_BLOCK_RE, block)
+    : existing.trimEnd() + '\n\n' + block + '\n'
+
+  if (updated === existing) return 'current'
+  atomicWriteFileSync(claudeMdPath, updated)
+  return 'written'
+}
+
+/** Machine-wide variant (~/.claude/CLAUDE.md): read by the main agent and by agents running in a worktree. */
+export function ensureGlobalNoFileSendRule(): void {
+  const dir = join(homedir(), '.claude')
+  const path = join(dir, 'CLAUDE.md')
+  const block = `${NOFILESEND_BEGIN}\n${ruleBody('no-file-send', buildNoFileSendBody())}\n${NOFILESEND_END}`
+
+  let existing = ''
+  if (existsSync(path)) {
+    try {
+      existing = readFileSync(path, 'utf-8')
+    } catch {
+      return
+    }
+  } else {
+    try {
+      mkdirSync(dir, { recursive: true })
+    } catch {
+      return
+    }
+  }
+
+  const updated = NOFILESEND_BLOCK_RE.test(existing)
+    ? existing.replace(NOFILESEND_BLOCK_RE, block)
+    : existing.trim() === ''
+      ? block + '\n'
+      : existing.trimEnd() + '\n\n' + block + '\n'
+
+  if (updated === existing) return
+  atomicWriteFileSync(path, updated)
+}
