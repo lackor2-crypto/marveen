@@ -804,7 +804,8 @@ export function startCodeBotPoller(): boolean {
   if (!codeBridgeEnabled()) return false
   let bots: CodeBot[]
   try {
-    bots = listCodeBots(CODE_BOT_TOKEN, CODE_BOT_ALLOWED_CHAT_IDS)
+    const sharedChats = CODE_BOT_ALLOWED_CHAT_IDS
+    bots = listCodeBots(CODE_BOT_TOKEN, sharedChats)
   } catch (err) {
     logger.warn({ err }, 'code-bot: bot list unreadable')
     return false
