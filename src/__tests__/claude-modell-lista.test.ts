@@ -106,7 +106,7 @@ describe('EGY forras: a lista nem tud tobb helyen szetcsuszni', () => {
 describe('a felulet a szerverbol tolti fel a legordulot', () => {
   it('van feltolto fuggveny, es a Kod-hid MEGVARJA, mielott erteket ad', () => {
     expect(APP).toContain('function fillClaudeModelGroups(')
-    expect(APP).toContain('await ensureClaudeModelOptions(); model.value = cfg.CODE_MODEL')
+    expect(APP).toContain('await ensureClaudeModelOptions(); keepSelectValue(model, cfg.CODE_MODEL')
   })
 
   it('a NULLA ket dolgot jelenthet: a "nem lattam oda" ki van mondva', () => {
