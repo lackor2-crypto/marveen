@@ -35,6 +35,7 @@ import {
 } from '../../backup/destinations.js'
 import { readKeyFile, getOrCreateKey, confirmKitSaved, rotateKey } from '../../backup/key-store.js'
 import { timeFromName } from '../../backup/retention.js'
+import { cachedInventory, cloudInventory } from '../../backup/cloud-inventory.js'
 import { computeBackupHealth } from '../../backup/health.js'
 import { dbLooksFresh } from '../system-health.js'
 
@@ -127,6 +128,11 @@ interface Job {
   result?: Record<string, unknown>
 }
 
+const cloudFiles = cachedInventory(async () => {
+  const { DEPOT_BACKUPS } = await import('../../depot.js')
+  return cloudInventory(readConfig(STORE_DIR), await realDeps(STORE_DIR), DEPOT_BACKUPS)
+})
+
 const jobs = new Map<string, Job>()
 let running: Job | null = null
 
@@ -154,7 +160,7 @@ function startJob(): Job {
       }
     })
     .catch((err) => { job.result = { ok: false, error: 'io_error', detail: String(err?.message || err).slice(0, 300) } })
-    .finally(() => { job.done = true; job.stage = 'done'; if (running === job) running = null })
+    .finally(() => { job.done = true; job.stage = 'done'; if (running === job) running = null; cloudFiles.forget() })
   return job
 }
 
@@ -314,6 +320,10 @@ export async function tryHandleBackup(ctx: RouteContext): Promise<boolean> {
   if (path === '/api/backup/status' && method === 'GET') return status(ctx)
   if (path === '/api/backup/list' && method === 'GET') return list(ctx)
   if (path === '/api/backup/cloud-accounts' && method === 'GET') return cloudAccounts(ctx)
+  if (path === '/api/backup/cloud-files' && method === 'GET') {
+    if (ctx.url.searchParams.get('fresh') === '1') cloudFiles.forget()
+    json(ctx.res, await cloudFiles.get()); return true
+  }
 
   if (path === '/api/backup/run' && method === 'POST') {
     if (running) return fail(ctx, 409, 'busy')
@@ -389,6 +399,7 @@ export async function tryHandleBackup(ctx: RouteContext): Promise<boolean> {
       if (ok === 'answered') return true
     }
     writeConfig(STORE_DIR, next)
+    cloudFiles.forget()
     json(ctx.res, { ok: true, config: next })
     return true
   }
