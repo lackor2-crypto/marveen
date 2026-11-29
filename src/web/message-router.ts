@@ -18,6 +18,7 @@ import {
   onAgentMessageCreated,
   type AgentMessage,
 } from '../db.js'
+import { returnsReportToAuthor } from '../agent-live-gate.js'
 import { isQualifiedId } from './federation/address.js'
 import { sendFederatedMessage } from './federation/bridge.js'
 import { getFederationConfig, abandonWindowMsForPeer } from './federation/config.js'
@@ -515,6 +516,8 @@ export function moveWorkOffDeadAgents(pending: AgentMessage[], now: number): Set
         // #1011: the coordinator keeps the original and replays a failed handoff to
         // a live agent (or holds it until there is one), so nothing waits here.
         markMessageFailed(msg.id, `Closed: ${msg.to_agent} cannot work (${verdict.reason}); the channel coordinator hands it to a live agent`)
+      } else if (returnsReportToAuthor(msg.from_agent, msg.content, verdict)) {
+        markMessageFailed(msg.id, `Closed: ${msg.to_agent} cannot work (${verdict.reason}), and a report is not handed back to its author`)
       } else if (verdict.action === 'redirect' && !PERSONAL_SENDERS.has(msg.from_agent)) {
         // The gate addresses the copy to the stand-in; the original closes only after it exists.
         const copy = createAgentMessage(msg.from_agent, msg.to_agent, msg.content, msg.origin_note, null, msg.owner_verified === 1)
