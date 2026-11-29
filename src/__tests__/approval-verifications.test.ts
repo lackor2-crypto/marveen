@@ -11,6 +11,8 @@ const runningAgents = new Set<string>()
 // is service-managed and only ever CHECKED here, never started.
 const liveTmuxSessions = new Set<string>()
 const startAgentProcessMock = vi.fn((name: string) => { runningAgents.add(name); return { ok: true, pid: 1 } })
+// #1008: who is live is decided elsewhere (live-only-dispatch-1008.test.ts); here everybody is.
+vi.mock('../web/agent-live-gate-runner.js', () => ({ agentNotLiveReason: () => null }))
 vi.mock('../web/agent-process.js', () => ({
   isAgentRunning: (name: string) => runningAgents.has(name),
   startAgentProcess: (name: string) => startAgentProcessMock(name),

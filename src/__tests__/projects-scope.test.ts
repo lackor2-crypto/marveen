@@ -12,7 +12,7 @@
 //     a fajl elejen allo jeloles;
 //   - a projektbol inditott keres a fo agensnek megy, a pontos jelolesi
 //     utasitassal.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +27,12 @@ import { saveMemory, createApproval, createKanbanCard, createAgentMessage } from
 import { MAIN_AGENT_ID, ALLOWED_CHAT_ID } from '../config.js'
 import { classifyAgentMessage, wrapAgentMessageForDelivery } from '../web/agent-message-wrap.js'
 import type { RouteContext } from '../web/routes/types.js'
+
+// #1008: a request is only queued to an available agent -- here the main one is.
+vi.mock('../web/agent-availability-watch.js', async (orig) => ({
+  ...(await orig<typeof import('../web/agent-availability-watch.js')>()),
+  currentAvailability: () => [{ agent: MAIN_AGENT_ID, available: true }],
+}))
 
 function mustProject(input: Parameters<typeof createProject>[0]) {
   const r = createProject(input)
@@ -297,11 +303,11 @@ describe('projektbol inditott keres a fo agensnek', () => {
 })
 
 describe('a keres azt kapja, aki elerheto (nem a fo agenset keresi)', () => {
-  it('pickRequestAgent: fo agens csak ha elerheto; masik elerhetot valaszt; senki -> fo agens', () => {
+  it('pickRequestAgent: fo agens csak ha elerheto; masik elerhetot valaszt; senki elerheto -> senki (#1008)', () => {
     const A = (agent: string, available: boolean) => ({ agent, available })
     expect(pickRequestAgent([A('x', true), A(MAIN_AGENT_ID, true)], MAIN_AGENT_ID)).toBe(MAIN_AGENT_ID)
     expect(pickRequestAgent([A(MAIN_AGENT_ID, false), A('x', false), A('y', true)], MAIN_AGENT_ID)).toBe('y')
-    expect(pickRequestAgent([A(MAIN_AGENT_ID, false), A('x', false)], MAIN_AGENT_ID)).toBe(MAIN_AGENT_ID)
+    expect(pickRequestAgent([A(MAIN_AGENT_ID, false), A('x', false)], MAIN_AGENT_ID)).toBeNull()
     expect(pickRequestAgent([], MAIN_AGENT_ID)).toBe(MAIN_AGENT_ID)
   })
 })

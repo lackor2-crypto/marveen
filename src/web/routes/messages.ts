@@ -17,11 +17,10 @@ import { sanitizeAgentIdent } from '../../prompt-safety.js'
 const RESERVED_SENDERS = new Set([COORDINATOR_AGENT_ID, OWNER_DASHBOARD_SENDER])
 import { isKnownAgent } from '../agent-config.js'
 import { OWNER_NAME, currentOwnerName } from '../../config.js'
-import { readBody, json, jsonMaybeGzip } from '../http-helpers.js'
-import { MESSAGE_ABANDON_WINDOW_MS } from '../message-abandon.js'
+import { readBody, json, jsonMaybeGzip, reqLang } from '../http-helpers.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
-import { recipientAvailability } from '../../context-broker.js'
-import { listBrokerCandidates } from '../context-broker-store.js'
+import { notLiveText } from '../../agent-live-gate.js'
+import { decideLiveRecipient } from '../agent-live-gate-runner.js'
 import { checkCardWork, cardWorkNotice, claimCardWork, resolveCardRefs, type CardWorkNotice } from '../card-work-guard.js'
 import { parseQualifiedId, formatQualifiedId } from '../federation/address.js'
 import { getFederationConfig } from '../federation/config.js'
@@ -196,29 +195,24 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
       // A NULLA ket dolgot jelenthet: ez az ag mondja ki, hogy nem lattunk oda.
       warning = cardWorkNotice('cb.warn.card_uncheckable', { detail: verdict.detail })
     }
-    // Kartya #451 -- atadas elott elerhetoseg. Az uzenetet itt sem utasitjuk el,
-    // de a kuldo NEM maradhat abban a hitben, hogy valaki feldolgozza: kimerult
-    // vagy leallt cimzettnel a figyelmeztetes megnevezi a szabad tartalekot.
-    // Fail-open: ha a meres elhal, az uzenet megy, figyelmeztetes nelkul.
-    // #1973 (upstream, rebuilt): a message to a STOPPED local agent is QUEUED, not
-    // lost -- the row stays pending and the router delivers it as soon as the
-    // target's session appears, and abandons it only after MESSAGE_ABANDON_WINDOW_MS
-    // of continuous absence. The sender is told so (queued + abandonAt), so it does
-    // not re-send a duplicate while the id is pending. abandonAt is an estimate:
-    // the router counts the target's continuous absence as it observes it.
-    let stoppedTarget = false
-    if (!storedTo.includes('/') && sanitizeAgentIdent(from) !== sanitizeAgentIdent(storedTo) && isKnownAgent(sanitizeAgentIdent(storedTo))) {
-      try {
-        const av = recipientAvailability(storedTo, listBrokerCandidates().filter((c) => c.agent !== sanitizeAgentIdent(from)))
-        if (!av.ok) {
-          const alt = cardWorkNotice('msg.warn.alt_self', {}).message
-          stoppedTarget = av.reason === 'stopped'
-          warning = cardWorkNotice(av.reason === 'quota' ? 'msg.warn.recipient_quota' : 'msg.warn.recipient_stopped', { to: storedTo, alt, mins: String(Math.round(MESSAGE_ABANDON_WINDOW_MS / 60000)) })
-          logger.warn({ from: from.trim(), to: storedTo, reason: av.reason, standIn: av.standIn }, 'Agent message to an unavailable recipient')
-        }
-      } catch (err) {
-        logger.warn({ err }, 'Recipient availability check failed; message accepted without a warning')
+    // #1008: work goes only to a live agent. A signed-out, stopped or
+    // out-of-quota recipient (the main agent too) gets nothing queued: a live
+    // agent takes the message at once and the sender is told who. With nobody
+    // else live, the sender is told that instead of being left to wait.
+    const sender = sanitizeAgentIdent(from)
+    const live = decideLiveRecipient(from.trim(), storedTo)
+    if (live.action !== 'deliver') {
+      const lang = reqLang(req, url)
+      const why = notLiveText(live.reason, lang)
+      const self = live.action === 'redirect' && sanitizeAgentIdent(live.to) === sender
+      if (live.action === 'refuse' || self) {
+        const notice = cardWorkNotice(self ? 'msg.err.do_it_yourself' : 'msg.err.no_live_agent', { to: storedTo, why }, lang)
+        logger.warn({ from: from.trim(), to: storedTo, reason: live.reason }, 'Agent message refused: recipient not live')
+        json(res, { error: notice.message, errorKey: notice.key, message: notice.message }, 409)
+        return true
       }
+      warning = cardWorkNotice('msg.warn.redirected', { to: storedTo, why, standIn: live.to }, lang)
+      logger.warn({ from: from.trim(), to: storedTo, standIn: live.to, reason: live.reason }, 'Agent message redirected to a live agent')
     }
     // #1003: only a browser signed in by name and password speaks as the owner.
     // The shared dashboard token (every agent reads it) and device keys do not,
@@ -228,13 +222,10 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
     if (declared) {
       // A cimzett a munkavegzo: a kovetkezo kiadas O rajta akad fenn, nem a kuldon.
       const target = resolveCardRefs(declared)[0]
-      if (target) claimCardWork({ cardId: target.cardId, holder: storedTo, kind: 'message', ref: String(msg.id) })
+      if (target) claimCardWork({ cardId: target.cardId, holder: msg.to_agent, kind: 'message', ref: String(msg.id) })
     }
     logger.info({ id: msg.id, from: msg.from_agent, to: msg.to_agent, originNote: msg.origin_note, card: declared ?? null, warning: warning?.key }, 'Agent message created')
-    const queuedField = stoppedTarget
-      ? { targetRunning: false, queued: true, abandonAt: msg.created_at + Math.floor(MESSAGE_ABANDON_WINDOW_MS / 1000) }
-      : {}
-    json(res, warning ? { ...msg, ...queuedField, warning } : { ...msg, ...queuedField })
+    json(res, warning ? { ...msg, warning } : msg)
     return true
   }
 
@@ -318,11 +309,17 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
       if (done && done.from_agent !== done.to_agent && !done.content.startsWith('[Eredmény]')
         && !RESERVED_SENDERS.has(sanitizeAgentIdent(done.to_agent))) {
         const summary = result ? result.slice(0, 500) : '(nincs eredmény)'
-        createAgentMessage(
-          done.to_agent,
-          done.from_agent,
-          `[Eredmény] msg_id:${id} status:${newStatus}\n\n${summary}`,
-        )
+        // #1008: a delegator that is not live gets nothing queued; with nobody
+        // to take the report it stays on the original message's result.
+        try {
+          createAgentMessage(
+            done.to_agent,
+            done.from_agent,
+            `[Eredmény] msg_id:${id} status:${newStatus}\n\n${summary}`,
+          )
+        } catch (err) {
+          logger.warn({ err, id, delegator: done.from_agent }, 'Completion report not queued')
+        }
       }
       json(res, { ok: true }); return true
     }

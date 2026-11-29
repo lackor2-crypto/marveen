@@ -76,7 +76,7 @@ export async function cardNudgeTick(now: number = Date.now()): Promise<number> {
     let sent = 0
     for (const n of nudges) {
       try {
-        createAgentMessage('system', n.agent, cardNudgeMessage(n), 'card-nudge')
+        createAgentMessage('system', n.agent, cardNudgeMessage(n), 'card-nudge', null, false, { redirect: false })
         stored.sent[n.agent] = [...(stored.sent[n.agent] ?? []), now]
         sent++
         try { appendFileSync(LOG_PATH, `${new Date(now).toISOString()} ${n.agent} ${n.nth}. ${n.cards.map((c) => '#' + c.seq).join(',')}\n`) } catch { /* trace only */ }

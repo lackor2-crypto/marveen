@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   tasks: [] as unknown[],
 }))
 
+vi.mock('../web/agent-login-missing.js', () => ({ agentLoginMissing: () => false }))
 vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() } }))
 vi.mock('../web/atomic-write.js', () => ({ atomicWriteFileSync: vi.fn() }))
 vi.mock('../db.js', () => ({
@@ -114,11 +115,11 @@ describe('#702 retry on a quota-blocked agent', () => {
     expect(mocks.upd).toHaveBeenCalledWith(TASK.name, 'deadagent', expect.any(Number), 'quota-blocked')
   })
 
-  it('a young row waits before reassigning, still without injecting into the dead agent', async () => {
+  it('#1008: a young row moves at once too, never injecting into the dead agent', async () => {
     mocks.rows = [row({ attempt_count: 1 })]
     await tick()
-    expect(mocks.send).not.toHaveBeenCalled()
-    expect(mocks.upd).toHaveBeenCalledWith(TASK.name, 'deadagent', expect.any(Number), 'quota-blocked')
+    expect(mocks.del).toHaveBeenCalledWith(TASK.name, 'deadagent')
+    for (const c of mocks.send.mock.calls as unknown[][]) expect(String(c[0])).toContain('liveagent')
   })
 
   it("an 'all' task's row on the dead agent is held, not duplicated onto a working agent", async () => {

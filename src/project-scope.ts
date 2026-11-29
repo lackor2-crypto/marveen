@@ -152,16 +152,19 @@ export function isRequestKind(v: unknown): v is ProjectRequestKind {
 /**
  * Who carries out a project request. The owner never addresses a particular
  * agent: whoever is online right now does it. The main agent is preferred only
- * when it is itself available; when nobody is, the main agent still gets the
- * message (it is delivered the moment that agent wakes).
+ * when it is itself available. #1008: when every agent was measured and none is
+ * available the answer is null -- nothing is queued for later. An empty list
+ * means the fleet could not be measured; the main agent is named and the message
+ * gate judges it live.
  */
 export function pickRequestAgent(
   agents: ReadonlyArray<{ agent: string; available: boolean }>,
   mainAgentId: string,
-): string {
+): string | null {
+  if (!agents.length) return mainAgentId
   const up = agents.filter((a) => a.available)
   if (up.some((a) => a.agent === mainAgentId)) return mainAgentId
-  return up.length ? up[0].agent : mainAgentId
+  return up.length ? up[0].agent : null
 }
 
 export function projectRequestMessage(p: ProjectRow, kind: ProjectRequestKind, text: string, lang: 'hu' | 'en'): string {

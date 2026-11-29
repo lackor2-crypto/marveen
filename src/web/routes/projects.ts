@@ -63,6 +63,7 @@ import { classificationStatus, listCardSuggestions, startCardClassification, que
 import type { RouteContext } from './types.js'
 import { resolveCardLabels, applyCardLabels } from '../kanban-labels.js'
 import { createAgentMessage } from '../../db.js'
+import { NoLiveAgentError } from '../../agent-live-gate.js'
 import { suggestPlacement } from '../../project-file-placement.js'
 import { projectContents, parseMoveItems, moveItemsBetweenProjects, mergeProjectInto, deleteProjectWithContents } from '../../project-move.js'
 import { isVFolderKind, listVFolders, createVFolder, renameVFolder, deleteVFolder, assignVFolder, suggestVFolders, applyVFolderPlan, forgetProjectVFolders } from '../../project-vfolders.js'
@@ -141,6 +142,7 @@ const MESSAGES: Record<string, { hu: string; en: string }> = {
   create_failed: { hu: 'A projektet nem sikerült létrehozni (semmi nem maradt félkész). Próbáld újra.', en: 'The project could not be created (nothing was left half-done). Please try again.' },
   request_text_required: { hu: 'Írd le, miről szóljon.', en: 'Write down what it should be about.' },
   bad_request_kind: { hu: 'Ismeretlen kérés-fajta.', en: 'Unknown request kind.' },
+  no_live_agent: { hu: 'Nem adtam ki: most egyetlen ügynök sincs bejelentkezve, futva és kerettel. Semmit nem tettem sorba. Jelentkeztess be egy fiókot a Fiókok oldalon vagy indíts el egy ügynököt, majd küldd el újra.', en: 'Not sent: no agent is signed in, running and within quota right now. Nothing was queued. Sign an account in on the Accounts page or start an agent, then send it again.' },
   debate_missing: { hu: 'Ez a vitáztatás nem található.', en: 'This debate was not found.' },
   research_missing: { hu: 'Ez a kutatás nem található.', en: 'This research was not found.' },
   bad_kind: { hu: 'Ismeretlen fül (ötlet, vita vagy kutatás lehet).', en: 'Unknown tab (it can be idea, debate or research).' },
@@ -626,9 +628,17 @@ export async function tryHandleProjects(ctx: RouteContext): Promise<boolean> {
     let avail: Array<{ agent: string; available: boolean }> = []
     try { avail = currentAvailability() } catch { /* fail-open: fall back to the main agent */ }
     const target = pickRequestAgent(avail, MAIN_AGENT_ID)
-    const msg = createAgentMessage(OWNER_DASHBOARD_SENDER, target, projectRequestMessage(project, body.kind, text, lang))
-    logger.info({ id, kind: body.kind, messageId: msg.id, agent: target }, '[projects] keres az elerheto agensnek a projektbol')
-    json(res, { ok: true, messageId: msg.id, agent: target })
+    // #1008: nobody live = nothing queued, and the owner is told.
+    if (!target) return fail(res, 409, 'no_live_agent', lang)
+    let msg
+    try {
+      msg = createAgentMessage(OWNER_DASHBOARD_SENDER, target, projectRequestMessage(project, body.kind, text, lang))
+    } catch (err) {
+      if (err instanceof NoLiveAgentError) return fail(res, 409, 'no_live_agent', lang)
+      throw err
+    }
+    logger.info({ id, kind: body.kind, messageId: msg.id, agent: msg.to_agent }, '[projects] keres az elerheto agensnek a projektbol')
+    json(res, { ok: true, messageId: msg.id, agent: msg.to_agent })
     return true
   }
 

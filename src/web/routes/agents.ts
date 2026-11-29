@@ -1351,7 +1351,9 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     try {
       const runningAgents = withoutMainAgent(listAgentNames()).filter(a => a !== name && isAgentRunning(a))
       for (const target of [MAIN_AGENT_ID, ...runningAgents]) {
-        createAgentMessage('system', target, `Uj csapattag erkezett: ${name}. Leirasa: ${description}. Udv neki ha legkozelebb beszeltek!`)
+        // #1008: a greeting goes to those who can read it now; one that cannot is skipped.
+        try { createAgentMessage('system', target, `Uj csapattag erkezett: ${name}. Leirasa: ${description}. Udv neki ha legkozelebb beszeltek!`, null, null, false, { redirect: false }) }
+        catch (err) { logger.warn({ err, name, target }, 'New-member greeting not queued') }
       }
     } catch (err) {
       logger.warn({ err, name }, 'Agent created, but the team notification failed')

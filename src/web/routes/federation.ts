@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROJECT_ROOT, MAIN_AGENT_ID, BOT_NAME } from '../../config.js'
 import { createAgentMessage, failPendingFederatedMessages } from '../../db.js'
+import { NoLiveAgentError } from '../../agent-live-gate.js'
 import { logger } from '../../logger.js'
 import { readBody, json, RequestBodyTooLargeError } from '../http-helpers.js'
 import { isKnownAgent, readAgentDisplayName, readAgentModel } from '../agent-config.js'
@@ -349,7 +350,15 @@ export async function tryHandleFederation(ctx: RouteContext): Promise<boolean> {
     // Content is stored VERBATIM: normalizeKanbanRefs must not run here -- it
     // would rewrite the PEER's #hex card refs against the LOCAL board
     // (content corruption + a card-id oracle for the peer).
-    const msg = createAgentMessage(verdict.from, verdict.to, verdict.content)
+    let msg
+    try {
+      msg = createAgentMessage(verdict.from, verdict.to, verdict.content)
+    } catch (err) {
+      // #1008: nobody here can work -- the peer is told, nothing is queued.
+      if (!(err instanceof NoLiveAgentError)) throw err
+      json(res, { error: err.message }, 503)
+      return true
+    }
     if (callerPeerId !== null && verdict.ref !== null) rememberRef(`${callerPeerId}:${verdict.ref}`, msg.id)
     logger.info({ fedIn: true, callerPeer: callerPeerId, id: msg.id, from: verdict.from, to: verdict.to, ref: verdict.ref }, 'federation inbox: message accepted')
     json(res, { id: msg.id, ref: verdict.ref }, 202)

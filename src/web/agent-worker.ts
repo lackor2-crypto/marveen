@@ -1,5 +1,8 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { yearKeyShellExport } from './claude-year-key.js'
+import { agentLoginMissing } from './agent-login-missing.js'
+import { listAgentNames } from './agent-config.js'
+import { agentSpawnConfigDir } from './agent-process.js'
+import { yearKeyShellExport, activeYearKeyFile } from './claude-year-key.js'
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync, appendFileSync, readdirSync, lstatSync, symlinkSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir, userInfo } from 'node:os'
@@ -542,6 +545,19 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise(r => setTimeout(r, ms))
 }
 
+/** The account whose one-year key the worker uses: the default one (null), or,
+ *  when that is signed out, the first signed-in agent that has a key on. */
+function workerAccountDir(): string | null {
+  if (!agentLoginMissing(MAIN_AGENT_ID)) return null
+  for (const agent of listAgentNames()) {
+    if (agentLoginMissing(agent)) continue
+    const spawn = agentSpawnConfigDir(agent)
+    if (!spawn.useFleetToken && activeYearKeyFile(spawn.configDir)) return spawn.configDir
+  }
+  logger.warn('agent-worker: the default account is signed out and no other account has a one-year key on')
+  return null
+}
+
 /**
  * Launch one interactive worker session if it is not already up. Subscription
  * login via the isolated CLAUDE_CONFIG_DIR; no --channels, bypassPermissions so
@@ -573,7 +589,8 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
   const launch =
     (hasFleetOauthToken() ? `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${shArg(FLEET_OAUTH_TOKEN_PATH)})"; ` : '') +
     // #1004: the worker runs on its own isolated dir, i.e. on the default account.
-    yearKeyShellExport(null) +
+    // #1008: unless that one is signed out -- then a live account's key runs it.
+    yearKeyShellExport(workerAccountDir()) +
     `export CLAUDE_CONFIG_DIR=${shArg(ctx.configDir)}; ` +
     `cd ${shArg(ctx.home)} && ` +
     `${shArg(claudeLaunchBin)} --dangerously-skip-permissions --model ${shArg(WORKER_MODEL)}`
