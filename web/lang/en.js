@@ -5392,7 +5392,7 @@ window._i18n.en = {
   // --- Skills ---
   'cb.skills.title': 'Skills',
   'cb.skills.subtitle': 'Skills are written into the project\'s own .claude/skills folder — where the Claude Code that runs the task reads them from.',
-  'cb.skills.project_label': 'Project',
+  'cb.skills.project_label': 'Project:',
   'cb.skills.new': 'New skill',
   'cb.skills.name_label': 'Name',
   'cb.skills.name_hint': 'Letters, digits, hyphen, dot and underscore only.',

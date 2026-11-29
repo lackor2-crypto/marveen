@@ -5466,7 +5466,7 @@ window._i18n.hu = {
   // --- Skillek ---
   'cb.skills.title': 'Skillek',
   'cb.skills.subtitle': 'A skillek a projekt saját .claude/skills mappájába kerülnek — oda, ahonnan a feladatot végrehajtó Claude Code is olvassa őket.',
-  'cb.skills.project_label': 'Projekt',
+  'cb.skills.project_label': 'Projekt:',
   'cb.skills.new': 'Új skill',
   'cb.skills.name_label': 'Név',
   'cb.skills.name_hint': 'Csak betű, szám, kötőjel, pont és aláhúzás.',
