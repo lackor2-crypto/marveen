@@ -30,8 +30,10 @@ function sliceShellFn(src: string, name: string): string {
   return src.slice(start, end + 2)
 }
 
-const FUNCS = ['render_seed_template', 'seed_copy_is_untouched', 'refresh_untouched_seeds', 'run_seed_refresh']
-  .map((n) => sliceShellFn(UPDATE, n))
+const LIB = readFileSync(join(ROOT, 'scripts', 'seed-refresh.sh'), 'utf-8')
+
+const FUNCS = ['render_seed_template', 'seed_render_ready', 'seed_copy_is_untouched', 'refresh_untouched_seeds', 'run_seed_refresh']
+  .map((n) => sliceShellFn(LIB, n))
   .join('\n')
 
 function git(dir: string, args: string[]): void {
@@ -225,7 +227,7 @@ describe('the refresh runs where it can reach an already-current machine', () =>
   })
 
   it('does not touch CLAUDE.md -- that refresh stays behind its own flag', () => {
-    const fn = sliceShellFn(UPDATE, 'run_seed_refresh') + sliceShellFn(UPDATE, 'refresh_untouched_seeds')
+    const fn = sliceShellFn(LIB, 'run_seed_refresh') + sliceShellFn(LIB, 'refresh_untouched_seeds')
     expect(fn).not.toMatch(/CLAUDE\.md/)
     expect(UPDATE).toMatch(/REGEN_CLAUDEMD/)   // the flag still exists, unchanged
   })
@@ -314,5 +316,83 @@ describe('top-level scheduled-tasks/ refresh (SEEDREFRESH826)', () => {
     // The pre-fix run_seed_refresh listed only seed-skills + seed-scheduled-tasks;
     // this pins that the fix is the source line, not an accident of the fixture.
     expect(FUNCS).toContain('refresh_untouched_seeds "scheduled-tasks"')
+  })
+})
+
+// #1021: the deploy never refreshed shipped skills, and a skill that names the
+// owner was compared verbatim, so its rendered copy counted as "edited" forever.
+describe('the deploy refreshes untouched shipped skills (#1021)', () => {
+  function makeSkillFixture() {
+    const f = makeFixture()
+    const dir = join(f.install, 'seed-skills', 'named')
+    mkdirSync(join(dir, 'scripts'), { recursive: true })
+    mkdirSync(join(f.install, 'scripts'), { recursive: true })
+    writeFileSync(join(f.install, 'scripts', 'seed-refresh.sh'), readFileSync(join(ROOT, 'scripts', 'seed-refresh.sh')))
+    for (const v of ['v1', 'v2']) {
+      writeFileSync(join(dir, 'SKILL.md'), `${v}: ask {{OWNER_NAME}} first\n`)
+      writeFileSync(join(dir, 'scripts', 'run.py'), `# ${v}\n`)
+      git(f.install, ['add', 'seed-skills/named'])
+      git(f.install, ['commit', '-q', '-m', `named ${v}`])
+    }
+    const live = join(f.home, '.claude', 'skills', 'named')
+    mkdirSync(join(live, 'scripts'), { recursive: true })
+    const task = join(f.home, '.claude', 'scheduled-tasks', 'demo-task')
+    mkdirSync(task, { recursive: true })
+    writeFileSync(join(task, 'SKILL.md'), 'task v1 marveen\n')
+    return { ...f, live, task: join(task, 'SKILL.md') }
+  }
+
+  function runAsDeploy(install: string, home: string): string {
+    return execFileSync('bash', [join(install, 'scripts', 'seed-refresh.sh'), 'skills'], {
+      encoding: 'utf-8',
+      env: { PATH: process.env.PATH ?? '', HOME: home },
+    })
+  }
+
+  it('refreshes a rendered, never-edited copy and a nested file, and names them', () => {
+    const f = makeSkillFixture()
+    try {
+      writeFileSync(join(f.live, 'SKILL.md'), 'v1: ask Szabolcs first\n')
+      writeFileSync(join(f.live, 'scripts', 'run.py'), '# v1\n')
+      const out = runAsDeploy(f.install, f.home)
+      expect(readFileSync(join(f.live, 'SKILL.md'), 'utf-8')).toBe('v2: ask Szabolcs first\n')
+      expect(readFileSync(join(f.live, 'scripts', 'run.py'), 'utf-8')).toBe('# v2\n')
+      expect(out).toContain('named/SKILL.md')
+      expect(out).toMatch(/frissitve: 2/)
+    } finally {
+      rmSync(f.base, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves an edited rendered copy alone, and leaves scheduled tasks to update.sh', () => {
+    const f = makeSkillFixture()
+    try {
+      const edited = 'v1: ask Szabolcs first\nmy own line\n'
+      writeFileSync(join(f.live, 'SKILL.md'), edited)
+      runAsDeploy(f.install, f.home)
+      expect(readFileSync(join(f.live, 'SKILL.md'), 'utf-8')).toBe(edited)
+      expect(readFileSync(f.task, 'utf-8')).toBe('task v1 marveen\n')
+    } finally {
+      rmSync(f.base, { recursive: true, force: true })
+    }
+  })
+
+  it('never renders with a missing owner name', () => {
+    const f = makeSkillFixture()
+    try {
+      writeFileSync(join(f.install, '.env'), 'MAIN_AGENT_ID=marveen\n')
+      writeFileSync(join(f.live, 'SKILL.md'), 'v1: ask {{OWNER_NAME}} first\n')
+      runAsDeploy(f.install, f.home)
+      expect(readFileSync(join(f.live, 'SKILL.md'), 'utf-8')).toBe('v1: ask {{OWNER_NAME}} first\n')
+    } finally {
+      rmSync(f.base, { recursive: true, force: true })
+    }
+  })
+
+  it('deploy-live.sh calls it for skills with the deployed commit, before the restart', () => {
+    const deploy = readFileSync(join(ROOT, 'scripts', 'deploy-live.sh'), 'utf-8')
+    const call = deploy.indexOf('SEED_REFRESH_REF="$TARGET" bash "$ROOT/scripts/seed-refresh.sh" skills')
+    expect(call).toBeGreaterThan(0)
+    expect(call).toBeLessThan(deploy.indexOf('# --- 6. Restart through systemd'))
   })
 })
