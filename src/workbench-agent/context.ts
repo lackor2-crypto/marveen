@@ -230,8 +230,8 @@ export async function buildContext(
     add('item_context', cf && split
       ? `Context file of this work item (${cf.rel})${split.rest.length > 4000 ? ', first 4000 characters' : ''}:\n${split.rest.slice(0, 4000)}`
       : 'Context file of this work item: there is none yet. Make it with context.append as soon as you learn something about the task.')
-    if (split && split.extraction) {
-      add('item_uploads', `Read-out content of the files uploaded to this work item (automatic OCR / text read; trust it as what the files say, and USE it: if a file contradicts what the owner said, point it out). A file marked as not readable you must read yourself and then write what it says into the context file with context.append.${split.extraction.length > 14000 ? ' (first 14000 characters; read the rest from the context file with file.read, offset)' : ''}\n${split.extraction.slice(0, 14000)}`)
+    if (cf && split && split.extraction) {
+      add('item_uploads', `Read-out content of the files uploaded to this work item (automatic OCR / text read; trust it as what the files say, and USE it: if a file contradicts what the owner said, point it out). A file marked as not readable you must read yourself and then write what it says into the context file with context.append. This block is often cut off (long transcripts): before you say what a file or recording contains as a whole, read the whole context file with file.read with path "${cf.rel}" and follow nextOffset to its end.\n${split.extraction.slice(0, 14000)}`)
     }
   }
 

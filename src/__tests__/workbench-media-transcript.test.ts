@@ -14,6 +14,8 @@ import { _setSpeechDeps, _transcriptsIdle, queueTranscript, type SpeechResult } 
 import { transcriptText } from '../workbench-media-recognise.js'
 import { backgroundThreads } from '../workbench-video-autosub.js'
 import { setLiveTranscript } from '../workbench-media-state.js'
+import { buildContext } from '../workbench-agent/context.js'
+import { executeTool } from '../workbench-agent/execute.js'
 
 describe('#986 audio and video are transcribed into the context of the work item', () => {
   let depot = ''
@@ -108,6 +110,41 @@ describe('#986 audio and video are transcribed into the context of the work item
     expect(cf).toContain('[2799] Anyu')
     // The human part keeps its own size rule.
     expect(appendItemContext(item, project, 'info', 'x'.repeat(130_000))).toEqual({ ok: false, code: 'too_big' })
+  })
+
+  it('the assistant can read a long transcript to its end, with the path its context shows', async () => {
+    const long = Array.from({ length: 900 }, (_, i) => `[${i}] Anyu ma reggel nem ismerte fel a lakást.`).join('\n') + '\nVEGE-A-FELVETELNEK'
+    recogniser(() => ({ ok: true, text: long }))
+    const { item, project } = newItem()
+    mkdirSync(join(depot, 'Család'), { recursive: true })
+    file('Család/egy-oras.m4a')
+    registerAsset(item.id, 'Család/egy-oras.m4a', 'egy-oras.m4a', 'sha-7', 10, null)
+    await readItemMaterials(item, project)
+    await _transcriptsIdle()
+    const seen = (await buildContext(project, item, 'hu')).contextText
+    // Only the beginning fits the context, so it has to say how the rest is read.
+    expect(seen).not.toContain('VEGE-A-FELVETELNEK')
+    const shown = /^context file: (.+\.md)$/m.exec(seen)![1]!
+    expect(seen).toContain(`file.read with path "${shown}"`)
+    const ctx = { projectId: project.id, workItemId: item.id, lang: 'hu' as const }
+    let all = ''
+    let offset: number | null = 0
+    for (let n = 0; offset !== null && n < 20; n++) {
+      const r = executeTool('file.read', { path: shown, offset }, ctx)
+      if (!r.ok) throw new Error(`${r.code}: ${r.detail}`)
+      const page = r.data as { text: string; nextOffset: number | null }
+      all += page.text
+      offset = page.nextOffset
+    }
+    expect(all).toContain('VEGE-A-FELVETELNEK')
+    // The path inside the project folder keeps working; the longer form opens nothing outside that folder.
+    expect(executeTool('file.read', { path: shown.replace('Projektek/Iroda/', '') }, ctx).ok).toBe(true)
+    writeFileSync(join(depot, 'Család', 'titok.txt'), 'titok')
+    for (const path of ['Család/titok.txt', 'Projektek/Iroda/../../Család/titok.txt']) {
+      expect(executeTool('file.read', { path }, ctx).ok, path).toBe(false)
+    }
+    // Writing tools keep their own rule: the project-folder path only.
+    expect(executeTool('file.delete', { path: shown }, ctx).ok).toBe(false)
   })
 
   it('a material added to an older item is read at the next light pass, not an hour later', async () => {

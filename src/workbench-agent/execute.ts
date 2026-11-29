@@ -14,7 +14,7 @@
  */
 import { appendItemContext, rewriteItemContext, isContextSection, markPlainItem, setSendDetails } from '../workbench-item-context.js'
 import { resolveLifePath } from '../life-explorer.js'
-import { closeSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { getTool } from './tools.js'
 import { dirname, join, sep } from 'node:path'
 import { getProject, type ProjectRow } from '../projects.js'
@@ -180,7 +180,15 @@ type FileRef =
  */
 function readableFileRef(project: ProjectRow, raw: unknown): FileRef {
   const path = asString(raw)
-  if (!isLinkedDocPath(path)) return projectFileRef(project, raw)
+  if (!isLinkedDocPath(path)) {
+    const ref = projectFileRef(project, raw)
+    // #986: the context (and the context tools) name the context file by its Life-tree path, which begins with the
+    // project folder. Reading takes that form too, or a long transcript could not be read to its end. The shorter
+    // form goes through the same checks, so nothing outside the project folder opens.
+    const folder = String(project.folder_path || '').replace(/\/+$/, '')
+    if (!folder || !path.startsWith(`${folder}/`) || (ref.ok && existsSync(ref.abs))) return ref
+    return projectFileRef(project, path.slice(folder.length + 1))
+  }
   if (!aiMayReadLinked(project.id, path)) {
     return { ok: false, code: 'not_selected', detail: 'this document is not among the ones the owner selected for the AI in this project (Documents panel); ask the owner to select it there' }
   }

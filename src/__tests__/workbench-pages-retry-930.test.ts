@@ -21,7 +21,7 @@ function harness(replies: Reply[]) {
   const body = js.slice(from, to) + '\nreturn { dpPagesLoad: dpPagesLoad, dpPagesSoon: dpPagesSoon }'
   const mk = new Function('WB', 'api', 't', 'window', 'dpPagesOn', 'archived', 'dpPagesRoot', 'dpPagesButtonState', 'dpPagesPaint', 'twPagesAfterRender', 'dpPagesHash', 'setTimeout', 'clearTimeout', body)
   const api = (_m: string, url: string) => { calls.push(url); return Promise.resolve(replies.shift() ?? { ok: true, data: { hash: 'h1', marks: [], pages: 1 } }) }
-  const f = mk(WB, api, (k: string) => k, { showToast: (m: string) => toasts.push(m) }, () => true, () => false, () => ({}), () => {}, () => {}, () => {}, () => 'h1', (fn: () => void) => { timers.push(fn); return timers.length }, () => {})
+  const f = mk(WB, api, (k: string) => k, { showToast: (m: string) => toasts.push(m) }, () => true, () => false, () => ({}), () => {}, () => {}, () => {}, () => (WB.detail && WB.detail.outline && WB.detail.outline.content_hash) || '', (fn: () => void) => { timers.push(fn); return timers.length }, () => {})
   return { WB, f, timers, toasts, calls }
 }
 const flush = () => new Promise((r) => setTimeout(r, 0))
@@ -54,5 +54,22 @@ describe('a failed page measurement is measured again by itself (#930)', () => {
     while (h.timers.length && guard++ < 20) { h.timers.pop()!(); await flush() }
     expect(h.toasts.length).toBe(1)
     expect(h.calls.length).toBe(5) // the first ask + 4 tries
+  })
+
+  // Found in the #986 click-through: opening a new, still empty document showed "no outline yet, nothing to make a PDF from".
+  it('a document with no outline yet is not measured and nothing is said; it is measured once there is text', async () => {
+    const h = harness([])
+    for (const detail of [{ outline: null }, { outline: { sections: [] } }]) {
+      h.WB.detail = detail
+      h.f.dpPagesLoad()
+      await flush()
+    }
+    expect(h.calls).toEqual([])
+    expect(h.toasts).toEqual([])
+    expect(h.timers.length).toBe(0)
+    h.WB.detail = { outline: { content_hash: 'h1' } }
+    h.f.dpPagesLoad()
+    await flush()
+    expect(h.calls.length).toBe(1)
   })
 })
