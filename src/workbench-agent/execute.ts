@@ -27,7 +27,7 @@ import { fileKind } from '../file-kind.js'
 import { convertOfficeToPdf, isOfficeConvertible } from '../office-convert.js'
 import { ensureWorkItemFolder, listWorkItemAssetsSynced, listSharedFiles, linkSharedAsset } from '../workbench-assets.js'
 import {
-  createWorkItem, getWorkItem, listWorkItems, listWorkItemVersions, isWorkItemStatus,
+  convertWorkItemToDocument, createWorkItem, getWorkItem, listWorkItems, listWorkItemVersions, isWorkItemStatus,
   listWorkItemParts, addWorkItemPart, type WorkItemRow,
   createWorkItemVersion, restoreWorkItemVersion, listWorkItemVersionsView,
 } from '../workbench.js'
@@ -754,6 +754,18 @@ export function executeTool(name: string, input: Record<string, unknown>, ctx: T
         return { ok: false, code: r.code, detail: r.code === 'template_not_found' ? `no such template; use one of: ${known}` : `the work item was not created: ${r.detail ?? r.code}` }
       }
       return { ok: true, data: { item: r.item, version: r.version, parts: r.parts.map((p) => ({ id: p.id, text: p.text })), ...(r.canvas === undefined ? {} : { canvas: r.canvas }) } }
+    }
+
+    case 'workItem.toDocument': {
+      const id = asString(input.id) || ctx.workItemId || ''
+      if (!id) return { ok: false, code: 'bad_input', detail: 'id is required' }
+      const item = getWorkItem(id)
+      if (!item || item.project_id !== project.id) {
+        return { ok: false, code: 'not_found', detail: 'no work item with this id in this project' }
+      }
+      const r = convertWorkItemToDocument(item.id)
+      if (!r.ok) return { ok: false, code: r.code, detail: r.code === 'convert_item_done' ? 'the item is finalized; the owner has to reopen it first' : 'only a mixed or note item without its own file can become a document' }
+      return { ok: true, data: { item: r.item } }
     }
 
     case 'workItem.update': {

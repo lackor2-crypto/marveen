@@ -56,7 +56,7 @@ import { sharedListing } from '../work-folders-cache.js'
 import { requestShare, revokeShare, listProjectShares, settleShareApprovals, getShare } from '../../workbench-share.js'
 import { getProject, registerSentItemsSource } from '../../projects.js'
 import {
-  ensureWorkbenchTables, createWorkItem, getWorkItem, getWorkItemVersion, listWorkItems, setWorkItemPinned, setWorkItemInternal, listDeletedWorkItems, setWorkItemDeleted, setWorkItemTypePresentation, purgeWorkItem,
+  ensureWorkbenchTables, createWorkItem, getWorkItem, getWorkItemVersion, listWorkItems, setWorkItemPinned, setWorkItemInternal, convertWorkItemToDocument, listDeletedWorkItems, setWorkItemDeleted, setWorkItemTypePresentation, purgeWorkItem,
   listWorkItemParts, addWorkItemPart, updateWorkItemPart, moveWorkItemPart, removeWorkItemPart,
   createWorkItemVersion, setWorkItemVersionMeta, restoreWorkItemVersion, deleteWorkItemVersion, listWorkItemVersionsView,
   WORK_ITEM_TYPES, WORK_ITEM_STATUSES, WORK_ITEM_PART_KINDS, TITLE_MAX, PART_TEXT_MAX, PART_CAPTION_MAX,
@@ -835,6 +835,14 @@ const MESSAGES: Record<string, { hu: string; en: string }> = {
   folder_gone: {
     hu: 'A kiválasztott mappa már nincs meg (átnevezték vagy törölték). Válassz újra mappát.',
     en: 'The chosen folder is gone (renamed or deleted). Choose a folder again.',
+  },
+  todoc_unsupported: {
+    hu: 'Ezt a munkadarabot nem lehet dokumentummá alakítani: csak olyan vegyes vagy jegyzet típusú alakítható át, amelynek nincs saját fájlja.',
+    en: 'This work item cannot be turned into a document: only a mixed or note item without a file of its own can be converted.',
+  },
+  todoc_item_done: {
+    hu: 'Ez a munkadarab le van zárva. Nyisd meg újra, és utána alakítsd dokumentummá.',
+    en: 'This work item is finalized. Reopen it first, then turn it into a document.',
   },
   pin_bad_value: {
     hu: 'Nem derült ki, hogy kitűzni vagy eltávolítani kell-e a csillagot. Frissítsd az oldalt, és kattints újra a csillagra.',
@@ -5238,6 +5246,19 @@ export async function tryHandleWorkbench(ctx: RouteContext): Promise<boolean> {
     const updated = setWorkItemInternal(item.id, body['internal'])
     if (!updated) return fail(res, 404, 'not_found', lang)
     json(res, { item: updated, items: listWorkItems(item.project_id) })
+    return true
+  }
+
+  // A mixed or note item becomes a document, only when the owner asks for it.
+  if (segs.length === 2 && segs[1] === 'to-document' && method === 'POST') {
+    const owner = getProject(item.project_id)
+    if (owner && owner.archived_at != null) return fail(res, 409, 'project_archived', lang)
+    const r = convertWorkItemToDocument(item.id)
+    if (!r.ok) {
+      if (r.code === 'item_not_found') return fail(res, 404, 'not_found', lang)
+      return fail(res, 409, r.code === 'convert_unsupported' ? 'todoc_unsupported' : 'todoc_item_done', lang)
+    }
+    json(res, { item: r.item, items: listWorkItems(r.item.project_id) })
     return true
   }
 

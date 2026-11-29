@@ -23,6 +23,7 @@
  * oket -- kulon migracios lepes nem kell.
  */
 import { withChatKeys } from './workbench-chat-case.js'
+import { addBlock, addSection, hasDocModel, imageBlockPathOk, BLOCK_TEXT_MAX, SECTION_TITLE_MAX } from './workbench-docmodel.js'
 import { randomUUID } from 'node:crypto'
 import { basename as basenamePath } from 'node:path'
 import { getDb } from './db.js'
@@ -364,6 +365,47 @@ export function setWorkItemTypePresentation(id: string): WorkItemRow | undefined
   if (!item) return undefined
   if (item.type === 'document') getDb().prepare("UPDATE work_items SET type = 'presentation' WHERE id = ?").run(item.id)
   return getWorkItem(item.id)
+}
+
+export type ConvertToDocumentResult =
+  | { ok: true; item: WorkItemRow }
+  | { ok: false; code: 'item_not_found' | 'convert_item_done' | 'convert_unsupported' }
+
+/**
+ * A mixed or note item becomes a document, on the owner's request only. An item standing on its own file, or of any
+ * other type, is refused: the document page would hide what it holds. The parts stay; their texts and pictures are
+ * copied onto the page. An item whose page already has sections keeps them as they are.
+ */
+export function convertWorkItemToDocument(id: string): ConvertToDocumentResult {
+  const item = getWorkItem(id)
+  if (!item || item.deleted_at != null) return { ok: false, code: 'item_not_found' }
+  if (item.status === 'done') return { ok: false, code: 'convert_item_done' }
+  if ((item.type !== 'composite' && item.type !== 'note') || item.source_path) return { ok: false, code: 'convert_unsupported' }
+  const parts = listWorkItemParts(item.id)
+  const db = getDb()
+  const base = (db.prepare('SELECT folder_path AS f FROM projects WHERE id = ?').get(item.project_id) as { f: string | null } | undefined)?.f || ''
+  const hadPage = hasDocModel(item.id)
+  db.transaction(() => {
+    db.prepare("UPDATE work_items SET type = 'document', editor_type = ?, updated_at = ? WHERE id = ?")
+      .run(EDITOR_BY_TYPE.document, nowSec(), item.id)
+    if (hadPage) return
+    const made = addSection(item.id, item.title.slice(0, SECTION_TITLE_MAX))
+    if (!made.ok) throw new Error(made.detail)
+    const add = (kind: 'paragraph' | 'image', text: string): void => {
+      const r = addBlock(item.id, made.section.id, { kind, text, author: 'owner' })
+      if (!r.ok) throw new Error(r.detail)
+    }
+    for (const p of parts) {
+      if (p.kind === 'image') {
+        const path = [base, String(p.asset_path || '')].map((s) => s.replace(/^\/+|\/+$/g, '')).filter(Boolean).join('/')
+        if (imageBlockPathOk(path)) add('image', path)
+        if (p.caption?.trim()) add('paragraph', p.caption)
+      } else if (p.text?.trim()) {
+        for (let at = 0; at < p.text.length; at += BLOCK_TEXT_MAX) add('paragraph', p.text.slice(at, at + BLOCK_TEXT_MAX))
+      }
+    }
+  })()
+  return { ok: true, item: getWorkItem(item.id) as WorkItemRow }
 }
 
 /**
