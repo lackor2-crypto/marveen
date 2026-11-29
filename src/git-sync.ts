@@ -75,6 +75,8 @@ export interface SyncResult {
   state: 'updated' | 'current' | 'skipped' | 'offline' | 'error'
   /** Emberi mondat arrol, mi tortent -- ezt olvassa a felhasznalo. */
   message: string
+  /** The same sentence in English (#1017). Absent in runs stored before it. */
+  messageEn?: string
   /**
    * Melyik fiok ala tartozik a repo, vagy `''` ha nem allapithato meg.
    *
@@ -311,17 +313,18 @@ export async function syncRepo(abs: string): Promise<SyncResult> {
     // hibatlanul lejon. Ezert nem 'error', hanem 'offline' -- es a hivo fel
     // ilyenkor UJRAPROBALJA, nem pedig riaszt.
     if (halozatiHiba(fetched.err)) {
-      return { rel, account, state: 'offline', message: 'Most nincs hálózat a távoli tárolóhoz — újrapróbálom, amint van. ' + elsoSor }
+      return { rel, account, state: 'offline', message: 'Most nincs hálózat a távoli tárolóhoz — újrapróbálom, amint van. ' + elsoSor, messageEn: 'No network to the remote repository right now; I will retry once there is. ' + elsoSor }
     }
     return {
       rel, account, state: 'error',
       message: 'Nem sikerült elérni a távoli tárolót. ' + elsoSor,
+      messageEn: 'Could not reach the remote repository. ' + elsoSor,
     }
   }
 
   const up = await git(abs, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
   if (!up.ok || !up.out) {
-    return { rel, account, state: 'skipped', message: 'Nincs távoli ága, amihez igazodhatna — csak helyben létezik.' }
+    return { rel, account, state: 'skipped', message: 'Nincs távoli ága, amihez igazodhatna — csak helyben létezik.', messageEn: 'It has no remote branch to follow; it exists only locally.' }
   }
 
   // 2. Van-e barmi, amit elveszithetnenk?
@@ -348,26 +351,27 @@ export async function syncRepo(abs: string): Promise<SyncResult> {
   }
   // A visszaallitast KIMONDJUK: a felhasznalo lassa, hogy a szinkron hozzanyult.
   const eolNote = eolRestored ? ` (${eolRestored} fájl csak sorvégben tért el, és tartalomvesztés nélkül visszaállítottam.)` : ''
+  const eolNoteEn = eolRestored ? ` (${eolRestored} file(s) differed only in line endings and I restored them without losing content.)` : ''
   if (dirty) {
-    return { rel, account, state: 'skipped', message: `Commit és push hiánya miatt kimaradt (${dirty} helyben módosított fájl van itt — amíg nincs mentve, nem írom felül).` + eolNote }
+    return { rel, account, state: 'skipped', message: `Commit és push hiánya miatt kimaradt (${dirty} helyben módosított fájl van itt — amíg nincs mentve, nem írom felül).` + eolNote, messageEn: `Skipped, commit and push missing (${dirty} locally changed file(s) here; I do not overwrite them until they are saved).` + eolNoteEn }
   }
   const ahead = await git(abs, ['rev-list', '--count', '@{upstream}..HEAD'])
   const aheadN = Number(ahead.out) || 0
   if (aheadN) {
     // Egyseges "Commit es push hianya miatt kimaradt" mondat, mint a dirty
     // esetnel (#260, Boss): a felso osszefoglalo sor is ezt az okot mutatja.
-    return { rel, account, state: 'skipped', message: `Commit és push hiánya miatt kimaradt (${aheadN} még fel nem töltött commit van itt — előbb küldd fel (push), utána frissítek).` + eolNote }
+    return { rel, account, state: 'skipped', message: `Commit és push hiánya miatt kimaradt (${aheadN} még fel nem töltött commit van itt — előbb küldd fel (push), utána frissítek).` + eolNote, messageEn: `Skipped, commit and push missing (${aheadN} commit(s) not uploaded yet; push them first, then I update).` + eolNoteEn }
   }
   const behind = await git(abs, ['rev-list', '--count', 'HEAD..@{upstream}'])
   const behindN = Number(behind.out) || 0
-  if (!behindN) return { rel, account, state: 'current', message: 'Naprakész.' + eolNote }
+  if (!behindN) return { rel, account, state: 'current', message: 'Naprakész.' + eolNote, messageEn: 'Up to date.' + eolNoteEn }
 
   // 3. Csak ELORELEPES. Ha nem az, a `--ff-only` maga tagadja meg.
   const pulled = await git(abs, ['merge', '--ff-only', '@{upstream}'])
   if (!pulled.ok) {
-    return { rel, account, state: 'skipped', message: 'A helyi és a távoli ág szétvált — ezt kézzel kell rendezni, magamtól nem írom felül.' }
+    return { rel, account, state: 'skipped', message: 'A helyi és a távoli ág szétvált — ezt kézzel kell rendezni, magamtól nem írom felül.', messageEn: 'The local and remote branches have diverged; this has to be sorted out by hand, I do not overwrite it on my own.' }
   }
-  return { rel, account, state: 'updated', message: `Frissítve: ${behindN} új commit jött le.` + eolNote }
+  return { rel, account, state: 'updated', message: `Frissítve: ${behindN} új commit jött le.` + eolNote, messageEn: `Updated: ${behindN} new commit(s) came down.` + eolNoteEn }
 }
 
 /**

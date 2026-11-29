@@ -277,11 +277,12 @@ describe('a lista fiokonkent csoportosit, es a figyelmet kero sor all elol', () 
 
   // A renderer is TENYLEGESEN lefut: egy minimalis `document` stub adja a
   // befogado elemet, es a kapott HTML-t nezzuk meg.
-  function render(results: any[]) {
+  function render(results: any[], lang = 'hu') {
     const host = { innerHTML: '' }
-    const fn = new Function('t', 'escapeHtml', 'escapeAttr', 'document', `
+    const fn = new Function('t', 'escapeHtml', 'escapeAttr', 'document', 'window', `
       ${app.slice(app.indexOf('const GITREPOS_STATE_ORDER'), app.indexOf('function _gitreposStateLabel('))}
       ${extractFn(app, '_gitreposStateLabel')}
+      ${extractFn(app, '_gitreposMsg')}
       ${extractFn(app, '_gitreposRepoName')}
       ${extractFn(app, '_gitreposWhere')}
       const _gitreposBrowse = { root: '', rel: '', seq: 0 }
@@ -292,6 +293,7 @@ describe('a lista fiokonkent csoportosit, es a figyelmet kero sor all elol', () 
       (v: string) => String(v ?? ''),
       (v: string) => String(v ?? ''),
       { getElementById: (id: string) => (id === 'gitreposList' ? host : null) },
+      { _lang: lang },
     )
     fn({ last: { results } })
     return host.innerHTML
@@ -391,5 +393,21 @@ describe('a lista fiokonkent csoportosit, es a figyelmet kero sor all elol', () 
     // updated / skipped: az uzenet EXTRA infot ad, megjelenik
     expect(html).toContain('FRISSULT_UZENET')
     expect(html).toContain('KIHAGYAS_OKA')
+  })
+
+  // #1017 (Boss TG 8306/8312): "Updated" and "Up to date" side by side read as
+  // two different conditions, although both repos are current after the run.
+  it('a pulled repo wears the same "up to date" badge and keeps its message', () => {
+    const html = render([{ rel: 'a/pulled', account: 'a', state: 'updated', message: 'PULLED_MESSAGE' }])
+    expect(html).toContain('gitrepos-badge gitrepos-badge-current">«gitrepos.state.current»')
+    expect(html).toContain('PULLED_MESSAGE')
+  })
+
+  it('the line under the name follows the screen language, falling back for old runs', () => {
+    const row = { rel: 'a/x', account: 'a', state: 'skipped', message: 'MAGYAR_OK', messageEn: 'ENGLISH_REASON' }
+    expect(render([row], 'en')).toContain('ENGLISH_REASON')
+    expect(render([row], 'en')).not.toContain('MAGYAR_OK')
+    expect(render([row], 'hu')).toContain('MAGYAR_OK')
+    expect(render([{ ...row, messageEn: undefined }], 'en')).toContain('MAGYAR_OK')
   })
 })
