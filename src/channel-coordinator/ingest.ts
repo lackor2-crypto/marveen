@@ -14,11 +14,14 @@
 //                      resumes instead of replaying or skipping.
 // The handoff to Marveen reuses the existing agent_messages table + the proven
 // message-router (5s tick, tmux injection, wrapUntrusted) -- we just INSERT a
-// pending row from 'telegram-coordinator' to the main agent.
+// pending row from 'telegram-coordinator' to the main agent, or to the live
+// agent standing in for it (#1011).
 
 import Database from 'better-sqlite3'
 import { join } from 'node:path'
 import { STORE_DIR, DB_FILENAME, MAIN_AGENT_ID } from '../config.js'
+import { judgeAgentMessage } from '../db.js'
+import { NoLiveAgentError, redirectedContent } from '../agent-live-gate.js'
 
 export const COORDINATOR_AGENT_ID = 'telegram-coordinator'
 
@@ -171,11 +174,25 @@ export function insertIncomingEvent(
 // inbound message -- while still treating the message body as untrusted user
 // data. (External callers cannot forge this id via /api/messages: a 403 guard
 // rejects it; only this in-process direct DB insert is trusted.)
+//
+// #1011: this insert bypasses createAgentMessage, so it asks the same live gate
+// here. A main agent that cannot work gets nothing: a live agent takes the
+// message, and with nobody live this throws, leaving the event un-handed-off for
+// the next reconcile tick -- nothing is queued and nothing is lost.
 export function createHandoffMessage(content: string): number {
+  const verdict = judgeAgentMessage(COORDINATOR_AGENT_ID, MAIN_AGENT_ID)
+  if (verdict.action === 'refuse') throw new NoLiveAgentError(MAIN_AGENT_ID, verdict.reason)
+  let to: string = MAIN_AGENT_ID
+  if (verdict.action === 'redirect') {
+    to = verdict.to
+    // The stand-in has its own bot: the answer goes out on that channel.
+    content = redirectedContent(MAIN_AGENT_ID, verdict.reason,
+      `[A tulajdonosnak a SAJAT csatornadon valaszolj, a blokkban levo chat_id-re. / Answer the owner on YOUR OWN channel, to the chat_id in the block.]\n${content}`)
+  }
   const now = Math.floor(Date.now() / 1000)
   const info = requireDb().prepare(
     'INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at) VALUES (?, ?, ?, ?, ?)'
-  ).run(COORDINATOR_AGENT_ID, MAIN_AGENT_ID, content, 'pending', now)
+  ).run(COORDINATOR_AGENT_ID, to, content, 'pending', now)
   return Number(info.lastInsertRowid)
 }
 
