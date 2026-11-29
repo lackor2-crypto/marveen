@@ -216,7 +216,9 @@
       body = accs.length
         ? '<label class="bk-field"><span>' + h(tr('fbk.cloud.account')) + '</span><select class="input" id="bkCloudAcc">' + opts + '</select></label>' +
           '<label class="bk-field"><span>' + h(tr('fbk.cloud.folder')) + '</span><input class="input" id="bkCloudFolder" value="' + a(cfg.folderName || '') + '" placeholder="' + a(S.status.defaultCloudFolder) + '"></label>' +
-          '<div class="bk-row-meta">' + h(tr('fbk.cloud.folder_hint')) + '</div>'
+          '<div class="bk-row-meta">' + h(tr('fbk.cloud.folder_hint')) + '</div>' +
+          '<div class="bk-row-meta">' + h(tr('fbk.cloud.catchup_why')) + '</div>' +
+          (d.enabled ? backfillHtml() : '')
         : '<div class="bk-row-meta">' + h(tr('fbk.cloud.no_accounts')) + '</div>'
       actions = accs.length
         ? '<button class="btn-secondary btn-compact" data-bk="cloud-save">' + h(tr('fbk.save')) + '</button>'
@@ -228,6 +230,20 @@
       '<div class="bk-row-meta">' + h(tr('fbk.dest.' + d.id + '_off')) + '</div>' + body +
       (last ? '<div class="bk-row-meta">' + h(last) + '</div>' : '') +
       '</div><div class="bk-row-actions">' + actions + '</div></div>'
+  }
+
+  // #1026: what the last run caught up on the cloud, and what it could not.
+  function backfillHtml() {
+    var b = S.status.state.backfill
+    if (!b) return ''
+    var lines = []
+    if (b.uploaded.length) lines.push([tr('fbk.fill.uploaded', { when: fmtTime(b.at), n: b.uploaded.length }), false])
+    if (b.reason) {
+      var why = tr('fbk.reason.' + b.reason.replace('local_unreadable', 'list_failed')) + (b.detail ? ' (' + b.detail + ')' : '')
+      lines.push([b.failed.length ? tr('fbk.fill.failed', { n: b.failed.length, why: why }) : tr('fbk.fill.unasked', { why: why }), true])
+    }
+    if (b.conflicts.length) lines.push([tr('fbk.fill.conflict', { names: b.conflicts.join(', ') }), true])
+    return lines.map(function (l) { return '<div class="bk-row-meta bk-fill' + (l[1] ? ' bk-tone-warn-text' : '') + '">' + h(l[0]) + '</div>' }).join('')
   }
 
   function scheduleHtml() {
