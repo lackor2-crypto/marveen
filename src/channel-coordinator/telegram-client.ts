@@ -71,11 +71,21 @@ interface RawMessage {
   date?: number
   text?: string
   caption?: string
-  chat: { id: number; username?: string; title?: string }
+  chat: { id: number; type?: string; username?: string; title?: string }
+  entities?: RawEntity[]
+  caption_entities?: RawEntity[]
+  reply_to_message?: { from?: RawUser }
   from?: RawUser
   photo?: unknown[]
   document?: { file_id: string; file_name?: string }
   voice?: { file_id: string }
+}
+
+interface RawEntity {
+  type: string
+  offset: number
+  length: number
+  user?: RawUser & { is_bot?: boolean }
 }
 
 interface RawUser {
@@ -107,6 +117,15 @@ export function mapUpdate(u: RawUpdate): NormalizedEvent | null {
     if (Array.isArray(msg.photo) && msg.photo.length > 0) meta['has_photo'] = true
     if (msg.document) meta['document'] = { file_id: msg.document.file_id, file_name: msg.document.file_name }
     if (msg.voice) meta['voice'] = { file_id: msg.voice.file_id }
+    // What the sender gate needs for group messages (#1016).
+    if (msg.chat.type) meta['chat_type'] = msg.chat.type
+    const text = msg.text ?? msg.caption ?? ''
+    const mentions = (msg.entities ?? msg.caption_entities ?? []).flatMap((e) => {
+      if (e.type === 'mention') return [text.slice(e.offset + 1, e.offset + e.length)]
+      return e.type === 'text_mention' && e.user?.is_bot && e.user.username ? [e.user.username] : []
+    })
+    if (mentions.length) meta['mentions'] = mentions
+    if (msg.reply_to_message?.from?.username) meta['reply_to_username'] = msg.reply_to_message.from.username
     return {
       update_id: u.update_id,
       kind,
@@ -129,11 +148,22 @@ export function mapUpdate(u: RawUpdate): NormalizedEvent | null {
       username: displayName(cq.from),
       message_id: cq.message?.message_id ?? null,
       content: cq.data ?? '',
-      meta: { callback_query_id: cq.id },
+      meta: { callback_query_id: cq.id, ...(cq.message?.chat.type ? { chat_type: cq.message.chat.type } : {}) },
       tg_date: cq.message?.date ?? null,
     }
   }
   return null
+}
+
+/** The bot's own username (for group mentions), or null when Telegram did not answer. */
+export async function getBotUsername(token: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${API_BASE}/bot${token}/getMe`, { signal: AbortSignal.timeout(10_000) })
+    const body = await res.json() as { result?: { username?: string } }
+    return body.result?.username ?? null
+  } catch {
+    return null
+  }
 }
 
 // Long-poll getUpdates. `timeout` is the Telegram-side long-poll seconds; the
