@@ -5783,6 +5783,10 @@ function reloadAccountsAndRedraw() {
     // gomb ott maradna egy mar elavult allapotra mutatva.
     if (currentAgent) renderAgentLogoutSetting(currentAgent)
   })
+  // The red sign-in bar comes from the cards' own data, so fetch that again
+  // now instead of waiting for the next periodic refresh (#1023).
+  if (location.hash === '#agents') loadAgents()
+  else if (location.hash === '#overview' || !location.hash) loadOverview()
 }
 
 function claudeAccountRowFor(claudeAccount) {
@@ -22042,6 +22046,7 @@ async function _claudeAuthTick() {
         : (_claudeAuthTrackedPlanId != null ? (s.accounts || []).find(a => a.id === _claudeAuthTrackedPlanId) : null)
       if (target && target.identity && target.identity.loggedIn) {
         _claudeAuthSetState('', null)
+        reloadAccountsAndRedraw()
         // Ugyanaz az ures-label hiba, mint a `s.done` agban feljebb: a
         // default sor `label`-je a listaban is '' (claude-auth-runner.ts
         // listAccounts: `label: r.isDefault ? '' : ...`).

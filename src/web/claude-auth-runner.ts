@@ -38,6 +38,7 @@ import {
 } from './account-identity-guard.js'
 import { exactTmuxTarget } from './tmux-target.js'
 import { channelProbeStateEnv } from './mcp-probe-env.js'
+import { retireReauthFailuresAfterLogin } from './reauth-retire.js'
 import {
   parseAuthStatus,
   readLoginPane, readSetupToken,
@@ -981,6 +982,7 @@ async function signInStatusNow(): Promise<LoginStatus> {
     // melyik tortent.
     const rendben = !drift && registered
     if (rendben) {
+      await retireReauthFailuresAfterLogin(configDir)
       logger.info({ planId, label, reused: reused === true }, 'claude-auth: bejelentkezes SIKERULT')
     } else if (!registered) {
       logger.error({ planId }, 'claude-auth: a bejelentkezes letrejott, de a nyilvantartasba felvetel BUKOTT')
