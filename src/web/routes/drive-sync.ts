@@ -57,8 +57,10 @@ import {
 import type { RouteContext } from './types.js'
 import { getQueueItem, loadDeleteQueue, removePairFromQueue, removeQueueItem, syncQueueForPair } from '../../drive-delete-queue.js'
 import { brakeAlertText, planRemoteDeletions } from '../../drive-remote-delete.js'
+import { isTakenMarker, type KnownFolderId } from '../../drive-restore-marker.js'
+import { listLifeFolderIds } from '../../life-folder-ids.js'
 import { pullCloudChanges, conflictCopies, type CloudEntry, type PullNotice } from '../../drive-backup-pull.js'
-import { getApproval } from '../../db.js'
+import { getApproval, getDb } from '../../db.js'
 import { sendMarveenAlert } from '../telegram.js'
 import { notifyLang } from '../code-bridge-notify.js'
 import { resolveLifePath, toLifeRel, trashLife } from '../../life-explorer.js'
@@ -1946,6 +1948,8 @@ export async function restoreWalk(a: {
   skip?: (f: RestoreEntry, rel: string, isFolder: boolean) => string
   /** #971: true = this file is already here, but its Drive copy changed since (the phone overwrote it): bring the new one down as a dated copy. */
   changed?: (f: RestoreEntry, rel: string) => boolean
+  /** #1027: judged on the written file; a reason string removes it again (our own fresh copy) and names why. */
+  dropAfterDownload?: (f: RestoreEntry, dest: string) => string
   dryRun: boolean
   maxFolders?: number
   maxFiles?: number
@@ -2040,6 +2044,12 @@ export async function restoreWalk(a: {
           r.failed.push({ path: rel, reason: `a letöltött méret (${st.size}) nem egyezik a Drive-on lévővel (${Number(f.size)}), a másolat törölve` })
           continue
         }
+        const drop = a.dropAfterDownload ? a.dropAfterDownload(f, dest) : ''
+        if (drop) {
+          unlinkSync(dest)
+          r.skipped.push({ path: rel, reason: drop })
+          continue
+        }
         r.state[f.id] = { path: outRel, modifiedTime: f.modifiedTime || '', size: st.size, localMtimeMs: st.mtimeMs }
         r.downloaded++
         if (isVersion) r.versions++
@@ -2064,18 +2074,38 @@ export function restoreSummary(r: RestoreResult, dryRun: boolean): string {
   return parts.join(', ')
 }
 
+/** #1027: every folder identity the registries know, with the folder it is on. */
+function knownFolderIds(): KnownFolderId[] {
+  const out: KnownFolderId[] = []
+  for (const r of listLifeFolderIds()) {
+    const dir = resolveLifePath(r.rel)
+    if (dir) out.push({ id: r.id, dir })
+  }
+  try {
+    const rows = getDb().prepare('SELECT w.id AS id, w.path AS path, p.folder_path AS folder FROM work_folder_ids w JOIN projects p ON p.id = w.project_id').all() as { id: string; path: string; folder: string | null }[]
+    for (const r of rows) {
+      const dir = r.folder ? resolveLifePath(`${r.folder}/${r.path}`) : null
+      if (dir) out.push({ id: r.id, dir })
+    }
+  } catch { /* no work folder table yet: nothing registered there */ }
+  return out
+}
+
 async function runRestore(pair: SyncPair, dryRun: boolean): Promise<void> {
   const hely = pairLocalDir(pair)
   if (!hely) throw new Error(`a cél nincs meg a raktárban: ${pair.localPath || 'a raktár gyökere'}`)
   const token = tokenSzolgaltato(pair.account)
   await token()
   if (!dryRun) mkdirSync(hely.base, { recursive: true })
+  const ismert = dryRun ? [] : knownFolderIds()
   const r = await restoreWalk({
     rootId: pair.folderId,
     base: hely.base,
     dryRun,
     list: (id) => listFolder(id, token),
     download: (f, dest) => downloadTo(`${DRIVE_FILES_URL}/${encodeURIComponent(f.id)}?alt=media`, token, dest),
+    dropAfterDownload: (_f, dest) => (isTakenMarker(dest, ismert)
+      ? 'ez a mappaazonosító már egy másik, meglévő mappán él, ezért a másolat nem kapja meg' : ''),
     onProgress: (x, current) => {
       if (!job) return
       job.downloaded = x.downloaded
