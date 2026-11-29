@@ -183,6 +183,49 @@ const BULLET_FAILURE_RX =
 // A later success in the same transcript retires an earlier failure.
 const RECOVERY_RX = /(?:Login successful|Logged in successfully|Successfully logged in|Login complete)/i
 
+// #1023: a sign-in finished elsewhere (the dashboard flow has its own window)
+// also retires a failure. A retired failure is remembered together with the
+// lines above it: the same line still matches while it scrolls up the screen,
+// but an identical NEW rejection has different lines above it.
+const RETIRED_CONTEXT_LINES = 8
+const RETIRED_MAX = 40
+let retired: string[][] = []
+
+/** The non-blank lines up to and including `index`, newest last. */
+function failureContext(lines: string[], index: number): string[] {
+  return lines.slice(0, index + 1).map((l) => l.trim()).filter(Boolean).slice(-(RETIRED_CONTEXT_LINES + 1))
+}
+
+function isRetired(context: string[]): boolean {
+  return retired.some((old) => context.length <= old.length
+    && context.every((line, i) => line === old[old.length - context.length + i]))
+}
+
+/** Retire the newest transcript failure of this pane. False when there is none. */
+export function retireTranscriptFailure(pane: string): boolean {
+  const lines = pane.split('\n')
+  let index = lines.length - 1
+  while (index >= 0 && !BULLET_FAILURE_RX.test(lines[index])) index--
+  if (index < 0) return false
+  const context = failureContext(lines, index)
+  if (!isRetired(context)) retired = [...retired, context].slice(-RETIRED_MAX)
+  return true
+}
+
+export function retiredTranscriptFailures(): string[][] {
+  return retired
+}
+
+export function restoreRetiredFailures(saved: unknown): void {
+  if (!Array.isArray(saved)) return
+  retired = saved.filter((c): c is string[] => Array.isArray(c) && c.length > 0 && c.every((l) => typeof l === 'string'))
+    .slice(-RETIRED_MAX)
+}
+
+export function _resetRetiredFailuresForTest(): void {
+  retired = []
+}
+
 /**
  * The most recent auth failure rendered in the transcript, or null when there
  * is none or a later login already resolved it.
@@ -200,6 +243,7 @@ function transcriptWedge(pane: string): ReauthState | null {
     if (RECOVERY_RX.test(lines[i])) lastRecovery = i
   }
   if (lastFail < 0 || lastRecovery > lastFail) return null
+  if (isRetired(failureContext(lines, lastFail))) return null
   const marker = REAUTH_MARKERS.find((m) => !m.firstRunGate && m.rx.test(lastFailLine))
   return {
     needsReauth: true,
