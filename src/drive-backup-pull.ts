@@ -47,6 +47,8 @@ export interface PullDeps {
   trash: (abs: string) => boolean
   /** True for a local path (relative to the pair) the pair leaves out. */
   excluded: (rel: string) => boolean
+  /** The word in the name of a cloud copy, in the install's language. */
+  copyLabel?: string
 }
 
 export interface PullResult {
@@ -80,12 +82,12 @@ function statOrNull(abs: string): { mtimeMs: number; size: number; isFile: boole
   } catch { return null }
 }
 
-/** "dir/name.ext" -> "dir/name (felhőből).ext", with a number when taken. */
-export function conflictCopyRel(base: string, rel: string): string {
+/** "dir/name.ext" -> "dir/name (<label>).ext", with a number when taken. */
+export function conflictCopyRel(base: string, rel: string, label = 'felhőből'): string {
   const ext = extname(rel)
   const stem = rel.slice(0, rel.length - ext.length)
-  let candidate = `${stem} (felhőből)${ext}`
-  for (let n = 2; existsSync(join(base, candidate)); n++) candidate = `${stem} (felhőből ${n})${ext}`
+  let candidate = `${stem} (${label})${ext}`
+  for (let n = 2; existsSync(join(base, candidate)); n++) candidate = `${stem} (${label} ${n})${ext}`
   return candidate
 }
 
@@ -126,7 +128,7 @@ export async function pullCloudChanges(
   }
 
   const keepBoth = async (entry: CloudEntry, rel: string, known: PullState | undefined): Promise<void> => {
-    const copy = conflictCopyRel(base, rel)
+    const copy = conflictCopyRel(base, rel, deps.copyLabel)
     const tmp = await fetchTo(entry, copy)
     renameSync(tmp, join(base, copy))
     const st = statSync(join(base, rel))

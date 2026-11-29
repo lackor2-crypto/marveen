@@ -1422,6 +1422,7 @@ async function lehozasPhase(pair: SyncPair, state: Record<string, SyncFileState>
   const rules = excludeRules(pair.exclude)
   const skipDirs = mentesKihagy(pair)
   const r = await pullCloudChanges(gyokerAbs, felhoben, state, {
+    copyLabel: APP_LANG === 'en' ? 'from cloud' : 'felhőből',
     download: async (entry, dest) => {
       if (job) job.current = entry.rel
       const plan = driveDownloadPlan(entry.id, entry.mimeType || '', basename(entry.rel))
@@ -1450,7 +1451,7 @@ async function lehozasPhase(pair: SyncPair, state: Record<string, SyncFileState>
 }
 
 function pullReason(n: PullNotice): string {
-  if (n.kind === 'conflict') return `mindkét helyen módosult – semmit nem írtam felül. A felhőbeli változat mellé került: „${n.detail}”. Ha eldöntötted, melyik kell, a „felhőből” példányt töröld vagy nevezd át, addig ezt a fájlt nem töltöm fel.`
+  if (n.kind === 'conflict') return `mindkét helyen módosult – semmit nem írtam felül. A felhőbeli változat mellé került: „${n.detail}”. Ha eldöntötted, melyik kell, a felhőből lehozott példányt töröld vagy nevezd át, addig ezt a fájlt nem töltöm fel.`
   if (n.kind === 'renamed') return `a Drive-on átnevezték vagy áthelyezték (új helye ott: ${n.detail}) – a gépeden semmit nem mozgattam`
   if (n.kind === 'bad_name') return 'a Drive-beli név a gépen nem használható, ezért nem hoztam le'
   return `a felhőbeli változást nem tudtam lehozni: ${String(n.detail || '').slice(0, 160)}`
