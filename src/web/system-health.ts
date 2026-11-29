@@ -92,7 +92,8 @@ import { ownerChannelReady, ownerChannelInfo } from '../notify.js'
 import { computeBackupHealth } from '../backup/health.js'
 import { stateExists } from '../backup/state.js'
 import { readConfig as readBackupConfig, resolveDestinations } from '../backup/destinations.js'
-import { codeBridgeHealth, WORKER_STALE_MS } from './code-bridge-store.js'
+import { codeBridgeHealth, listCodeSessions, WORKER_STALE_MS } from './code-bridge-store.js'
+import { listCodeProjectSettings } from './code-bridge-project-settings.js'
 import { peekOpenRouterCredits } from './routes/openrouter-overview.js'
 import { deriveOpenRouterCreditsView } from '../openrouter-credits.js'
 import { openRouterCreditRows } from '../openrouter-credit-note.js'
@@ -1452,25 +1453,50 @@ export function codeBridgeRows(
     // feladat elmegy es semmi nem szol.
     return [{ id: 'code_bridge_never', status: 'bad', params: { n: d.queued + d.running } }]
   }
-  const kora = Math.max(0, now - (d.lastSeenAt ?? 0))
-  if (kora > WORKER_STALE_MS) {
-    return [{
-      id: 'code_bridge_dead',
-      status: 'bad',
-      params: { p: Math.floor(kora / 60000), n: d.queued + d.running },
-    }]
+  // #1005: a programmer may have its own executor. Each is judged by the one that serves it, and a worker row
+  // left behind after "own executor" was switched off says nothing any more.
+  const ownProjects = new Set(listCodeProjectSettings().filter((s) => s.ownWorker).map((s) => s.project))
+  const connected = listCodeSessions().map((s) => s.project)
+  const own = connected.filter((p) => ownProjects.has(p))
+  const ownDown: HealthRow[] = []
+  for (const name of own) {
+    const newest = d.workers.find((w) => w.project === name)
+    if (newest && now - newest.lastSeenAt <= WORKER_STALE_MS) continue
+    ownDown.push(newest
+      ? { id: 'code_bridge_own_dead', status: 'bad', params: { name, p: Math.floor((now - newest.lastSeenAt) / 60000) } }
+      : { id: 'code_bridge_own_never', status: 'bad', params: { name } })
   }
+  const shared = d.workers.filter((w) => !w.project)
+  const sharedNeeded = own.length === 0 || own.length < connected.length
+  // No per-worker rows at all: the bridge-wide time is all there is.
+  const sharedSeen = shared[0]?.lastSeenAt ?? (d.workers.length === 0 ? d.lastSeenAt : null)
+  if (sharedNeeded) {
+    const silent = sharedSeen === null ? null : Math.max(0, now - sharedSeen)
+    if (silent === null) return [{ id: 'code_bridge_never', status: 'bad', params: { n: d.queued + d.running } }, ...ownDown]
+    if (silent > WORKER_STALE_MS) {
+      return [{
+        id: 'code_bridge_dead',
+        status: 'bad',
+        params: { p: Math.floor(silent / 60000), n: d.queued + d.running },
+      }, ...ownDown]
+    }
+  }
+  if (ownDown.length > 0) return ownDown
+  const live = d.workers.filter((w) => (w.project ? own.includes(w.project) : sharedNeeded) && now - w.lastSeenAt <= WORKER_STALE_MS)
+  const kora = Math.max(0, now - (live[0]?.lastSeenAt ?? d.lastSeenAt ?? 0))
   // A TELEPITETT Windows-peldany elavulhat anelkul, hogy barmi szolna: a
   // szkript a sajat gepen egy masolatban fut, es egy regi masolat nem hibazik,
   // csak nemaan regi adatot kuld. (2026-08-23: a rossz beszelgetes-cimek.)
   const varhato = expectedWorkerVersion()
-  const jelentett = d.workers[0]?.version ?? null
+  // The first copy that is not the expected one; the newest when every copy is current.
+  const judged = live.find((w) => w.version !== varhato) ?? live[0]
+  const jelentett = judged?.version ?? null
   if (varhato === null) {
     // NEM LATUNK ODA: nincs meg a szkript ebben a telepitesben, vagy nincs
     // benne verziojeloles. Ez nem ugyanaz, mint hogy elavult.
     return [{ id: 'code_bridge_worker_unknown', status: 'warn', params: { n: d.sessions } }]
   }
-  if (jelentett === null && (d.workers[0]?.sessionsReported ?? null) === null) {
+  if (jelentett === null && (judged?.sessionsReported ?? null) === null) {
     // A verziot a FELDERITESI kor hozza (merve 2026-08-23: a claim 3
     // masodpercenkent fut, a felderites percenkent). Amig az elso felderites
     // le nem futott, nem tudjuk, hanyadik peldany fut -- ez "nem latok oda",

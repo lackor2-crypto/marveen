@@ -22,6 +22,7 @@ import { sendTelegramMessage } from './telegram.js'
 import { resolveOwnerChatId } from '../owner-chat.js'
 import { CODE_BOT_TOKEN, TELEGRAM_BOT_TOKEN, APP_LANG } from '../config.js'
 import { logger } from '../logger.js'
+import { listCodeBots, getCodeProjectSettings } from './code-bridge-project-settings.js'
 import { formatDuration, formatLimitReset, type CodeTask, type CodeBridgeLimit } from './code-bridge-store.js'
 import { getApproval, getKanbanCard, listApprovalVerifications, createAgentMessage } from '../db.js'
 import { ol } from '../owner-lang.js'
@@ -35,8 +36,45 @@ import { noteLimitAnswer } from '../workbench-agent/accounts.js'
  *  chat of its own (dashboard / agent dispatch) falls back to the main bot, so
  *  the owner still gets a ping. */
 export function tokenForTask(task: CodeTask): string {
-  if (task.origin === 'telegram' && CODE_BOT_TOKEN) return CODE_BOT_TOKEN
-  return CODE_BOT_TOKEN || TELEGRAM_BOT_TOKEN
+  return tokensForTask(task)[0] ?? ''
+}
+
+/** In order of preference. #1005: a Telegram request is answered by the bot that received it; anything else by
+ *  the programmer's own bot, with the shared and main bot behind it (the owner may never have opened the new
+ *  bot's chat, and Telegram refuses to message them there). */
+export function tokensForTask(task: CodeTask): string[] {
+  const fallback = CODE_BOT_TOKEN || TELEGRAM_BOT_TOKEN
+  let preferred = ''
+  try {
+    if (task.origin === 'telegram') {
+      if (task.botKey) preferred = listCodeBots(CODE_BOT_TOKEN, []).find((b) => b.key === task.botKey)?.token ?? ''
+    } else {
+      preferred = getCodeProjectSettings(task.project).botToken
+    }
+  } catch (err) {
+    logger.warn({ err, task: task.id }, 'code-bridge: bot settings unreadable, using the shared bot')
+  }
+  if (task.origin === 'telegram') return [preferred || fallback].filter(Boolean)
+  if (!preferred) return [fallback].filter(Boolean)
+  return [...new Set([preferred, CODE_BOT_TOKEN, TELEGRAM_BOT_TOKEN].filter(Boolean))]
+}
+
+/** Sends every part with the first bot that accepts it. */
+async function sendForTask(task: CodeTask, chatId: string, parts: string[]): Promise<void> {
+  const tokens = tokensForTask(task)
+  let at = 0
+  for (const part of parts) {
+    for (;;) {
+      try {
+        await sendTelegramMessage(tokens[at]!, chatId, part)
+        break
+      } catch (err) {
+        if (at + 1 >= tokens.length) throw err
+        logger.warn({ err, task: task.id }, 'code-bridge: bot refused the message, trying the next one')
+        at++
+      }
+    }
+  }
 }
 
 export function shortId(id: string): string {
@@ -215,17 +253,13 @@ export async function notifyCodeTaskFinished(task: CodeTask): Promise<void> {
     }
   }
   try {
-    const token = tokenForTask(task)
-    if (!token) return
+    if (!tokenForTask(task)) return
     const chatId = task.chatId ?? resolveOwnerChatId()
     if (!chatId) {
       logger.warn({ task: task.id }, 'code-bridge: no chat to notify')
       return
     }
-    const message = buildCompletionMessage(task)
-    for (const part of chunkMessage(message)) {
-      await sendTelegramMessage(token, chatId, part)
-    }
+    await sendForTask(task, chatId, chunkMessage(buildCompletionMessage(task)))
   } catch (err) {
     logger.warn({ err, task: task.id }, 'code-bridge: completion notify failed')
   }
@@ -242,11 +276,10 @@ export async function notifyCodeTaskPartial(task: CodeTask, text: string): Promi
   const body = (text ?? '').trim()
   if (!body) return false
   try {
-    const token = tokenForTask(task)
-    if (!token) return false
+    if (!tokenForTask(task)) return false
     const chatId = task.chatId ?? resolveOwnerChatId()
     if (!chatId) return false
-    for (const part of chunkMessage(body)) await sendTelegramMessage(token, chatId, part)
+    await sendForTask(task, chatId, chunkMessage(body))
     return true
   } catch (err) {
     logger.warn({ err, task: task.id }, 'code-bridge: partial notify failed')
@@ -286,11 +319,10 @@ export async function notifyCodeTaskDeferred(task: CodeTask, limit: CodeBridgeLi
       return
     }
     if (task.origin === 'workbench') return
-    const token = tokenForTask(task)
-    if (!token) return
+    if (!tokenForTask(task)) return
     const chatId = task.chatId ?? resolveOwnerChatId()
     if (!chatId) return
-    await sendTelegramMessage(token, chatId, text)
+    await sendForTask(task, chatId, [text])
   } catch (err) {
     logger.warn({ err, task: task.id }, 'code-bridge: limit-deferred notify failed')
   }

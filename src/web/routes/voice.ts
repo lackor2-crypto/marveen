@@ -61,6 +61,8 @@ function isSafeStateDir(dir: string): boolean {
   if (!existsSync(join(resolved, '.env'))) return false
   if (resolved.startsWith(CHANNELS_BASE + '/') || resolved === CHANNELS_BASE) return true
   if (resolved === CODE_BOT_STT_DIR) return true
+  // #1005: one directory per further code bot, named after the token's hash.
+  if (resolved.startsWith(CODE_BOT_STT_DIR + '-') && /^[0-9a-f]{16}$/.test(resolved.slice(CODE_BOT_STT_DIR.length + 1))) return true
   if (resolved.startsWith(INSTALL_CHANNELS_BASE + '/') || resolved === INSTALL_CHANNELS_BASE) return true
   if (resolved.startsWith(AGENTS_BASE_DIR + '/')) {
     // Must match: <AGENTS_BASE_DIR>/<agentName>/.claude/channels/<provider>
@@ -145,12 +147,14 @@ export type BotTranscript = { text: string } | { error: 'not_installed' | 'faile
  * "Not installed" and "whisper failed" are told apart, so the caller can say
  * which one it was instead of a blanket "nem sikerult".
  */
-export async function transcribeWithBotToken(fileId: string, token: string): Promise<BotTranscript> {
+export async function transcribeWithBotToken(fileId: string, token: string, botKey?: string): Promise<BotTranscript> {
   if (!isVoiceInstalled()) return { error: 'not_installed' }
   if (!token) return { error: 'failed' }
+  // A directory per bot (#1005): with one shared file, two bots would overwrite each other's token mid-download.
+  const dir = botKey ? `${CODE_BOT_STT_DIR}-${botKey}` : CODE_BOT_STT_DIR
   try {
-    mkdirSync(CODE_BOT_STT_DIR, { recursive: true, mode: 0o700 })
-    const envPath = join(CODE_BOT_STT_DIR, '.env')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const envPath = join(dir, '.env')
     const want = `TELEGRAM_BOT_TOKEN=${token}\n`
     let have = ''
     try { have = readFileSync(envPath, 'utf8') } catch { /* first use */ }
@@ -160,7 +164,7 @@ export async function transcribeWithBotToken(fileId: string, token: string): Pro
     logger.warn({ err }, 'transcribeWithBotToken: state dir not writable')
     return { error: 'failed' }
   }
-  const text = await transcribeVoiceFile(fileId, CODE_BOT_STT_DIR)
+  const text = await transcribeVoiceFile(fileId, dir)
   return text ? { text } : { error: 'failed' }
 }
 

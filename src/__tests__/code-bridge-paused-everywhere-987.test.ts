@@ -234,10 +234,11 @@ describe('team views and the approval picker (#987)', () => {
   })
 
   it('the org chart and the overview use that rule', () => {
-    expect(read('src', 'web', 'routes', 'agents.ts')).toContain('running: codeSessionRunning(s, codeWorkerOnline)')
+    // #1005: each programmer is judged by the executor that serves it.
+    expect(read('src', 'web', 'routes', 'agents.ts')).toContain('running: codeSessionRunning(s, codeProjectWorkerOnline(s.project))')
     const overview = read('src', 'web', 'routes', 'overview.ts')
-    expect(overview).toContain('running: codeSessionRunning(s, codeWorkerOnline)')
-    expect(overview).toContain('.filter(s => codeSessionRunning(s, codeWorkerOnline)).length')
+    expect(overview).toContain('running: codeSessionRunning(s, codeProjectWorkerOnline(s.project))')
+    expect(overview).toContain('.filter(s => codeSessionRunning(s, codeProjectWorkerOnline(s.project))).length')
   })
 
   it('the verification picker marks the paused project', async () => {
@@ -249,7 +250,7 @@ describe('team views and the approval picker (#987)', () => {
       t: (k: string, p?: { project?: string }) => `${k}:${p?.project ?? ''}`,
       fetch: async (url: string) => ({ ok: true, json: async () => answers[url] }),
     })
-    const out = await vm.runInContext(`${fnSource('_loadVerifyCodeAgents')}\n_loadVerifyCodeAgents()`, ctx) as {
+    const out = await vm.runInContext(`${fnSource('cbRowWorkerOnline')}\n${fnSource('_loadVerifyCodeAgents')}\n_loadVerifyCodeAgents()`, ctx) as {
       projects: Array<{ alias: string; label: string }>
     }
     expect(out.projects.map((p) => p.label)).toEqual(['approvals.verify.code_project_paused:marvin', 'tozsde'])

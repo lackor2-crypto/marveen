@@ -41,12 +41,17 @@ import {
   listCodeCandidates,
   aliasFromWorkspacePath, normalizeAlias, isExcludedProject,
   sameWorkspace, workspaceKey,
+  getCodeWorkerProject, codeProjectWorkerOnline, codeWorkersFor,
   recordCodeWorkerSeen, getCodeWorkerVersion, codeBridgeHealth, codeTaskCountsByProject, WORKER_STALE_MS, listCodeTabs,
   requestCodeTabClose, takeCodeTabCloseRequests, findCodeTabLocation, findRunningTaskByRunSession,
   requestFolderBrowse, takeFolderBrowseRequests, recordFolderBrowseResult, getFolderBrowse,
   activeCodeBridgeLimit, sessionSide,
   type CodeTaskStatus, type CodeTaskOrigin, type CodeTab,
 } from '../code-bridge-store.js'
+import {
+  getCodeProjectSettings, saveCodeProjectSettings, projectPermissionMode, projectDispatchModel,
+  type CodeProjectSettings, type CodeProjectSettingsPatch,
+} from '../code-bridge-project-settings.js'
 import { readCodeConversation, statCodeConversation, locateLocalTranscript } from '../code-conversation.js'
 import { displayName } from '../code-folder-browse.js'
 import { readFileSync, existsSync, mkdirSync, unlinkSync, writeFileSync, copyFileSync, readdirSync, statSync, rmSync } from 'node:fs'
@@ -54,13 +59,44 @@ import { join, extname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { getEffectiveSettingValue, setOverride } from '../../settings-store.js'
 import { notifyCodeTaskFinished, notifyCodeTaskPartial, notifyCodeTaskDeferred } from '../code-bridge-notify.js'
-import { resolveCodeBotIdentity } from '../code-bridge-telegram.js'
+import { resolveCodeBotIdentity, peekCodeBotIdentity } from '../code-bridge-telegram.js'
 import { readBrokerConfig } from '../context-broker-store.js'
 import { BROKER_ROLE_IDS } from '../../context-broker.js'
 import { withCodeTaskPreamble } from '../code-task-preamble.js'
 import { resolveTaskWorkspace } from '../code-live-tree-worktree.js'
 import { knownModelCostPerM } from '../model-suggest.js'
 import type { RouteContext } from './types.js'
+
+/** #1005: one programmer's own settings plus what applies to it right now. The bot token is never echoed. */
+function projectSettingsView(project: string, own: CodeProjectSettings = getCodeProjectSettings(project), now = Date.now()) {
+  const workers = codeWorkersFor(project)
+  const newest = workers[0] ?? null
+  const releaseModel = projectDispatchModel(project, effectiveDispatchModel())
+  return {
+    ownWorker: own.ownWorker,
+    own: { permissionMode: own.permissionMode, model: own.model, allowedChatIds: own.allowedChatIds },
+    botConfigured: own.botToken.length > 0,
+    // Whose bot it is, as far as already known (`null` = no own bot, or not asked yet).
+    bot: peekCodeBotIdentity(own.botToken),
+    permissionMode: projectPermissionMode(project, CODE_PERMISSION_MODE),
+    releaseModel: releaseModel || null,
+    releaseCostPerMInput: releaseModel ? knownModelCostPerM(releaseModel) : null,
+    // Never checked in (null) and silent (a time in the past) are two different answers.
+    worker: {
+      online: codeProjectWorkerOnline(project, now),
+      lastSeenAt: newest ? newest.lastSeenAt : null,
+      host: newest ? newest.host : null,
+      version: newest ? newest.version : null,
+    },
+  }
+}
+
+/** #1005: folder browsing goes to the shared worker; project workers get it only when no shared one answers, so
+ *  two machines cannot answer the same request with their own drives. */
+function browseRequestsFor(workerProject: string, now = Date.now()): { id: string; path: string }[] {
+  if (workerProject && codeBridgeHealth(now).workers.some((w) => !w.project && now - w.lastSeenAt <= WORKER_STALE_MS)) return []
+  return takeFolderBrowseRequests()
+}
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 
@@ -291,6 +327,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     || (path === '/api/code/projects' && method === 'GET')
     // The cards keep their Pause / Resume button then, so pressing it must work: it only flips one project's flag.
     || (method === 'POST' && /^\/api\/code\/projects\/[^/]+\/pause$/.test(path))
+    // #1005: one programmer's settings are set up while the bridge may still be off.
+    || /^\/api\/code\/projects\/[^/]+\/settings$/.test(path)
   if (!codeBridgeEnabled() && !alwaysOn) {
     json(res, { error: 'code bridge disabled (CODE_BRIDGE_ENABLED=0)', errorKey: 'cb.err.bridge_disabled' }, 503)
     return true
@@ -675,8 +713,9 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       candidates,
       /** Latunk-e egyaltalan a Windows-gepre. `false` mellett a nulla NEM jelent
        *  ures gepet -- csak annyit, hogy nincs friss jelentesunk. */
-      workerOnline: health.workerOnline,
-      lastSeenAt: health.lastSeenAt ?? null,
+      // #1005: only the shared worker sees the whole machine; a project worker reports its own folder only.
+      workerOnline: health.workers.some((w) => !w.project && Date.now() - w.lastSeenAt <= WORKER_STALE_MS),
+      lastSeenAt: health.workers.find((w) => !w.project)?.lastSeenAt ?? null,
       /** Erkezett-e mar barmilyen jelentes a vezerlopult indulasa ota. */
       reported: all.length > 0,
     })
@@ -738,7 +777,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       if (run && runPath) {
         const base = {
           sessionId, title: null, live: true, contextTokens: null, model: null,
-          project: run.project, workerOnline: codeBridgeHealth().workerOnline,
+          project: run.project, workerOnline: codeProjectWorkerOnline(run.project),
         }
         if (metaOnly) {
           json(res, { ...base, meta: true, ...statCodeConversation(runPath, sessionId) })
@@ -904,6 +943,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       // modellnevet nem irunk ki.
       model: modelForCost,
       costPerMInput: modelForCost ? knownModelCostPerM(modelForCost) : null,
+      // #1005: this programmer's own settings and executor (the top-level releaseModel / permissionMode are the shared ones).
+      settings: projectSettingsView(p.project),
       }
     })
     // A BEALLITOTT kiadasi-modell (kanban #281): a kartya ezt mutassa AZONNAL,
@@ -992,6 +1033,45 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
+  // #1005: the settings of ONE programmer.
+  const settingsMatch = /^\/api\/code\/projects\/([^/]+)\/settings$/.exec(path)
+  if (settingsMatch && (method === 'GET' || method === 'POST')) {
+    const session = getCodeSession(safeDecode(settingsMatch[1]!))
+    if (!session) { json(res, { error: 'unknown project', errorKey: 'cb.err.unknown_project', errorParams: { project: safeDecode(settingsMatch[1]!) } }, 404); return true }
+    const project = session.project
+    if (method === 'POST') {
+      const body = await parseJsonBody<Record<string, unknown>>(ctx)
+      if (!body) { json(res, { error: 'invalid JSON', errorKey: 'cb.err.invalid_json' }, 400); return true }
+      const patch: CodeProjectSettingsPatch = {}
+      if (typeof body['ownWorker'] === 'boolean') patch.ownWorker = body['ownWorker']
+      for (const key of ['permissionMode', 'model', 'allowedChatIds'] as const) {
+        if (typeof body[key] === 'string') patch[key] = body[key]
+      }
+      // As on the shared form: an untouched secret field posts back empty and keeps the token; null clears it.
+      if (body['botToken'] === null) patch.botToken = ''
+      else if (typeof body['botToken'] === 'string' && body['botToken'].trim()) patch.botToken = body['botToken']
+      if (Object.keys(patch).length === 0) { json(res, { error: 'no known settings in body', errorKey: 'cb.err.no_known_settings' }, 400); return true }
+      const out = saveCodeProjectSettings(project, patch)
+      if ('error' in out) { json(res, out, 400); return true }
+      logger.info({ project, saved: Object.keys(patch) }, 'code-bridge: project settings updated from dashboard')
+    }
+    const own = getCodeProjectSettings(project)
+    json(res, {
+      project,
+      ...projectSettingsView(project, own),
+      // What an empty field falls back to.
+      shared: {
+        permissionMode: CODE_PERMISSION_MODE,
+        model: effectiveDispatchModel(),
+        botConfigured: CODE_BOT_TOKEN.length > 0,
+        allowedChatIds: CODE_BOT_ALLOWED_CHAT_IDS.join(','),
+      },
+      // Whose bot it is, asked from Telegram; only for a bot of its own.
+      bot: own.botToken ? await resolveCodeBotIdentity(Date.now(), own.botToken) : null,
+    })
+    return true
+  }
+
   const projectMatch = /^\/api\/code\/projects\/([^/]+)$/.exec(path)
   if (projectMatch && method === 'DELETE') {
     const alias = safeDecode(projectMatch[1]!)
@@ -1035,17 +1115,23 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
        *  gomb, mert nem lenne mit megnyitni (nem pedig ures beszelgetes). */
       transcriptPath?: string
     }
-    const body = await parseJsonBody<{ host?: string; workerVersion?: string; sessions?: ReportedSession | ReportedSession[] }>(ctx)
+    const body = await parseJsonBody<{ host?: string; workerVersion?: string; project?: string; sessions?: ReportedSession | ReportedSession[] }>(ctx)
     // A single session may arrive as a bare object rather than a one-element
     // array: PowerShell's ConvertTo-Json flattens `@(x)` to `x`. Rejecting that
     // would break exactly the machines with one project -- the smallest, most
     // likely install.
-    const reported: ReportedSession[] | null = Array.isArray(body?.sessions)
+    const sent: ReportedSession[] | null = Array.isArray(body?.sessions)
       ? body.sessions
       : body?.sessions && typeof body.sessions === 'object'
         ? [body.sessions]
         : null
-    if (!body || !reported) { json(res, { error: 'sessions[] required' }, 400); return true }
+    if (!body || !sent) { json(res, { error: 'sessions[] required' }, 400); return true }
+    // #1005: a worker started for one project reports (and maintains) only that project's folder.
+    const workerProject = typeof body.project === 'string' ? normalizeAlias(body.project) : ''
+    const mine = workerProject ? getCodeSession(workerProject) : null
+    const reported = workerProject
+      ? sent.filter((s) => !!mine && !!s.workspacePath && sameWorkspace(mine.workspacePath, s.workspacePath))
+      : sent
 
     // Stamped BEFORE the loop: a worker that reports zero sessions (every
     // workspace filtered out, or none open) is still a LIVE worker, and the
@@ -1054,7 +1140,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // running-but-empty worker of 2026-08-20 as dead.
     // A verziot a felderitesi kor hozza. Regi peldany nem kuld semmit -> `null`
     // marad, es a Attekintes onellenorzese pont ezt teszi szova.
-    recordCodeWorkerSeen(body.host ?? 'windows', 'discovery', reported.length, Date.now(), body.workerVersion ?? null)
+    recordCodeWorkerSeen(body.host ?? 'windows', 'discovery', reported.length, Date.now(), body.workerVersion ?? null, workerProject)
     // A NYERS lista is eltevodik, mielott a kizaras vagy a regisztracio szurne:
     // a felulet ebbol tud valaszthato listat kinalni ahelyett, hogy utvonalat
     // es UUID-t kellene begepelni.
@@ -1086,7 +1172,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       if (!s.workspacePath || !s.sessionId) continue
       if (reportsPrimary && s.primary !== true) continue
       const explicit = known.find((k) => sameWorkspace(k.workspacePath, s.workspacePath!))
-      const alias = normalizeAlias(s.project ?? explicit?.project ?? aliasFromWorkspacePath(s.workspacePath))
+      const alias = workerProject || normalizeAlias(s.project ?? explicit?.project ?? aliasFromWorkspacePath(s.workspacePath))
       if (!alias) continue
       // Fenced off by the owner: don't register it, and clean up a row that was
       // registered before the exclusion was set -- otherwise the alias would
@@ -1163,7 +1249,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
             workspacePath: s.workspacePath,
             sessionId: s.sessionId,
             title: s.title ?? null,
-            host: body.host ?? null,
+            // The row stays with the host that registered it: the shared worker's pruning goes by that.
+            host: (workerProject ? meglevo?.host : null) ?? body.host ?? null,
             transcriptMtime: s.mtime ?? null,
           },
           { fromDiscovery: true, repointStale: elavultBekotes },
@@ -1184,7 +1271,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
         'code-bridge: a bekotott beszelgetes mar nem volt nyitva -- atallitva a nyitott fulre',
       )
     }
-    const pruned = pruneUnreportedCodeSessions(body.host ?? 'windows', registered)
+    // A project worker sees one folder, so its silence says nothing about the others.
+    const pruned = workerProject ? [] : pruneUnreportedCodeSessions(body.host ?? 'windows', registered)
     if (pruned.length > 0) logger.info({ host: body.host, pruned }, 'code-bridge: dropped sessions no longer reported')
     // A valasz VISZI a bezaras-kereseket: a worker nem tud bejovo hivast
     // fogadni (nincs nyitott portja), a jelentes viszont percenkent megy.
@@ -1193,12 +1281,12 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       registered,
       pruned,
       projects: listCodeSessions(),
-      closeSessions: takeCodeTabCloseRequests(),
+      closeSessions: takeCodeTabCloseRequests(Date.now(), new Set(reported.map((s) => s.sessionId ?? ''))),
       // A TALLOZAS-KERES ugyanezen az uton megy ki: a Marveen a WSL-ben fut, a
       // mappak a Windowson vannak, es a `/mnt/c` bejarasa ezen a gepen EIO-val
       // all le -- a szerver tehat NEM tudja maga felsorolni oket, tippelnie meg
       // tilos. A vegrehajto viszont ott fut, ahol a mappak vannak.
-      browseRequests: takeFolderBrowseRequests(),
+      browseRequests: browseRequestsFor(workerProject),
     })
     return true
   }
@@ -1281,14 +1369,15 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
   if (path.startsWith('/api/code/tabs/') && path.endsWith('/close') && method === 'POST') {
     const sessionId = decodeURIComponent(path.slice('/api/code/tabs/'.length, -'/close'.length))
     if (!sessionId) { json(res, { error: 'sessionId required', errorKey: 'cb.err.session_required' }, 400); return true }
-    const tab = listCodeTabs().projects.flatMap((p) => p.tabs).find((t) => t.sessionId === sessionId)
+    const group = listCodeTabs().projects.find((p) => p.tabs.some((t) => t.sessionId === sessionId))
+    const tab = group?.tabs.find((t) => t.sessionId === sessionId)
     if (!tab) { json(res, { error: 'unknown session', errorKey: 'cb.err.unknown_session' }, 404); return true }
     // A NULLA ket dolgot jelenthet: ha nincs PID, akkor NEM azt mondjuk, hogy
     // nincs mit bezarni, hanem hogy nem latunk oda -- kulonben a felhasznalo
     // azt hinne, mar nem fut.
     if (tab.pid === null) { json(res, { error: 'no-pid', errorKey: 'cb.err.tab_no_pid' }, 409); return true }
-    const health = codeBridgeHealth()
-    if (!health.workerOnline) { json(res, { error: 'worker-offline', errorKey: 'cb.err.worker_offline' }, 409); return true }
+    const online = group?.project ? codeProjectWorkerOnline(group.project) : codeBridgeHealth().workerOnline
+    if (!online) { json(res, { error: 'worker-offline', errorKey: 'cb.err.worker_offline' }, 409); return true }
     requestCodeTabClose(sessionId)
     json(res, { accepted: true, sessionId, pid: tab.pid })
     return true
@@ -1354,7 +1443,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
   // Claim is a POST: it mutates (running + lease + attempt count).
   if (path === '/api/code/tasks/claim' && method === 'POST') {
     if (!isLoopback(ctx.req.socket.remoteAddress)) { json(res, { error: 'loopback only' }, 403); return true }
-    const body = await parseJsonBody<{ host?: string; workerVersion?: string; lane?: string; account?: string }>(ctx)
+    const body = await parseJsonBody<{ host?: string; workerVersion?: string; lane?: string; account?: string; project?: string }>(ctx)
     if (!body) { json(res, { error: 'invalid JSON' }, 400); return true }
     const host = (body.host ?? '').trim() || 'unknown-worker'
     // The Windows login the worker runs `claude.exe` under: a limit note of an earlier login is void.
@@ -1370,7 +1459,9 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     const claimVersion = typeof body.workerVersion === 'string' && body.workerVersion.trim()
       ? body.workerVersion.trim()
       : undefined
-    recordCodeWorkerSeen(host, 'claim', undefined, Date.now(), claimVersion)
+    // #1005: `project` = this worker was started for one programmer only.
+    const workerProject = typeof body.project === 'string' ? normalizeAlias(body.project) : ''
+    recordCodeWorkerSeen(host, 'claim', undefined, Date.now(), claimVersion, workerProject)
     // #425: an OUTDATED worker gets no new task until it has updated itself.
     // It only updates on an empty claim, so with a busy queue a fix never
     // reached it (measured 2026-09-27: 8 queued tasks, the fixed script
@@ -1382,7 +1473,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       json(res, { task: null, ...(expectOnly === null ? {} : { expectedWorkerVersion: expectOnly }) })
       return true
     }
-    const task = claimNextCodeTask(host, Date.now(), lane)
+    const task = claimNextCodeTask(host, Date.now(), lane, workerProject)
     // A VART verzio minden valaszban ott van, mert a worker maga nem tudhatja,
     // hogy elavult: a sajat verziojat eddig csak KULDTE. Enelkul a csere
     // egyetlen szereploje a tulajdonos volt -- kezzel, terminalbol (Boss,
@@ -1396,7 +1487,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     const extra: { expectedWorkerVersion?: string; browseRequests?: { id: string; path: string }[]; ownerWaiting?: number } =
       expect === null ? {} : { expectedWorkerVersion: expect }
     // #998: typed messages still waiting -> the worker opens one more lane.
-    const waiting = ownerMessagesWaiting()
+    const waiting = ownerMessagesWaiting(Date.now(), workerProject)
     if (waiting > 0) extra.ownerWaiting = waiting
     // A TALLOZAS-KERES EZEN A CSATORNAN IS KIMEGY.
     //
@@ -1413,7 +1504,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // oket a nyilvantartasbol, a valasz pedig `answeredAt`-et allit -- egy
     // ketszer kikuldott keres masodik valasza ugyanazt az eredmenyt irja
     // felul, tehat a duplikatum artalmatlan.
-    const browseRequests = takeFolderBrowseRequests()
+    const browseRequests = browseRequestsFor(workerProject)
     if (browseRequests.length > 0) extra.browseRequests = browseRequests
     if (!task) { json(res, { task: null, ...extra }); return true }
     logger.info({ task: task.id, project: task.project, session: task.sessionId, host }, 'code-bridge: task claimed')
@@ -1504,7 +1595,13 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // utan hatna, azaz gyakorlatilag disz volt. Igy a kovetkezo kiadott munka
     // MAR az uj modellel indul, restart nelkul. (A worker `--model`-kent adja
     // tovabb; ures = nincs kapcsolo, a CLI sajat valasztasa marad.)
-    json(res, { task: dispatched, permissionMode: CODE_PERMISSION_MODE, model: effectiveDispatchModel(), ...extra })
+    // #1005: both may differ per programmer.
+    json(res, {
+      task: dispatched,
+      permissionMode: projectPermissionMode(task.project, CODE_PERMISSION_MODE),
+      model: projectDispatchModel(task.project, effectiveDispatchModel()),
+      ...extra,
+    })
     return true
   }
 
@@ -1525,7 +1622,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       // Kartya 15e9476a (#276): a worker megmondja, melyik fulben fut a munka.
       const ok = heartbeatCodeTask(task.id, hbHost, Date.now(), body?.runSessionId ?? null)
       // #774: `stop` = the owner took this run back; the worker kills claude.exe and posts what it has.
-      const waiting = ownerMessagesWaiting()
+      const waiting = ownerMessagesWaiting(Date.now(), getCodeWorkerProject(hbHost) ?? '')
       json(res, { ok, ...(ok && task.stopRequestedAt !== null ? { stop: true } : {}), ...(waiting > 0 ? { ownerWaiting: waiting } : {}) }, ok ? 200 : 409)
       return true
     }

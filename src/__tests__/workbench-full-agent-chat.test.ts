@@ -33,6 +33,7 @@ vi.mock('../web/code-bridge-store.js', async (orig) => {
     ...actual,
     resolveProject: () => ({ session: { workspacePath: codeProjectPath } }) as unknown as ReturnType<typeof actual.resolveProject>,
     codeBridgeHealth: () => ({ workerOnline }) as unknown as ReturnType<typeof actual.codeBridgeHealth>,
+    codeProjectWorkerOnline: () => workerOnline,
     enqueueCodeTask: (i: { project: string; prompt: string; origin?: string; chatId?: string | null }) => { enqueued.push({ project: i.project, prompt: i.prompt, origin: i.origin, chatId: i.chatId }); return { task: { id: 'task-1' } } },
     getCodeTask: () => ({ id: 'task-1', ...taskState }),
     cancelCodeTask: (id: string) => { cancelledIds.push(id); return null },

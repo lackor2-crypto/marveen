@@ -69,7 +69,11 @@ param(
   [string]$Lane = '',
   # #998: chat lane number. Lane 1 is kept running; a higher one is opened when a
   # typed message waits because every lane is busy, and leaves after 10 idle minutes.
-  [int]$Slot = 1
+  [int]$Slot = 1,
+  # #1005: serve ONE programmer only (the project alias shown on its dashboard card). Such a worker has its own
+  # state folder, log, mutex and chat lanes, so it runs next to the shared worker and the other project workers.
+  # Empty = the shared worker, which takes every project that has no worker of its own.
+  [string]$Project = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,12 +82,49 @@ $ErrorActionPreference = 'Stop'
 # felderitesi korrel, es ezert veti ossze Marveen a repoban levo fajlbol
 # kiolvasott vart verzioval (src/web/code-worker-version.ts). Ha itt valtozik
 # valami, amit a szervernek is tudnia kell, EZT A SORT is emelni kell.
-$script:WorkerVersion = '2026-11-28.2'
+$script:WorkerVersion = '2026-11-29.1'
 $script:HostId = $env:COMPUTERNAME
 if (-not $script:HostId) { $script:HostId = 'windows' }
+$script:Project = $Project.Trim()
+$script:ProjectKey = $script:Project -replace '[^A-Za-z0-9._-]', '_'
+if ($script:Project) { $script:HostId = $script:HostId + '#' + $script:Project }
 
 $script:StateDir = Join-Path $env:LOCALAPPDATA 'marvin-code-worker'
+if ($script:Project) { $script:StateDir = Join-Path $script:StateDir ('p-' + $script:ProjectKey) }
 if (-not (Test-Path $script:StateDir)) { New-Item -ItemType Directory -Force -Path $script:StateDir | Out-Null }
+
+# Where the bridge is: remembered per worker, so the scheduled task only has to name the project (`schtasks /tr`
+# is short) and a restart cannot fall back to the defaults. The token itself is never written here.
+$script:BridgeFile = Join-Path $script:StateDir 'bridge.json'
+$script:GivenBridge = @{}
+foreach ($k in 'BaseUrl', 'TokenPath') { if ($PSBoundParameters.ContainsKey($k)) { $script:GivenBridge[$k] = $PSBoundParameters[$k] } }
+try {
+  $saved = $null
+  if (Test-Path -LiteralPath $script:BridgeFile) { $saved = Get-Content -Raw -Encoding UTF8 -LiteralPath $script:BridgeFile | ConvertFrom-Json }
+  if (-not $script:GivenBridge.ContainsKey('BaseUrl') -and $saved.BaseUrl) { $BaseUrl = [string]$saved.BaseUrl }
+  if (-not $script:GivenBridge.ContainsKey('TokenPath') -and $saved.TokenPath) { $TokenPath = [string]$saved.TokenPath }
+  if ($script:GivenBridge.Count -gt 0) {
+    [System.IO.File]::WriteAllText($script:BridgeFile, (@{ BaseUrl = $BaseUrl; TokenPath = $TokenPath } | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+  }
+} catch { Write-Host ('bridge.json: ' + $_.Exception.Message) }
+
+# The command line of a further copy of this worker (chat lane, restart after an update): the same project and
+# bridge. Start-Process joins the list with spaces, so values are quoted here.
+function Get-SelfArguments {
+  param([string[]]$Extra = @())
+  $list = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath))
+  if ($script:Project) { $list += @('-Project', ('"{0}"' -f $script:Project)) }
+  foreach ($k in $script:GivenBridge.Keys) { $list += @(('-' + $k), ('"{0}"' -f $script:GivenBridge[$k])) }
+  if ($Token) { $list += @('-Token', ('"{0}"' -f $Token)) }
+  return $list + $Extra
+}
+
+# #1005: the request bodies name the project, so the bridge hands this worker that project's tasks only.
+function Add-WorkerProject {
+  param([hashtable]$Body)
+  if ($script:Project) { $Body['project'] = $script:Project }
+  return $Body
+}
 $script:LogFile = Join-Path $script:StateDir 'worker.log'
 
 # The login `claude.exe` runs under (the e-mail in %USERPROFILE%\.claude.json), sent with every claim: the
@@ -405,9 +446,7 @@ function Start-ChatLane {
       $age = ((Get-Date).ToUniversalTime() - [DateTime]::new([int64]$parts[1], [DateTimeKind]::Utc)).TotalSeconds
       if ($age -lt 60) { return }
     }
-    Start-Process -FilePath 'powershell.exe' -WindowStyle Minimized -ArgumentList @(
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Lane', 'chat'
-    )
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Minimized -ArgumentList (Get-SelfArguments -Extra @('-Lane', 'chat'))
     Write-Log 'chat lane: elinditva (a chat-uzenet nem all be a fejlesztesi feladat moge)'
   } catch {
     Write-Log ('chat lane: az inditas nem sikerult: ' + $_.Exception.Message) 'WARN'
@@ -433,9 +472,7 @@ function Start-ExtraChatLane {
       if (((Get-Date).ToUniversalTime() - [DateTime]::new([int64]$parts[1], [DateTimeKind]::Utc)).TotalSeconds -ge 60) { break }
       $n++
     }
-    Start-Process -FilePath 'powershell.exe' -WindowStyle Minimized -ArgumentList @(
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Lane', 'chat', '-Slot', $n
-    )
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Minimized -ArgumentList (Get-SelfArguments -Extra @('-Lane', 'chat', '-Slot', $n))
     Write-Log ('chat lane {0}: elinditva (egy beirt uzenet var, minden sav foglalt)' -f $n)
   } catch {
     Write-Log ('chat lane: a tovabbi sav inditasa nem sikerult: ' + $_.Exception.Message) 'WARN'
@@ -474,7 +511,7 @@ function Test-WorkWaiting {
   }
   $claim = $null
   try {
-    $claim = Invoke-Bridge -Path '/api/code/tasks/claim' -Method 'POST' -Body @{ host = $script:HostId; workerVersion = $script:WorkerVersion; account = (Get-ClaudeLogin) }
+    $claim = Invoke-Bridge -Path '/api/code/tasks/claim' -Method 'POST' -Body (Add-WorkerProject @{ host = $script:HostId; workerVersion = $script:WorkerVersion; account = (Get-ClaudeLogin) })
   } catch { return }
   if ($claim -and $claim.browseRequests) { Invoke-BrowseRequests -Requested $claim.browseRequests }
   Start-ExtraChatLane -Reply $claim
@@ -1013,6 +1050,7 @@ function Get-LocalSessions {
 
 function Publish-Sessions {
   $sessions = @(Get-LocalSessions)
+  $projectJson = if ($script:Project) { ',"project":' + ($script:Project | ConvertTo-Json -Compress) } else { '' }
   if (-not $sessions -or $sessions.Count -eq 0) {
     # Report the EMPTY list instead of staying silent. A worker that runs but
     # finds nothing is a completely different diagnosis from a worker that is
@@ -1020,7 +1058,7 @@ function Publish-Sessions {
     # session count of the last successful pass (COALESCE keeps it), so the
     # page would still claim "3 projects" while the executor found none.
     Write-Log 'no local Claude Code sessions found -- reporting empty list' 'WARN'
-    $emptyBody = '{"host":' + ($script:HostId | ConvertTo-Json -Compress) + ',"workerVersion":' + ($script:WorkerVersion | ConvertTo-Json -Compress) + ',"sessions":[]}'
+    $emptyBody = '{"host":' + ($script:HostId | ConvertTo-Json -Compress) + ',"workerVersion":' + ($script:WorkerVersion | ConvertTo-Json -Compress) + $projectJson + ',"sessions":[]}'
     try {
       Invoke-Bridge -Path '/api/code/sessions' -Method 'POST' -RawBody $emptyBody | Out-Null
     } catch {
@@ -1034,7 +1072,7 @@ function Publish-Sessions {
   # the count is. (The server tolerates both now, but the client should not be
   # the one relying on that.)
   $sessionsJson = '[' + (($sessions | ForEach-Object { $_ | ConvertTo-Json -Depth 6 -Compress }) -join ',') + ']'
-  $body = '{"host":' + ($script:HostId | ConvertTo-Json -Compress) + ',"workerVersion":' + ($script:WorkerVersion | ConvertTo-Json -Compress) + ',"sessions":' + $sessionsJson + '}'
+  $body = '{"host":' + ($script:HostId | ConvertTo-Json -Compress) + ',"workerVersion":' + ($script:WorkerVersion | ConvertTo-Json -Compress) + $projectJson + ',"sessions":' + $sessionsJson + '}'
   $resp = Invoke-Bridge -Path '/api/code/sessions' -Method 'POST' -RawBody $body
   Write-Log ('sessions reported: ' + ($resp.registered -join ', '))
   Close-RequestedSessions -Requested $resp.closeSessions -Sessions $sessions
@@ -1613,7 +1651,8 @@ function Invoke-SelfUpdate {
     Copy-Item -Force -LiteralPath $self -Destination ($self + '.bak-selfupdate')
     # Eloszor melle irunk, aztan egy lepesben a helyere mozgatunk: ha az iras
     # kozben all meg a gep, a MUKODO fajl marad a helyen, nem egy fel szkript.
-    $tmp = $self + '.new'
+    # Per process: the shared and the project workers update the same file.
+    $tmp = '{0}.{1}.new' -f $self, $PID
     [System.IO.File]::WriteAllText($tmp, $fresh, (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -Force -LiteralPath $tmp -Destination $self
   } catch {
@@ -1641,7 +1680,7 @@ function Start-WorkerLoop {
         $claim = $script:PendingTask
         $script:PendingTask = $null
       } else {
-        $claimBody = @{ host = $script:HostId; workerVersion = $script:WorkerVersion; account = (Get-ClaudeLogin) }
+        $claimBody = Add-WorkerProject @{ host = $script:HostId; workerVersion = $script:WorkerVersion; account = (Get-ClaudeLogin) }
         if ($script:IsChatLane) { $claimBody['lane'] = 'chat' }
         $claim = Invoke-Bridge -Path '/api/code/tasks/claim' -Method 'POST' -Body $claimBody
       }
@@ -1749,7 +1788,7 @@ if ($DiscoverOnly) {
   return
 }
 
-# One worker per machine: two would both claim tasks and run two CLIs against
+# One worker per machine and project (#1005): two would both claim tasks and run two CLIs against
 # the same session at once.
 #
 # A MASODIK PELDANY KILEPESE NEM HIBA -- ES 2026-08-26 OTA NEM IS RITKASAG.
@@ -1762,7 +1801,8 @@ if ($DiscoverOnly) {
 # Amit ezzel nem vesztunk el: hogy fut-e worker, nem ebbol tudjuk, hanem a
 # szivverésbol -- a dashboard `code_bridge_dead` jelzese a WORKER_STALE_MS
 # alapjan meri. A csend itt tehat "minden rendben", nem "nem latok oda".
-$mutex = New-Object System.Threading.Mutex($false, $(if ($script:IsChatLane) { 'Global\MarvinCodeWorker.chat' + $(if ($Slot -gt 1) { '.' + $Slot } else { '' }) } else { 'Global\MarvinCodeWorker' }))
+$mutexName = 'Global\MarvinCodeWorker' + $(if ($script:Project) { '.p.' + $script:ProjectKey } else { '' }) + $(if ($script:IsChatLane) { '.chat' + $(if ($Slot -gt 1) { '.' + $Slot } else { '' }) } else { '' })
+$mutex = New-Object System.Threading.Mutex($false, $mutexName)
 $script:HaveMutex = $false
 try { $script:HaveMutex = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $script:HaveMutex = $true }
 if (-not $script:HaveMutex) {
@@ -1806,9 +1846,7 @@ try {
 # ot percet varni ra.
 if ($script:RestartAfterExit) {
   try {
-    Start-Process -FilePath 'powershell.exe' -WindowStyle Minimized -ArgumentList @(
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath
-    )
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Minimized -ArgumentList (Get-SelfArguments)
     Write-Log 'self-update: az uj peldany elindult' 'WARN'
   } catch {
     Write-Log ('self-update: az azonnali ujrainditas nem sikerult, az utemezett feladat ot percen belul visszahoz: ' + $_.Exception.Message) 'ERROR'

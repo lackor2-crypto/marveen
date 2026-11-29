@@ -7049,6 +7049,13 @@ function cbIdleCardEntry(off) {
 // server counts them per project (GET /api/code/projects). An old server does
 // not send the fields -> `null`: the card then claims no work at all, rather
 // than borrowing the bridge-wide total, which belongs to every project.
+// #1005: whether the executor that takes THIS project's tasks is live. An old server sends no per-project
+// state -> the bridge-wide answer.
+function cbRowWorkerOnline(row, fallback) {
+  const w = row && row.settings && row.settings.worker
+  return w ? Boolean(w.online) : Boolean(fallback)
+}
+
 function cbRowTaskCounts(row) {
   if (!row || typeof row.running !== 'number' || typeof row.queued !== 'number') return null
   return { running: row.running, queued: row.queued }
@@ -7069,7 +7076,7 @@ function cbCardNote(row) {
   if (codeBridgeCards.savedEnabled === false && codeBridgeCards.state !== 'disabled') {
     return t('cb.card.stop_pending')
   }
-  if (!codeBridgeCards.workerOnline) return t('cb.card.worker_off')
+  if (!cbRowWorkerOnline(row, codeBridgeCards.workerOnline)) return t('cb.card.worker_off')
   // #397: a project's card counts ITS project's tasks (cbRowTaskCounts); the
   // bridge-wide total lit up every card when any one project had work.
   const counts = row ? cbRowTaskCounts(row) : { running: codeBridgeCards.running, queued: codeBridgeCards.queued }
@@ -7088,8 +7095,8 @@ function cbCardNote(row) {
 // projekt aliasa marad a cim (a hid kod-bot nelkul is mukodik, Marvinon at),
 // a hianyt pedig a leiras-sor mondja ki. A "nem tudtam lekerdezni" kulon eset,
 // ott a Telegram sajat hibauzenete latszik, nem egy tipp.
-function cbCardTitle(fallback) {
-  const bot = codeBridgeCards.bot
+function cbCardTitle(fallback, ownBot) {
+  const bot = ownBot || codeBridgeCards.bot
   if (bot && bot.reason === 'ok' && bot.name) return bot.name
   return fallback
 }
@@ -7138,9 +7145,9 @@ function cbProjectLine(e) {
   }
 }
 
-function cbCardBotNote() {
-  const bot = codeBridgeCards.bot
-  if (!bot || bot.reason === 'ok') return ''
+function cbCardBotNote(ownBot) {
+  const bot = ownBot || codeBridgeCards.bot
+  if (!bot || bot.reason === 'ok' || bot.reason === 'pending') return ''
   if (bot.reason === 'not-configured') return t('cb.card.bot_missing')
   return t('cb.card.bot_unresolved', { msg: bot.error || t('cb.card.bot_no_reason') })
 }
@@ -7638,6 +7645,8 @@ function cbEntryFromProject(r, ctx) {
     note: c.note,
     roleHolder: c.roleHolder,
     project: r.project,
+    // #1005: the programmer's own Telegram bot, when it has one.
+    ownBot: (r.settings && r.settings.botConfigured) ? (r.settings.bot || { reason: 'pending' }) : null,
     // #397: this project's own queued / running tasks (`null` = old server).
     taskCounts: cbRowTaskCounts(r),
     // #923: this project alone is paused (its queued tasks wait, other projects keep running).
@@ -7701,7 +7710,7 @@ function renderCodeBridgeAgentCards(agentsGrid, addBtn) {
   const entries = rows.length
     ? rows.map(function (r) {
         return cbEntryFromProject(r, {
-          online: codeBridgeCards.workerOnline,
+          online: cbRowWorkerOnline(r, codeBridgeCards.workerOnline),
           note: cbCardNote(r),
           // Szerepet csak VALODI projekthez lehet rendelni: a "meg nincs
           // projekt" kartya nem cimezheto, igy jelolonegyzetet sem kap.
@@ -7711,8 +7720,8 @@ function renderCodeBridgeAgentCards(agentsGrid, addBtn) {
       })
     : [cbIdleCardEntry(off)]
 
-  const botNote = cbCardBotNote()
   for (const e of entries) {
+    const botNote = cbCardBotNote(e.ownBot)
     const card = document.createElement('div')
     card.className = 'agent-card code-bridge-agent-card'
     // #397: the 3-second activity refresh finds this card's OWN project state
@@ -7723,14 +7732,14 @@ function renderCodeBridgeAgentCards(agentsGrid, addBtn) {
       ? e.taskCounts
       : { running: codeBridgeCards.running, queued: codeBridgeCards.queued }
     // A paused project's queued commands wait: that is not work in progress.
-    const cbBusyNow = !!cbTc && (cbTc.running > 0 || (cbTc.queued > 0 && codeBridgeCards.workerOnline && e.paused !== true))
+    const cbBusyNow = !!cbTc && (cbTc.running > 0 || (cbTc.queued > 0 && e.online && e.paused !== true))
     const cbRun = cbProjectRunState(e.paused === true)
     if (e.paused) card.dataset.cbPaused = '1'
     // #394: dimmed like any other stopped agent (style.css .agent-card.is-stopped).
     card.classList.toggle('is-stopped', cbRunDotClass() === 'stopped' || e.paused === true)
     // A szinkulcs SZANDEKOSAN a projekt aliasa marad: egy projekt egy szin,
     // akkor is, ha kozben botot cserelsz.
-    const name = cbCardTitle(e.title)
+    const name = cbCardTitle(e.title, e.ownBot)
     // A projektet nem nyeljuk el: ha a cim mar a bot neve, a mappa aliasa a
     // leiras elso sorara kerul -- kulonben ket azonos nevu kartya megkulonboz-
     // tethetetlen lenne.
@@ -7885,7 +7894,7 @@ function renderCodeBridgeAgentCards(agentsGrid, addBtn) {
 
 // A kartya alatt nyilik, mint barmelyik masik ugynok beallitasa. A poll
 // csak addig fut, amig az ablak nyitva van -- zarva nincs kinek mutatni.
-function openCodeBridgeModal(project) {
+function openCodeBridgeModal(project, tab) {
   // #987: which card the window was opened from -- its row is marked in the project list.
   window._cbModalProject = typeof project === 'string' ? project : ''
   window._cbWindowSeq = (window._cbWindowSeq || 0) + 1
@@ -7894,7 +7903,7 @@ function openCodeBridgeModal(project) {
   // Mint barmelyik masik ugynok-ablak: nyitaskor az Attekintes all elol.
   // Enelkul a masodik megnyitas ott folytatna, ahol az elozo abbamaradt, es a
   // "hol vagyok?" kerdes minden korben ujra feltevodne.
-  if (typeof window.cbSwitchTab === 'function') window.cbSwitchTab('overview')
+  if (typeof window.cbSwitchTab === 'function') window.cbSwitchTab(tab || 'overview')
   // #999: nothing of the previously opened programmer stays on screen (or clickable) while this one loads.
   if (typeof window._cbResetWindow === 'function') window._cbResetWindow()
   openModal(overlay)
@@ -8670,7 +8679,10 @@ function fillClaudeModelGroups(data) {
     if (data.claudeCliSeen === false) {
       const o = document.createElement('option')
       o.disabled = true
-      o.textContent = t('agents.model.claude_cli_unseen').replace('{reason}', data.claudeCliReason || '')
+      const why = data.claudeCliReasonKey
+        ? t('agents.model.cli_reason.' + data.claudeCliReasonKey, { path: data.claudeCliPath || '' })
+        : data.claudeCliReason || ''
+      o.textContent = t('agents.model.claude_cli_unseen').replace('{reason}', why)
       g.appendChild(o)
     }
   }
@@ -23188,6 +23200,9 @@ async function renderOverviewConnections() {
           // Kod-hid ablak. Enelkul ezek az alapertelmezett agra estek, es a
           // Fiokok oldalra dobtak a felhasznalot, ahol semmi dolga (Boss,
           // 2026-08-26: "miert a fiokokba visz amikor rakattintok?").
+          // #1005: a programmer's own executor row opens that programmer's settings.
+          : (h.id === 'code_bridge_own_dead' || h.id === 'code_bridge_own_never')
+            ? `openCodeBridgeModal('${String((h.params && h.params.name) || '').replace(/[^a-z0-9_-]/gi, '')}', 'settings')`
           : (h.id === 'code_bridge_dead' || h.id === 'code_bridge_never'
             || h.id === 'code_bridge_worker_stale' || h.id === 'code_bridge_worker_unversioned'
             || h.id === 'code_bridge_worker_updating'
@@ -27352,7 +27367,18 @@ async function _approvalsCodeWorkerNote() {
     el.hidden = false
     return
   }
-  if (h.workerOnline) { el.hidden = true; return }
+  // #1005: a programmer may have an executor of its own -- the one the waiting check is addressed to counts.
+  let rows = []
+  try {
+    const r = await fetch('/api/code/projects')
+    if (r.ok) rows = (await r.json()).projects || []
+  } catch { rows = [] }
+  const waitingFor = (_approvalsAll || []).flatMap((a) => (a.verifications || []).filter((v) => v.status === 'pending').map((v) => String(v.agent || '')))
+    .filter((name) => name.startsWith('code:')).map((name) => name.slice(5))
+  const stalled = waitingFor.filter((p) => !cbRowWorkerOnline(rows.find((r) => r.project === p), h.workerOnline))
+  if (!stalled.length) { el.hidden = true; return }
+  const own = rows.find((r) => r.project === stalled[0])
+  if (own && own.settings && own.settings.worker) h = Object.assign({}, h, { lastSeenAt: own.settings.worker.lastSeenAt, queued: own.queued })
   const min = h.lastSeenAt ? Math.max(1, Math.round((Date.now() - h.lastSeenAt) / 60000)) : null
   el.textContent = min === null
     ? t('approvals.verify.code_worker_never', { queued: h.queued ?? 0 })
@@ -27575,7 +27601,7 @@ async function _loadVerifyCodeAgents() {
   // Projects exist but nobody is executing: the task would sit in the queue.
   // That is worth saying out loud, and it does NOT hide the list -- the work is
   // picked up as soon as the worker comes back.
-  const note = health.workerOnline
+  const note = projects.some((p) => cbRowWorkerOnline(p, health.workerOnline))
     ? null
     : { text: t('approvals.verify.code_worker_offline'), tone: 'warn' }
   return { projects: list, note }
@@ -47401,7 +47427,7 @@ async function _intezoCfgSave() {
   function cbDropOtherLanguageTexts() {
     const lang = window._lang || 'hu'
     if (_cbTextLang !== null && _cbTextLang !== lang) {
-      ['cbTaskStatus', 'cbTaskCounter', 'cbOpsStatus', 'cbBotStatus', 'cbSkillStatus', 'cbAddStatus', 'cbBrowseStatus'].forEach(function (id) {
+      ['cbTaskStatus', 'cbTaskCounter', 'cbOpsStatus', 'cbBotStatus', 'cbSkillStatus', 'cbAddStatus', 'cbBrowseStatus', 'cbOwnStatus', 'cbOwnBotStatus'].forEach(function (id) {
         const el = document.getElementById(id)
         if (el) el.textContent = ''
       })
@@ -47445,8 +47471,8 @@ async function _intezoCfgSave() {
       {
         done: Boolean(h.workerOnline),
         title: t('cb.setup.worker_title'),
-        todo: t('cb.setup.worker_todo'),
-        target: 'cbWorkerCard',
+        todo: h.ownWorker ? t('cb.own.setup_worker_todo') : t('cb.setup.worker_todo'),
+        target: h.ownWorker ? 'cbOwnCard' : 'cbWorkerCard',
         optional: false,
       },
       {
@@ -47500,6 +47526,10 @@ async function _intezoCfgSave() {
         btn.addEventListener('click', function () {
           const target = document.getElementById(s.target)
           if (!target) return
+          // The target usually sits on another tab; a hidden element cannot be scrolled to.
+          const panel = target.closest('.tab-panel')
+          const tab = panel && Object.keys(CB_TABS).find(function (k) { return CB_TABS[k] === panel.id })
+          if (tab) window.cbSwitchTab(tab)
           target.scrollIntoView({ behavior: 'smooth', block: 'center' })
           // Rovid kiemeles: egy hosszu lapon kulonben nem latszik, hova ugrott.
           target.style.transition = 'box-shadow .3s'
@@ -47510,6 +47540,28 @@ async function _intezoCfgSave() {
       }
       box.appendChild(row)
     })
+  }
+
+  // The install command with the REAL paths. The scheduled task comes first: the second command starts the
+  // worker in this window and never returns, so anything after it would not run. `project` (#1005) gives that
+  // programmer's own executor its own task; a project alias is [a-z0-9_-], so it needs no quoting.
+  function cbInstallCommand(hint, project) {
+    // How the worker gets the dashboard token. On the same machine there is a shared path (the token never
+    // reaches the clipboard); on a separate machine -Token is the only way, and the note says where it is.
+    const authArg = hint.tokenPath
+      ? '-TokenPath "' + hint.tokenPath + '"'
+      : '-Token "' + t('cb.worker.token_placeholder') + '"'
+    const tail = project ? ' -Project ' + project : ''
+    // Without a shared token path the task would start without a token, so it carries it too.
+    const taskAuth = hint.tokenPath ? '' : ' -Token ' + t('cb.worker.token_placeholder').replace(/\s+/g, '_')
+    const task = project
+      ? '$t = \'\\"\' + "$env:USERPROFILE\\marvin-code-worker\\marvin-code-worker.cmd" + \'\\"' + tail + taskAuth + '\'\n' +
+        'schtasks /create /f /tn "MarvinCodeWorker-' + project + '" /sc minute /mo 5 /tr $t'
+      : '$t = "`"$env:USERPROFILE\\marvin-code-worker\\marvin-code-worker.cmd`""\n' +
+        'schtasks /create /f /tn "MarvinCodeWorker" /sc minute /mo 5 /tr $t'
+    return task + '\n\n' +
+      'powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\marvin-code-worker\\marvin-code-worker.ps1" ' +
+      '-BaseUrl "' + window.location.origin + '" ' + authArg + tail
   }
 
   function cbRenderHealth(h, mine) {
@@ -47568,16 +47620,7 @@ async function _intezoCfgSave() {
     // NINCS: ott a -Token az egyetlen jarhato mod, es a lap megmondja, melyik
     // fajlbol kell kimasolni. Eddig a lap minden telepitesnek a sajat gepem
     // \\wsl.localhost utjat kinalta, ami maskent telepitve nem letezik.
-    const authArg = hint.tokenPath
-      ? '-TokenPath "' + hint.tokenPath + '"'
-      : '-Token "' + t('cb.worker.token_placeholder') + '"'
-    if (cmd) {
-      cmd.textContent =
-        'powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\marvin-code-worker\\marvin-code-worker.ps1" ' +
-        '-BaseUrl "' + window.location.origin + '" ' + authArg + '\n\n' +
-        '$t = "`"$env:USERPROFILE\\marvin-code-worker\\marvin-code-worker.cmd`""' + '\n' +
-        'schtasks /create /f /tn "MarvinCodeWorker" /sc minute /mo 5 /tr $t'
-    }
+    if (cmd) cmd.textContent = cbInstallCommand(hint, '')
     const note = document.getElementById('cbInstallNote')
     if (note) {
       if (hint.tokenPath) {
@@ -47603,8 +47646,10 @@ async function _intezoCfgSave() {
     }
     const seen = document.getElementById('cbWorkerSeen')
     if (seen) {
-      seen.innerHTML = h.workers && h.workers.length
-        ? h.workers.map(function (w) {
+      // The shared card lists every executor, also in one programmer's window.
+      const all = h.allWorkers || h.workers
+      seen.innerHTML = all && all.length
+        ? all.map(function (w) {
             return escapeHtml(w.host) + ' — ' + cbAgo(w.lastSeenAt) +
               (w.lastAction ? ' (' + escapeHtml(cbWorkerAction(w.lastAction)) + ')' : '') +
               (w.sessionsReported !== null && w.sessionsReported !== undefined ? ', ' + escapeHtml(t('cb.worker.sessions_seen', { n: w.sessionsReported })) : '')
@@ -47613,6 +47658,157 @@ async function _intezoCfgSave() {
     }
 
     cbRenderSetup(h)
+  }
+
+  // ---- one programmer's own settings (#1005) ----------------------------
+
+  function cbScopedHealth(health, mine, own) {
+    if (!mine || !own || !own.worker) return health
+    const scope = own.ownWorker ? mine.project : ''
+    return Object.assign({}, health, {
+      ownWorker: own.ownWorker,
+      workerOnline: own.worker.online,
+      lastSeenAt: own.worker.lastSeenAt,
+      allWorkers: health.workers,
+      workers: (health.workers || []).filter(function (w) { return (w.project || '') === scope }),
+      botConfigured: Boolean(own.botConfigured || health.botConfigured),
+      codeBot: own.botConfigured ? own.bot : health.codeBot,
+    })
+  }
+
+  // Which opening of the window the forms were filled for: the 5 s refresh must not overwrite what is being typed.
+  let _cbOwnFilled = ''
+  let _cbOwnOptions = ''
+  let _cbOwnHint = {}
+
+  function cbOwnEl(id) { return document.getElementById(id) }
+
+  function cbOwnShowInstall() {
+    const box = cbOwnEl('cbOwnInstall')
+    const check = cbOwnEl('cbOwnWorker')
+    if (box && check) box.hidden = !check.checked
+    const project = window._cbModalProject
+    const cmd = cbOwnEl('cbOwnInstallCmd')
+    if (cmd && project) cmd.textContent = cbInstallCommand(_cbOwnHint, project)
+    const note = cbOwnEl('cbOwnInstallNote')
+    if (note) {
+      note.hidden = !!_cbOwnHint.tokenPath
+      note.innerHTML = _cbOwnHint.tokenPath ? '' : t('cb.worker.note', {
+        file: escapeHtml(_cbOwnHint.tokenFile || 'store/.dashboard-token'),
+        origin: escapeHtml(window.location.origin),
+      })
+    }
+  }
+
+  function cbOwnFillSelects(own) {
+    const perm = cbOwnEl('cbOwnPerm')
+    const model = cbOwnEl('cbOwnModel')
+    if (!perm || !model) return
+    const sharedModels = document.getElementById('cbModel')
+    const signature = [window._cbWindowSeq, window._lang || 'hu', own.shared.permissionMode, own.shared.model].join('|')
+    if (signature === _cbOwnOptions) return
+    const refill = _cbOwnOptions.split('|')[0] === String(window._cbWindowSeq)
+    const kept = { perm: refill ? perm.value : own.own.permissionMode, model: refill ? model.value : own.own.model }
+    _cbOwnOptions = signature
+    const option = function (value, label) {
+      const o = document.createElement('option')
+      o.value = value
+      o.textContent = label
+      return o
+    }
+    const cliLabel = t('cb.own.model_cli')
+    perm.innerHTML = ''
+    perm.appendChild(option('', t('cb.own.shared_value', { value: own.shared.permissionMode })))
+    document.querySelectorAll('#cbPermMode option').forEach(function (o) { perm.appendChild(option(o.value, o.textContent.trim())) })
+    model.innerHTML = ''
+    model.appendChild(option('', t('cb.own.shared_value', { value: own.shared.model || cliLabel })))
+    model.appendChild(option('cli', cliLabel))
+    if (sharedModels) sharedModels.querySelectorAll('optgroup').forEach(function (g) {
+      if (!g.children.length) return
+      const copy = g.cloneNode(true)
+      // Without its id: the model list loader finds groups by id and would refill the COPY, dropping the choice.
+      copy.removeAttribute('id')
+      model.appendChild(copy)
+    })
+    // A saved id this list does not offer stays selectable: saving must not silently change it.
+    if (kept.model && !Array.from(model.options).some(function (o) { return o.value === kept.model })) model.appendChild(option(kept.model, kept.model))
+    perm.value = kept.perm || ''
+    model.value = kept.model || ''
+  }
+
+  async function cbRenderOwn(mine, own, health) {
+    const card = cbOwnEl('cbOwnCard')
+    const botCard = cbOwnEl('cbOwnBotCard')
+    if (!card || !botCard) return
+    card.hidden = !mine
+    botCard.hidden = !mine
+    if (!mine) return
+    const buttons = ['cbOwnSaveBtn', 'cbOwnBotSaveBtn', 'cbOwnBotClearBtn'].map(cbOwnEl)
+    const seen = cbOwnEl('cbOwnWorkerSeen')
+    const botState = cbOwnEl('cbOwnBotState')
+    if (!own || !own.worker) {
+      // "Could not read" is not "nothing set": the forms stay untouched and cannot be saved.
+      buttons.forEach(function (b) { if (b) b.disabled = true })
+      if (seen) seen.textContent = t('cb.own.unreadable')
+      if (botState) botState.textContent = t('cb.own.unreadable')
+      return
+    }
+    const opening = window._cbWindowSeq
+    await ensureClaudeModelOptions()
+    if (window._cbWindowSeq !== opening) return
+    buttons.forEach(function (b) { if (b) b.disabled = false })
+    _cbOwnHint = (health && health.installHint) || {}
+    cbOwnFillSelects(own)
+    const key = opening + '|' + mine.project
+    if (_cbOwnFilled !== key) {
+      _cbOwnFilled = key
+      cbOwnEl('cbOwnWorker').checked = !!own.ownWorker
+      cbOwnEl('cbOwnChats').value = own.own.allowedChatIds || ''
+      cbOwnEl('cbOwnPerm').value = own.own.permissionMode || ''
+      cbOwnEl('cbOwnModel').value = own.own.model || ''
+    }
+    cbOwnShowInstall()
+    const w = own.worker
+    if (seen) {
+      seen.textContent = !own.ownWorker ? t('cb.own.worker_shared')
+        : w.online ? t('cb.own.worker_online', { host: w.host || t('cb.health.unknown_host'), ago: cbAgo(w.lastSeenAt) })
+        : w.lastSeenAt ? t('cb.own.worker_offline', { ago: cbAgo(w.lastSeenAt), project: mine.project })
+        : t('cb.own.worker_never')
+    }
+    if (botState) {
+      let text
+      if (!own.botConfigured) text = t(own.shared.botConfigured ? 'cb.own.bot_uses_shared' : 'cb.own.bot_none')
+      else if (own.bot && own.bot.reason === 'ok') text = t('cb.own.bot_ok', { name: own.bot.username || own.bot.name })
+      else text = t('cb.own.bot_unverified', { msg: (own.bot && own.bot.error) || t('cb.card.bot_no_reason') })
+      if (own.botConfigured && health && health.enabled === false) text += ' ' + t('cb.own.bot_bridge_off')
+      botState.textContent = text
+    }
+    const clear = cbOwnEl('cbOwnBotClearBtn')
+    if (clear) clear.hidden = !own.botConfigured
+  }
+
+  /** Saves a part of one programmer's settings and redraws the window and the cards behind it. */
+  async function cbSaveOwn(button, statusId, body) {
+    const project = window._cbModalProject
+    const status = cbOwnEl(statusId)
+    if (!project) return false
+    button.disabled = true
+    if (status) status.textContent = t('cb.skills.working')
+    try {
+      await cbPostJson('/api/code/projects/' + encodeURIComponent(project) + '/settings', body)
+      if (window._cbModalProject !== project) return true
+      _cbOwnFilled = ''
+      if (status) status.textContent = t('cb.own.saved')
+      await cbRefresh()
+      await loadCodeBridgeCards()
+      if (typeof loadAgents === 'function') loadAgents()
+      return true
+    } catch (err) {
+      if (status) status.textContent = t('cb.err.failed', { msg: err.message })
+      return false
+    } finally {
+      button.disabled = false
+    }
   }
 
   // ---- projektek -------------------------------------------------------
@@ -47917,7 +48113,8 @@ async function _intezoCfgSave() {
       return
     }
     _cbCandidates = (resp && resp.candidates) || []
-    const online = Boolean(_cbLastHealth && _cbLastHealth.workerOnline)
+    // #1005: the folder list comes from the shared executor; the response says whether THAT one is live.
+    const online = typeof (resp && resp.workerOnline) === 'boolean' ? resp.workerOnline : Boolean(_cbLastHealth && _cbLastHealth.workerOnline)
     // ★ A NULLA KET DOLGOT JELENTHET. Ha a vegrehajto FUT, de a vezerlopult
     //   indulasa ota meg nem erkezett tole EGY jelentes sem (`reported`), akkor
     //   a nulla nem azt jelenti, hogy nincs nyitva semmi -- azt, hogy meg nem
@@ -48076,18 +48273,26 @@ async function _intezoCfgSave() {
       keepScroll = preserveScrollBegin(document.getElementById('cbModalBody'), { view: _cbTab })
       const mine = cbWindowRow(rows)
       cbRenderWindowHead(mine)
-      cbRenderHealth(health, mine)
+      // #1005: in one programmer's window the executor, the bot and the settings are that programmer's.
+      let own = null
+      if (mine && !mine.unknown) {
+        try { own = await cbFetch('/api/code/projects/' + encodeURIComponent(mine.project) + '/settings') } catch (_) { own = null }
+        if (moved()) return
+      }
+      const view = cbScopedHealth(health, mine, own)
+      cbRenderHealth(view, mine)
+      void cbRenderOwn(mine, own, health)
       // Az Attekintes ful harom uj eleme. Kikapcsolt hidnal is KELL: pont akkor
       // kell latni az identitast es az "Inditas" gombot.
       cbRenderIdentity(health)
-      cbRenderService(health, mine)
+      cbRenderService(view, mine)
       cbRenderServiceProjects(health, rows)
       if (Array.isArray(rows)) cbRenderProjects(cbWindowOnly(rows))
       else {
         const table = document.getElementById('cbProjectsTable')
         if (table) table.innerHTML = '<p class="subtitle">' + escapeHtml(t('cb.service.projects_unknown')) + '</p>'
       }
-      cbRenderTiles(health)
+      cbRenderTiles(view)
     } catch (e) {
       const el = document.getElementById('cbHealthText')
       if (el) el.innerHTML = '<strong>' + escapeHtml(t('cb.err.health')) + '</strong> ' + escapeHtml(e.message)
@@ -48433,6 +48638,21 @@ async function _intezoCfgSave() {
     }
     const dot = document.getElementById('cbServiceDot')
     if (dot) dot.className = 'process-dot'
+    // #1005: nothing typed or shown for the previous programmer survives.
+    _cbOwnFilled = ''
+    _cbOwnOptions = ''
+    for (const id of ['cbOwnCard', 'cbOwnBotCard', 'cbOwnInstall']) {
+      const el = document.getElementById(id)
+      if (el) el.hidden = true
+    }
+    for (const id of ['cbOwnWorkerSeen', 'cbOwnBotState', 'cbOwnStatus', 'cbOwnBotStatus', 'cbOwnInstallCmd']) {
+      const el = document.getElementById(id)
+      if (el) el.textContent = ''
+    }
+    for (const id of ['cbOwnBotToken', 'cbOwnChats']) {
+      const el = document.getElementById(id)
+      if (el) el.value = ''
+    }
   }
   window._cbResetWindow = cbResetWindow
 
@@ -48478,9 +48698,10 @@ async function _intezoCfgSave() {
     // Harom allapot, mert harom kulon teendo. A "meg soha nem jelentkezett" NEM
     // ugyanaz, mint a "jelentkezett, de elhallgatott": az elso telepitest ker,
     // a masodik azt, hogy nezd meg, mi tortent a masik gepen.
+    const own = !!(mine && health.ownWorker)
     if (health.workerOnline) worker.textContent = t('cb.service.worker_online')
-    else if (health.lastSeenAt) worker.textContent = t('cb.service.worker_offline', { ago: cbAgo(health.lastSeenAt) })
-    else worker.textContent = t('cb.service.worker_never')
+    else if (health.lastSeenAt) worker.textContent = own ? t('cb.own.worker_offline', { ago: cbAgo(health.lastSeenAt), project: mine.project }) : t('cb.service.worker_offline', { ago: cbAgo(health.lastSeenAt) })
+    else worker.textContent = own ? t('cb.own.worker_never') : t('cb.service.worker_never')
   }
 
   // The general view (opened without a card): one row per programmer, each with its own Start / Stop (#987, #999).
@@ -48657,6 +48878,10 @@ async function _intezoCfgSave() {
 
   // ---- esemenyek -------------------------------------------------------
 
+  document.addEventListener('change', function (e) {
+    if (e.target instanceof Element && e.target.id === 'cbOwnWorker') cbOwnShowInstall()
+  })
+
   document.addEventListener('click', async function (e) {
     const tgt = e.target
     if (!(tgt instanceof Element)) return
@@ -48754,13 +48979,37 @@ async function _intezoCfgSave() {
       return
     }
 
-    if (tgt.id === 'cbDlPs1' || tgt.id === 'cbDlCmd') {
-      window.location.href = '/api/code/worker-script?file=' + (tgt.id === 'cbDlCmd' ? 'cmd' : 'ps1')
+    const dl = tgt.id === 'cbDlPs1' ? 'ps1' : tgt.id === 'cbDlCmd' ? 'cmd' : tgt.dataset && tgt.dataset.cbDl
+    if (dl) {
+      // Fetched, not navigated to: a navigation cannot carry the token and shows "Unauthorized" instead.
+      await window._apiNavigate('/api/code/worker-script?file=' + dl, true, 'marvin-code-worker.' + dl)
+      return
+    }
+    if (tgt.id === 'cbOwnSaveBtn') {
+      await cbSaveOwn(tgt, 'cbOwnStatus', {
+        ownWorker: document.getElementById('cbOwnWorker').checked,
+        permissionMode: document.getElementById('cbOwnPerm').value,
+        model: document.getElementById('cbOwnModel').value,
+      })
+      return
+    }
+    if (tgt.id === 'cbOwnBotSaveBtn') {
+      const token = document.getElementById('cbOwnBotToken')
+      const ok = await cbSaveOwn(tgt, 'cbOwnBotStatus', {
+        botToken: token.value.trim(),
+        allowedChatIds: document.getElementById('cbOwnChats').value,
+      })
+      if (ok) token.value = ''
+      return
+    }
+    if (tgt.id === 'cbOwnBotClearBtn') {
+      if (!confirm(t('cb.own.bot_clear_confirm', { name: window._cbModalProject }))) return
+      await cbSaveOwn(tgt, 'cbOwnBotStatus', { botToken: null })
       return
     }
 
-    if (tgt.id === 'cbCopyInstall') {
-      const cmd = document.getElementById('cbInstallCmd')
+    if (tgt.id === 'cbCopyInstall' || tgt.id === 'cbOwnCopy') {
+      const cmd = document.getElementById(tgt.id === 'cbOwnCopy' ? 'cbOwnInstallCmd' : 'cbInstallCmd')
       if (cmd) {
         try { await navigator.clipboard.writeText(cmd.textContent) ; showToast(t('cb.copy.done')) }
         catch (err) { showToast(t('cb.copy.denied'), { type: 'error' }) }

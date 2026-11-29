@@ -85,7 +85,8 @@ describe('the VS Code executors are on the list, and their absence is explained'
   })
 
   it('an offline worker does not hide the projects -- the task queues up', () => {
-    expect(APP).toContain('const note = health.workerOnline')
+    // #1005: each programmer is judged by its own executor.
+    expect(APP).toContain('const note = projects.some((p) => cbRowWorkerOnline(p, health.workerOnline))')
   })
 
   it('a code: row is labelled as its project, not as a broken agent id', () => {

@@ -883,7 +883,7 @@ describe('telegram command surface', () => {
     it('the poller transcribes a voice note instead of dropping it, and answers any other media', async () => {
       const { readFileSync } = await import('node:fs')
       const src = readFileSync(new URL('../web/code-bridge-telegram.ts', import.meta.url), 'utf8')
-      expect(src).toContain('transcribeWithBotToken(voiceId, CODE_BOT_TOKEN)')
+      expect(src).toContain('transcribeWithBotToken(voiceId, bot.token, bot.shared ? undefined : bot.key)')
       expect(src).toMatch(/not_installed/)
       expect(src).toMatch(/Csak szoveget vagy hang/)
       const voice = readFileSync(new URL('../web/routes/voice.ts', import.meta.url), 'utf8')

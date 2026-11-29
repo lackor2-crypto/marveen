@@ -38,7 +38,7 @@ import { measureState, startMeasure, remeasureStaleSnapshotOnce } from '../upstr
 import { exactTmuxTarget } from '../tmux-target.js'
 import { detectReauthNeeded } from '../reauth-detect.js'
 import { MAIN_CHANNELS_SESSION } from '../main-agent.js'
-import { listCodeSessions, codeBridgeHealth, codeSessionRunning } from '../code-bridge-store.js'
+import { listCodeSessions, codeProjectWorkerOnline, codeSessionRunning } from '../code-bridge-store.js'
 import { KEY_SERVICE_CATALOG } from '../key-service-dependents.js'
 import { keyServiceView } from '../key-service-slots.js'
 import { gitAccountsWithToken } from '../../git-accounts.js'
@@ -578,9 +578,9 @@ export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
     // "Fut": a vegrehajto valaszol-e. Nem talalgatas -- ugyanaz a meres, ami a
     // kartyan is all; ha a worker halott, a hid all, akkor is, ha a projekt be
     // van kotve.
-    const codeWorkerOnline = external > 0 && codeBridgeHealth().workerOnline
     // #987: a paused project does not count as running.
-    const externalRunning = listCodeSessions().filter(s => codeSessionRunning(s, codeWorkerOnline)).length
+    // #1005: each programmer is judged by its own executor.
+    const externalRunning = listCodeSessions().filter(s => codeSessionRunning(s, codeProjectWorkerOnline(s.project))).length
 
     const db0 = getDb()
     const memStats = db0.prepare("SELECT COUNT(*) as c FROM memories").get() as { c: number }
@@ -673,7 +673,7 @@ export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
         id: `vscode:${s.project}`,
         label: s.project,
         role: 'member',
-        running: codeSessionRunning(s, codeWorkerOnline),
+        running: codeSessionRunning(s, codeProjectWorkerOnline(s.project)),
         hasAvatar: false,
         avatarUrl: '',
       })

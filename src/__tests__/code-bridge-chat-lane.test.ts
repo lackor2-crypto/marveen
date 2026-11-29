@@ -81,13 +81,15 @@ describe('#433: chat lane', () => {
   it('the claim route forwards only the literal chat lane', () => {
     const route = readFileSync(join(ROOT, 'src', 'web', 'routes', 'code.ts'), 'utf8')
     expect(route).toMatch(/body\.lane === 'chat'/)
-    expect(route).toMatch(/claimNextCodeTask\(host, Date\.now\(\), lane\)/)
+    expect(route).toMatch(/claimNextCodeTask\(host, Date\.now\(\), lane, workerProject\)/)
   })
 
   it('the Windows worker has a chat lane: own mutex, own alive file, no discovery, started by the main worker', () => {
     const ps = readFileSync(join(ROOT, 'scripts', 'windows', 'marvin-code-worker.ps1'), 'utf8')
     expect(ps).toMatch(/\[string\]\$Lane = ''/)
-    expect(ps).toContain("'Global\\MarvinCodeWorker.chat'")
+    // #1005: the project key sits between the base name and the lane suffix.
+    expect(ps).toContain("$mutexName = 'Global\\MarvinCodeWorker' + ")
+    expect(ps).toContain("'.chat' + ")
     expect(ps).toContain("'alive-chat.txt'")
     expect(ps).toMatch(/\$claimBody\['lane'\] = 'chat'/)
     expect(ps).toMatch(/if \(\(-not \$script:IsChatLane\) -and \(-not \$claim/)

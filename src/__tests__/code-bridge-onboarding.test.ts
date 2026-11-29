@@ -72,8 +72,10 @@ describe('beuzemelesi lista', () => {
 
   it('every step points at a card that actually exists', () => {
     const fn = app.slice(app.indexOf('function cbSetupStepList('), app.indexOf('function cbRenderSetup('))
-    const targets = [...fn.matchAll(/target: '([A-Za-z]+)'/g)].map((m) => m[1])
-    expect(targets.length).toBe(4)
+    const lines = [...fn.matchAll(/target: (.+),$/gm)].map((m) => m[1]!)
+    expect(lines.length).toBe(4)
+    // #1005: a step may point at the programmer's own box instead of the shared card.
+    const targets = lines.flatMap((l) => [...l.matchAll(/'(cb[A-Za-z]+)'/g)].map((m) => m[1]!))
     for (const id of targets) expect(html).toContain(`id="${id}"`)
   })
 
@@ -244,7 +246,7 @@ describe('a kod-hid a VS Code kartya alatt nyilik', () => {
   })
 
   it('the window opens from the card and closes cleanly', () => {
-    expect(app).toContain('function openCodeBridgeModal(project)')
+    expect(app).toContain('function openCodeBridgeModal(project, tab)')
     // #987: the card hands over its own project, so the window can mark that row.
     expect(app).toContain("card.addEventListener('click', () => openCodeBridgeModal(e.project))")
     // Bezaraskor le kell allnia az 5 masodperces kornek: lapnal ezt a

@@ -50,7 +50,7 @@ describe('a beallitas vegig megy: sema -> API -> worker -> CLI', () => {
     // Boss, 2026-09-13: a rejtett dispatch-session modelljet CSAK a dashboardrol
     // lehet allitani, ezert a claim NEM a boot-ideju CODE_MODEL konstanst adja
     // (az csak restart utan valtozna -> disz), hanem az elo override-ot.
-    expect(ROUTES).toMatch(/permissionMode: CODE_PERMISSION_MODE, model: effectiveDispatchModel\(\)/)
+    expect(ROUTES).toMatch(/permissionMode: projectPermissionMode\(task\.project, CODE_PERMISSION_MODE\),\s*model: projectDispatchModel\(task\.project, effectiveDispatchModel\(\)\)/)
     // A helper tenylegesen az elo beallitas-tarbol olvas, nem a konstansbol.
     expect(ROUTES).toMatch(/function effectiveDispatchModel\(\)[\s\S]*getEffectiveSettingValue\('CODE_MODEL'\)/)
     // Regresszio-orzes: a claim-valasz NE a puszta boot-konstanst adja vissza.
