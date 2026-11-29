@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID, currentOwnerName } from '../config.js'
+import { hasNoInbox } from './agent-mailbox.js'
 import { resolveAgentChannelStateDir } from './voice-directive.js'
 import {
   getPendingMessages,
@@ -132,11 +133,13 @@ function notifyOrchestratorOfStuckSession(agent: string, session: string, stuckM
   }
 }
 
-function notifyOrchestratorOfFailedHandoff(msg: AgentMessage, reason: string): void {
+export function notifyOrchestratorOfFailedHandoff(msg: AgentMessage, reason: string): void {
   try {
     // A failed message to the main agent can't happen (pull model), but guard
     // anyway so we never loop a notification back onto itself.
     if (msg.to_agent === MAIN_AGENT_ID) return
+    // #1015: there is nobody to re-send to or to check.
+    if (hasNoInbox(msg.to_agent)) return
     const preview = (msg.content ?? '').slice(0, 220)
     createAgentMessage(
       'system',

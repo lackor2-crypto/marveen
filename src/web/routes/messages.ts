@@ -18,6 +18,7 @@ const RESERVED_SENDERS = new Set([COORDINATOR_AGENT_ID, OWNER_DASHBOARD_SENDER])
 import { isKnownAgent } from '../agent-config.js'
 import { OWNER_NAME, currentOwnerName } from '../../config.js'
 import { readBody, json, jsonMaybeGzip, reqLang } from '../http-helpers.js'
+import { hasNoInbox, isOwnerId } from '../agent-mailbox.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
 import { notLiveText } from '../../agent-live-gate.js'
 import { decideLiveRecipient } from '../agent-live-gate-runner.js'
@@ -307,16 +308,23 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
       // markMessageDone on this notification; we skip creating ANOTHER notification
       // when the original content is already a completion report).
       if (done && done.from_agent !== done.to_agent && !done.content.startsWith('[Eredmény]')
-        && !RESERVED_SENDERS.has(sanitizeAgentIdent(done.to_agent))) {
+        && !RESERVED_SENDERS.has(sanitizeAgentIdent(done.to_agent))
+        // #1015: an undeliverable report became a handoff-failure notice, whose
+        // closing queued the next undeliverable report.
+        && !hasNoInbox(done.from_agent)) {
         const summary = result ? result.slice(0, 500) : '(nincs eredmény)'
         // #1008: a delegator that is not live gets nothing queued; with nobody
         // to take the report it stays on the original message's result.
         try {
-          createAgentMessage(
+          const report = createAgentMessage(
             done.to_agent,
             done.from_agent,
             `[Eredmény] msg_id:${id} status:${newStatus}\n\n${summary}`,
           )
+          // The owner reads it on the Messages page; left pending it would fail.
+          if (report.to_agent === done.from_agent && isOwnerId(report.to_agent)) {
+            markMessageDone(report.id, 'Shown to the owner on the Messages page')
+          }
         } catch (err) {
           logger.warn({ err, id, delegator: done.from_agent }, 'Completion report not queued')
         }
