@@ -328,6 +328,17 @@ fi
 # retries next time instead of marking a half-deploy as done.
 printf '%s\n' "$TARGET" > "$SHA_FILE" 2>/dev/null || true
 
+# --- Shipped skills (#1021). A landed fix to a shipped skill reaches this
+# install's copy here -- ONLY a copy nobody edited (see scripts/seed-refresh.sh).
+# Never fatal: a refresh problem must not stop the deploy.
+if [ -f "$ROOT/scripts/seed-refresh.sh" ]; then
+  if seed_out="$(INSTALL_DIR="$ROOT" SEED_REFRESH_REF="$TARGET" bash "$ROOT/scripts/seed-refresh.sh" skills 2>&1)"; then
+    [ -n "$seed_out" ] && log "skill refresh: $seed_out"
+  else
+    log "skill refresh FAILED (the deploy goes on): $seed_out"
+  fi
+fi
+
 # --- 6. Restart through systemd (never a hand-rolled node process). ---------
 if ! bash -c "$RESTART_CMD" 2>>"$LOG"; then
   log "restart FAILED for $SHORT ($RESTART_CMD)."
