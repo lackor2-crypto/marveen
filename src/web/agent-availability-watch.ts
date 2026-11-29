@@ -17,7 +17,7 @@ import { mainAgentEffectiveConfigDir, resolveMainAgentConfigDir } from './agent-
 import { activeYearKeyFile } from './claude-year-key.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { createAgentMessage, getPendingMessages } from '../db.js'
-import { listBrokerCandidateNames, readAgentPane, readAgentPaneAsync, readBrokerCandidate } from './context-broker-store.js'
+import { listBrokerCandidateNames, readAgentPaneAsync, readBrokerCandidate } from './context-broker-store.js'
 import { BackgroundCache } from './remote-status-cache.js'
 import { paneShowsLimitBlock } from '../pane-state.js'
 import { detectReauthNeeded } from './reauth-detect.js'
@@ -132,8 +132,9 @@ export function applyPaneEvidence(a: AgentAvailability, pane: string | null): Ag
 }
 
 /** Measure the whole fleet now (no I/O besides reading sessions and snapshots). */
-/** `panes`: screens already read (asynchronously) by the caller; an agent missing from it is read synchronously. */
-export function measureFleet(prev: Record<string, AgentAvailability>, now: number, panes?: Record<string, string | null>): AgentAvailability[] {
+/** `panes`: screens already read (asynchronously) by the caller. An agent missing from it has no screen evidence:
+ *  the measurement never reads a screen itself, so it never forks tmux on the main thread (#991). */
+export function measureFleet(prev: Record<string, AgentAvailability>, now: number, panes: Record<string, string | null> = {}): AgentAvailability[] {
   return listBrokerCandidateNames().map((agent) => {
     const snap = readRateLimitSnapshot(agent)
     const windows = [
@@ -143,7 +144,7 @@ export function measureFleet(prev: Record<string, AgentAvailability>, now: numbe
     ].filter((w): w is NonNullable<typeof w> => !!w)
     const cand = readBrokerCandidate(agent)
     const m = measureAvailability(cand, windows, now, prev[agent], agentSignedOut(agent))
-    const seen = applyPaneEvidence(m, m.available ? (panes && agent in panes ? panes[agent]! : readAgentPane(agent)) : null)
+    const seen = applyPaneEvidence(m, m.available ? (panes[agent] ?? null) : null)
     // Keep the previous "since" when the screen merely confirms the state that was already stored.
     return seen !== m && prev[agent]?.reason === seen.reason && prev[agent]?.available === seen.available ? { ...seen, since: prev[agent]!.since } : seen
   })
@@ -185,25 +186,25 @@ function readPendingSummary(agent: string): PendingSummary {
   return { cards: pending.cards, memories: pending.memories, waitingMessages, unreadable }
 }
 
-// #991: a stale view is rebuilt from screens refreshed off the main thread; only the first read of an agent forks synchronously.
+// #991: a stale view is rebuilt from screens read off the main thread, the first read of an agent included.
 const servedPanes = new BackgroundCache<string | null>(10_000)
 
 /** The served view: the watcher's state when fresh, otherwise a live measurement. */
-export function currentAvailability(now: number = Date.now()): AgentAvailability[] {
+export async function currentAvailability(now: number = Date.now()): Promise<AgentAvailability[]> {
   const state = readAvailabilityState()
   const stored = Object.values(state.agents)
   const fresh = stored.length > 0 && stored.every((a) => now - a.measuredAt < 3 * AVAILABILITY_INTERVAL_MS)
   if (fresh) return stored
-  const panes = Object.fromEntries(listBrokerCandidateNames().map((agent) =>
-    [agent, servedPanes.get(agent, Date.now(), () => readAgentPaneAsync(agent), () => readAgentPane(agent))]))
-  return measureFleet(state.agents, now, panes)
+  const panes = Object.fromEntries(await Promise.all(listBrokerCandidateNames().map(async (agent) =>
+    [agent, await servedPanes.getAsync(agent, Date.now(), () => readAgentPaneAsync(agent))] as const)))
+  return measureFleet(readAvailabilityState().agents, now, panes)
 }
 
 /** Failed sends in a row per agent. In memory on purpose: a dashboard restart
  *  is a fair reason to try again from the start. */
 const notifyFailures = new Map<string, number>()
 
-export function availabilityTick(now: number = Date.now(), panes?: Record<string, string | null>): void {
+export function availabilityTick(now: number = Date.now(), panes: Record<string, string | null> = {}): void {
   try {
     const state = readAvailabilityState()
     const prev = state.agents
@@ -250,7 +251,7 @@ export async function availabilityTickAsync(now: number = Date.now()): Promise<v
   const panes: Record<string, string | null> = {}
   try {
     await Promise.all(listBrokerCandidateNames().map(async (agent) => {
-      try { panes[agent] = await readAgentPaneAsync(agent) } catch { /* not read: the tick reads it itself */ }
+      try { panes[agent] = await readAgentPaneAsync(agent) } catch { /* not read: judged without screen evidence */ }
     }))
   } catch { /* fall through with what was read */ }
   availabilityTick(now, panes)

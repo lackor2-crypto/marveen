@@ -36,7 +36,7 @@ vi.mock('../db.js', () => ({
 }))
 vi.mock('../web/context-broker-store.js', () => ({
   listBrokerCandidateNames: () => ['worker'],
-  readAgentPane: () => h.pane,
+  readAgentPaneAsync: async () => h.pane,
   readBrokerCandidate: (agent: string) => ({ agent, running: h.running, usedPct: 100, usageAt: h.usageAt }),
 }))
 vi.mock('../web/rate-limit-status-io.js', () => ({
@@ -54,7 +54,7 @@ vi.mock('../web/pending-work.js', () => ({
   },
 }))
 
-const { availabilityTick, applyPaneEvidence, measureFleet, currentAvailability, readAvailabilityState, MAX_NOTIFY_ATTEMPTS } = await import('../web/agent-availability-watch.js')
+const { availabilityTick, availabilityTickAsync, applyPaneEvidence, measureFleet, currentAvailability, readAvailabilityState, MAX_NOTIFY_ATTEMPTS } = await import('../web/agent-availability-watch.js')
 
 const STATE = join(store, 'agent-availability.json')
 const LOG = join(store, 'agent-availability.log')
@@ -159,15 +159,15 @@ describe('availabilityTick', () => {
 })
 
 describe('currentAvailability', () => {
-  it('serves the stored state while fresh, and measures live once it is stale', () => {
+  it('serves the stored state while fresh, and measures live once it is stale', async () => {
     availabilityTick(NOW)
-    expect(currentAvailability(NOW + 60_000)[0]).toMatchObject({ agent: 'worker', available: false, measuredAt: NOW })
+    expect((await currentAvailability(NOW + 60_000))[0]).toMatchObject({ agent: 'worker', available: false, measuredAt: NOW })
     // Watcher stopped ticking: the answer must not be the frozen blocked entry.
-    expect(currentAvailability(RESET + 600_000)[0]).toMatchObject({ agent: 'worker', available: true, measuredAt: RESET + 600_000 })
+    expect((await currentAvailability(RESET + 600_000))[0]).toMatchObject({ agent: 'worker', available: true, measuredAt: RESET + 600_000 })
   })
-  it('answers on a fresh install, before any tick wrote a state file', () => {
+  it('answers on a fresh install, before any tick wrote a state file', async () => {
     writeFileSync(STATE, 'not json')
-    expect(currentAvailability(NOW)).toHaveLength(1)
+    await expect(currentAvailability(NOW)).resolves.toHaveLength(1)
   })
 })
 
@@ -199,25 +199,24 @@ describe('the session screen overrides the numbers', () => {
   it('measureFleet: numbers say ok, the screen says limit wall -> unavailable', () => {
     h.sevenPct = 10
     expect(measureFleet({}, NOW)[0]).toMatchObject({ available: true, reason: 'ok' })
-    h.pane = `${filler}\n${LIMIT}`
-    expect(measureFleet({}, NOW)[0]).toMatchObject({ available: false, reason: 'quota' })
+    expect(measureFleet({}, NOW, { worker: `${filler}\n${LIMIT}` })[0]).toMatchObject({ available: false, reason: 'quota' })
   })
 
   it('measureFleet keeps the old "since" when the screen only confirms the stored state', () => {
     h.sevenPct = 10
-    h.pane = `${filler}\n${LIMIT}`
-    const first = measureFleet({}, NOW)[0]!
-    const again = measureFleet({ worker: first }, NOW + 60_000)[0]!
+    const panes = { worker: `${filler}\n${LIMIT}` }
+    const first = measureFleet({}, NOW, panes)[0]!
+    const again = measureFleet({ worker: first }, NOW + 60_000, panes)[0]!
     expect(again).toMatchObject({ available: false, reason: 'quota', since: first.since, measuredAt: NOW + 60_000 })
   })
 
-  it('the tick then stores the screen verdict, and the wall clearing is an "available" edge', () => {
+  it('the tick then stores the screen verdict, and the wall clearing is an "available" edge', async () => {
     h.sevenPct = 10
     h.pane = `${filler}\n${LIMIT}`
-    availabilityTick(NOW)
+    await availabilityTickAsync(NOW)
     expect(readAvailabilityState().agents.worker).toMatchObject({ available: false, reason: 'quota' })
     h.pane = filler
-    availabilityTick(NOW + 60_000)
+    await availabilityTickAsync(NOW + 60_000)
     expect(readAvailabilityState().agents.worker).toMatchObject({ available: true, reason: 'ok' })
     expect(h.sent).toHaveLength(1)
   })

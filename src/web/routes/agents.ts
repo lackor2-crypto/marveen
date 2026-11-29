@@ -112,7 +112,6 @@ import {
   getAgentProcessInfo,
   agentSessionName,
   sendPromptToSession,
-  capturePane,
   capturePaneAsync, answerLoginMethodMenu, paneShowsLoginMethodMenu,
   capturePaneStrippedAsync,
 } from '../agent-process.js'
@@ -366,12 +365,12 @@ const remotePaneCache = new BackgroundCache<string | null>(3000)
 // poll old, which is what they already were.
 const localPaneCache = new BackgroundCache<string | null>(2500)
 
-function summaryPane(name: string, host: string | null): string | null {
-  return host
-    ? remotePaneCache.get(name, Date.now(), () => capturePaneStrippedAsync(agentSessionName(name), host), () => null)
-    // Stale-while-revalidate: only the very first read of an agent forks synchronously. The old fixed-age read forked a tmux
-    // capture on the event loop for every agent whose cached pane was 5 s old (hidden tab, slow poll): up to a 1.2 s freeze.
-    : localPaneCache.get(name, Date.now(), () => capturePaneAsync(agentSessionName(name)), () => capturePane(agentSessionName(name)))
+function summaryPane(name: string, host: string | null): Promise<string | null> {
+  // A remote agent never makes the request wait for ssh: nothing on the first read, the screen on the next poll.
+  if (host) return Promise.resolve(remotePaneCache.get(name, Date.now(), () => capturePaneStrippedAsync(agentSessionName(name), host), () => null))
+  // Stale-while-revalidate, and no synchronous fork at all (#991): the first read of every agent after a restart used
+  // to fork one capture per agent inside a single request. Asked for in the same turn, they now share ONE tmux process.
+  return localPaneCache.getAsync(name, Date.now(), () => capturePaneAsync(agentSessionName(name)))
 }
 
 // Resolve an agent's run state, cached for remote agents to avoid blocking on
@@ -669,7 +668,7 @@ async function getAgentSummary(name: string, sessionStarts?: Map<string, number>
     // poll runs (every 3 s) the list reuses its capture instead of forking one
     // per agent; an entry older than 5 s is re-captured, so a badge never
     // rests on an old screen. Remote panes no longer wait on ssh here.
-    running ? detectReauthNeeded(summaryPane(name, remote.host)) : { needsReauth: false },
+    running ? detectReauthNeeded(await summaryPane(name, remote.host)) : { needsReauth: false },
     authMode,
   )
 
@@ -930,7 +929,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
   // window rolls over. The watcher keeps it fresh every minute; a stale or
   // missing state is measured live, so a fresh install answers at once too.
   if (path === '/api/agents/availability' && method === 'GET') {
-    json(res, { agents: currentAvailability() })
+    json(res, { agents: await currentAvailability() })
     return true
   }
 
@@ -984,14 +983,23 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     const quotaExhaustedOf = (running: boolean, key: string): boolean =>
       running && snapshotShowsQuotaExhausted(readRateLimitSnapshot(key), Date.now())
 
+    // Every pane is asked for BEFORE the first one is awaited, so that all the reads of this poll share one tmux
+    // process -- and none of them, not even the first after a restart, runs on the event loop (#991).
+    const mainPaneRead = localPaneCache.getAsync(MAIN_CHANNELS_SESSION, Date.now(), () => capturePaneAsync(MAIN_CHANNELS_SESSION))
+    // The main agent is listed separately; an agents/<main-id> dir (it exists on some installs) must not add it
+    // again as an isMain:false worker.
+    const workers = withoutMainAgent(listAgentNames()).map((name) => {
+      // Remote agents: resolve run state + pane through the short-TTL caches so
+      // this 3s-polled endpoint never blocks the event loop on an ssh timeout.
+      const host = readAgentRemoteHost(name)
+      const runState = agentRunStateCached(name, host != null)
+      const running = runState === 'running'
+      return { name, runState, running, paneRead: running ? summaryPane(name, host) : Promise.resolve(null) }
+    })
+
     // Main agent runs in the --channels session, not agent-<name>.
     {
-      const mainPane = localPaneCache.get(
-        MAIN_CHANNELS_SESSION,
-        Date.now(),
-        () => capturePaneAsync(MAIN_CHANNELS_SESSION),
-        () => capturePane(MAIN_CHANNELS_SESSION),
-      )
+      const mainPane = await mainPaneRead
       const running = mainPane !== null
       const mainCompaction = compactionOf(MAIN_AGENT_ID, true)
       entries.push({
@@ -1006,25 +1014,8 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       })
     }
 
-    // The main agent is listed separately above; an agents/<main-id> dir (it
-    // exists on some installs) must not add it again as an isMain:false worker.
-    for (const name of withoutMainAgent(listAgentNames())) {
-      // Remote agents: resolve run state + pane through the short-TTL caches so
-      // this 3s-polled endpoint never blocks the event loop on an ssh timeout.
-      const host = readAgentRemoteHost(name)
-      const runState = agentRunStateCached(name, host != null)
-      const running = runState === 'running'
-      let pane: string | null = null
-      if (running) {
-        pane = host
-          ? remotePaneCache.get(name, Date.now(), () => capturePaneStrippedAsync(agentSessionName(name), host), () => null)
-          : localPaneCache.get(
-              name,
-              Date.now(),
-              () => capturePaneAsync(agentSessionName(name)),
-              () => capturePane(agentSessionName(name)),
-            )
-      }
+    for (const { name, runState, running, paneRead } of workers) {
+      const pane = await paneRead
       const compaction = compactionOf(name, false)
       const state = runState === 'unreachable'
         ? 'unreachable'

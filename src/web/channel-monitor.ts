@@ -501,10 +501,10 @@ const PANE_ERROR_CLEAR_MS = 5 * 60 * 1000
 const paneMenuState: Map<string, PaneErrorAlertState> = new Map()
 
 /** #543: is this agent proven unavailable right now? Fail-open: any error reading the measurement means "not quiet". */
-function quietVerdictFor(agent: string): QuietVerdict {
+async function quietVerdictFor(agent: string): Promise<QuietVerdict> {
   try {
     const now = Date.now()
-    return quietForUnavailable(currentAvailability(now), agent, now, 3 * AVAILABILITY_INTERVAL_MS)
+    return quietForUnavailable(await currentAvailability(now), agent, now, 3 * AVAILABILITY_INTERVAL_MS)
   } catch {
     return { quiet: false }
   }
@@ -1720,12 +1720,13 @@ export function startChannelPluginMonitor(): NodeJS.Timeout | null {
           // and 514 silent Sonnet turns on this install). Probe for the dialog
           // first and answer it safely (option 1, keep the configured model);
           // only a genuine menu gets the blind Escape.
-          const paneNow = await capturePaneStrippedAsync(t.session)
           // #543 (owner, 2026-10-10): an agent that is PROVEN unavailable (spent quota, stopped) is not "stuck in a
           // menu" -- its panel shows the limit screen. No alert and no keystroke until it is back; a login in
           // progress is the one thing still reported, because the owner is doing that by hand. When availability
           // cannot be read the verdict is "not quiet" and everything below runs as before.
-          const quiet = quietVerdictFor(t.isMarveen ? MAIN_AGENT_ID : (t.agentName ?? ''))
+          const quiet = await quietVerdictFor(t.isMarveen ? MAIN_AGENT_ID : (t.agentName ?? ''))
+          // #991: captured AFTER the awaited verdict, so the keystroke decision rests on the newest screen.
+          const paneNow = await capturePaneStrippedAsync(t.session)
           // The panel itself is proof too: the limit screen ("Stop and wait for limit to reset") appears up to a
           // measurement interval BEFORE availability flips to quota (2026-10-23, lackor3: the menu was seen at 09:14:11,
           // availability flipped at 09:14:13 -- the watcher alerted and sent Escape in that gap).

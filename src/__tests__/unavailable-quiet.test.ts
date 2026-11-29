@@ -31,7 +31,7 @@ describe('quietForUnavailable', () => {
 describe('the menu watcher uses it (wiring)', () => {
   const src = readFileSync(join(__dirname, '..', 'web', 'channel-monitor.ts'), 'utf8')
   it('the quiet branch comes first, keeps the login notice, and sends neither an alert nor a key', () => {
-    const at = src.indexOf('const quiet = quietVerdictFor(')
+    const at = src.indexOf('const quiet = await quietVerdictFor(')
     expect(at).toBeGreaterThan(0)
     const branch = src.slice(at, src.indexOf('} else if (paneNow == null) {', at))
     expect(branch).toContain('if ((quiet.quiet || limitScreen) && !(paneNow != null && detectsLoginInProgress(paneNow))) {')
@@ -41,7 +41,16 @@ describe('the menu watcher uses it (wiring)', () => {
     // every agent alike: the main agent is looked up by its configured id, never by a name in the code
     expect(src).toContain("quietVerdictFor(t.isMarveen ? MAIN_AGENT_ID : (t.agentName ?? ''))")
   })
+  // #991: the verdict is awaited now, so the screen has to be read AFTER it -- nothing asynchronous may sit between
+  // the last look at the panel and the keystroke decision.
+  it('the screen is captured after the awaited verdict, right before the decision', () => {
+    const verdict = src.indexOf('const quiet = await quietVerdictFor(')
+    const capture = src.indexOf('const paneNow = await capturePaneStrippedAsync(t.session)')
+    const decision = src.indexOf('if ((quiet.quiet || limitScreen)')
+    expect(capture).toBeGreaterThan(verdict)
+    expect(src.slice(capture, decision).match(/\bawait\b/g)).toHaveLength(1)
+  })
   it('a failure to read availability means "not quiet"', () => {
-    expect(src).toMatch(/function quietVerdictFor\(agent: string\): QuietVerdict \{\s*try \{[\s\S]*?\} catch \{\s*return \{ quiet: false \}/)
+    expect(src).toMatch(/async function quietVerdictFor\(agent: string\): Promise<QuietVerdict> \{\s*try \{[\s\S]*?await currentAvailability[\s\S]*?\} catch \{\s*return \{ quiet: false \}/)
   })
 })

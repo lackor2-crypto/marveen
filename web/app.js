@@ -2138,11 +2138,14 @@ function availabilityChip(agentId) {
   if (av.available) {
     return '<span class="act-avail act-avail-ok" title="' + escapeHtml(t('activity.avail.ok_tip')) + '">' + escapeHtml(t('activity.avail.ok')) + '</span>'
   }
-  const label = av.reason === 'stopped' ? t('activity.avail.stopped') : t('activity.avail.quota')
+  // Every reason keeps its own name: a signed-out agent is not one that waits for a quota reset.
+  const signedOut = av.reason === 'signed_out'
+  const label = t(signedOut ? 'activity.avail.signed_out' : (av.reason === 'stopped' ? 'activity.avail.stopped' : 'activity.avail.quota'))
   const resets = av.resetsAt
     ? ' · ' + t('activity.avail.resets', { time: new Date(av.resetsAt).toLocaleString((window._lang || 'hu') === 'en' ? 'en-US' : 'hu-HU', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })
     : ''
-  return '<span class="act-avail act-avail-off" title="' + escapeHtml(t('activity.avail.off_tip')) + '">' + escapeHtml(label + resets) + '</span>'
+  const tip = t(signedOut ? 'activity.avail.signed_out_tip' : 'activity.avail.off_tip')
+  return '<span class="act-avail act-avail-off" title="' + escapeHtml(tip) + '">' + escapeHtml(label + resets) + '</span>'
 }
 
 async function loadActivity() {

@@ -59,7 +59,7 @@ export async function cardNudgeTick(now: number = Date.now()): Promise<number> {
   inFlight = true
   try {
     const stored = readStored()
-    const available = new Map(currentAvailability(now).map((a) => [a.agent, a.available]))
+    const available = new Map((await currentAvailability(now)).map((a) => [a.agent, a.available]))
     const sentThisHour: Record<string, number> = {}
     for (const agent of Object.keys(stored.sent)) {
       stored.sent[agent] = (stored.sent[agent] ?? []).filter((t) => now - t < HOUR_MS)
