@@ -22,6 +22,15 @@ describe('no-file-send rule', () => {
     expect(b).not.toContain('Boss')
     expect(b).not.toContain('/home/')
   })
+  it('says the original stays where it was even when sending is asked for, in every copy of the rule', () => {
+    expect(buildNoFileSendBody()).toContain('az eredeti ott marad, ahol volt')
+    expect(NO_FILE_SEND_DISPATCH_HU).toContain('akkor is ott marad, ahol volt')
+    expect(NO_FILE_SEND_DISPATCH_EN).toContain('the original stays where it was')
+    expect(read('src/web/rule-digests.ts')).toContain('az eredeti ott marad, ahol volt')
+    expect(read('scripts/hooks/fresh-install-rule.py')).toContain('az eredeti akkor is a helyen marad')
+    expect(read('templates/CLAUDE.md.template')).toContain('az eredeti akkor is ott marad, ahol volt')
+    expect(read('seed-skills/marveen-learned-rules/SKILL.md')).toContain('az eredeti akkor is ott marad, ahol volt')
+  })
   it('is appended once, idempotently; skips the main agent and agents without CLAUDE.md', () => {
     const dir = agentDir(THROWAWAY)
     mkdirSync(dir, { recursive: true })
