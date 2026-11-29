@@ -8617,7 +8617,17 @@ async function loadOllamaModels() {
   const group = document.getElementById('ollamaModelGroup')
   const hint = document.getElementById('ollamaModelHint')
   if (!group) return
-  group.innerHTML = ''
+  const refill = (models) => {
+    const restore = rememberModelChoices()
+    group.innerHTML = ''
+    for (const m of models) {
+      const opt = document.createElement('option')
+      opt.value = m.name
+      opt.textContent = m.size ? `${m.name} (${m.size})` : m.name
+      group.appendChild(opt)
+    }
+    restore()
+  }
   const showHint = (text) => {
     if (!hint) return
     hint.textContent = text || ''
@@ -8630,17 +8640,13 @@ async function loadOllamaModels() {
     // Regi (tomb) valasz is elofordulhat, ha a bongeszo a korabbi oldalt tartja
     // gyorsitotarban: olyankor nincs verdict, es nem talalgatunk okot.
     const list = Array.isArray(data) ? { models: data, verdict: data.length ? 'ok' : null } : (data || {})
-    for (const m of (list.models || [])) {
-      const opt = document.createElement('option')
-      opt.value = m.name
-      opt.textContent = m.size ? `${m.name} (${m.size})` : m.name
-      group.appendChild(opt)
-    }
+    refill(list.models || [])
     const url = list.url || ''
     if (list.verdict === 'unreachable') showHint(t('agents.model.ollama_unreachable', { url, error: list.error || '' }))
     else if (list.verdict === 'no_models') showHint(t('agents.model.ollama_no_models', { url }))
     else if (list.verdict === 'embed_only') showHint(t('agents.model.ollama_embed_only', { url, n: list.totalModels }))
   } catch (e) {
+    refill([])
     // A lekerdezes maga hasalt el (halozat, JSON). A TENYLEGES uzenetet mondjuk
     // meg, nem egy kitalalt okot.
     showHint(t('agents.model.ollama_unreachable', { url: '', error: (e && e.message) || String(e) }))
@@ -8653,12 +8659,40 @@ async function loadOllamaModels() {
 let _elerhetoModellek = null
 let _elerhetoModellekNyelv = ''
 
+// #1012: refilling an <optgroup> removes the selected <option>, and the select
+// then silently jumps to its first entry -- the next save would store that. Take
+// this snapshot before touching the options and call the result afterwards.
+function rememberModelChoices() {
+  const kept = Array.from(document.querySelectorAll('select'))
+    .filter((s) => s.querySelector('optgroup'))
+    .map((s) => [s, s.value])
+  return () => { for (const [select, value] of kept) keepSelectValue(select, value) }
+}
+
+// Selects `value`, adding it as an option when the current list does not offer it.
+function keepSelectValue(select, value) {
+  if (!value) { select.value = ''; return }
+  if (!Array.from(select.options).some((o) => o.value === value)) {
+    const o = document.createElement('option')
+    o.value = value
+    o.textContent = value
+    o.className = 'dynamic-model-opt'
+    select.appendChild(o)
+  } else {
+    // A stand-in added earlier gives way to the real entry once the list has it.
+    const real = Array.from(select.options).filter((o) => o.value === value)
+    if (real.length > 1) real.filter((o) => o.classList.contains('dynamic-model-opt')).forEach((o) => o.remove())
+  }
+  select.value = value
+}
+
 // Feltolti a Claude-legordulokat a szerver listajabol. KORABBAN ezek statikus
 // <option> elemek voltak a web/index.html-ben, es pont ez volt a bug, amirol
 // Boss szolt (2026-09-23): a Cloud kiadta az Opus 5.5-ot, a HTML-ben allo lista
 // viszont nem frissult, mert semmi nem frissitette. Most egyetlen forras van
 // (src/claude-models.ts), es a lista onnan jon.
 function fillClaudeModelGroups(data) {
+  const restore = rememberModelChoices()
   const claude = Array.isArray(data.claude) ? data.claude : []
   const ujak = Array.isArray(data.claudeUj) ? data.claudeUj : []
   const fo = ['agentModelClaudeGroup', 'claudeModelGroup', 'cbModelClaudeGroup']
@@ -8699,6 +8733,7 @@ function fillClaudeModelGroups(data) {
       g.appendChild(o)
     }
   }
+  restore()
 }
 
 // Megvarja, hogy a Claude-opciok tenylegesen ott legyenek a legorduloben.
@@ -8726,6 +8761,8 @@ async function loadAvailableModels() {
     const data = await res.json()
     _elerhetoModellek = data
     _elerhetoModellekNyelv = window._lang || 'hu'
+    // Everything below is synchronous, so the snapshot covers every group.
+    const restore = rememberModelChoices()
     fillClaudeModelGroups(data)
     const deepseekModels = Array.isArray(data.deepseek) ? data.deepseek : []
     const editGroup = document.getElementById('deepseekModelGroup')
@@ -8825,6 +8862,7 @@ async function loadAvailableModels() {
     )
     const orBtn = document.getElementById('openrouterBrowseBtn')
     if (orBtn) orBtn.style.display = (data.openrouterConfigured && isMainAgent) ? '' : 'none'
+    restore()
   } catch { /* dashboard not available */ }
 }
 
@@ -48403,7 +48441,7 @@ async function _intezoCfgSave() {
     // adat, ezert nincs mogotte alapertelmezes-behelyettesites.
     const model = document.getElementById('cbModel')
     // ELOSZOR az opciok, CSAK AZUTAN az ertek -- lasd ensureClaudeModelOptions().
-    if (model) { await ensureClaudeModelOptions(); model.value = cfg.CODE_MODEL || '' }
+    if (model) { await ensureClaudeModelOptions(); keepSelectValue(model, cfg.CODE_MODEL || '') }
     const excl = document.getElementById('cbExclude')
     if (excl) excl.value = cfg.CODE_BRIDGE_EXCLUDE || ''
     _cbSavedExclude = cbNormList(cfg.CODE_BRIDGE_EXCLUDE, true).split(',').filter(function (x) { return x })
