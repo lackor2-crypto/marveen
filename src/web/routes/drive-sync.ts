@@ -1446,7 +1446,6 @@ async function lehozasPhase(pair: SyncPair, state: Record<string, SyncFileState>
       pair, phase: n.kind === 'failed' ? 'letöltés' : 'kihagyva', failed: n.kind === 'failed',
       localPath: join(gyokerAbs, n.rel), driveName: n.rel, driveId: n.driveId, reason: pullReason(n),
     })
-    if (n.kind !== 'failed' && job && job.errors.length < 20) job.errors.push(`${n.rel}: ${pullReason(n)}`)
   }
 }
 
