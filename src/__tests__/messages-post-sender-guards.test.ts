@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { initDatabase } from '../db.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { COORDINATOR_AGENT_ID } from '../channel-coordinator/ingest.js'
 import { tryHandleMessages } from '../web/routes/messages.js'
 import type { RouteContext } from '../web/routes/types.js'
+
+// #1008: who is live is not what these guards are about; everybody is.
+vi.mock('../web/agent-live-gate-runner.js', () => ({ decideLiveRecipient: () => ({ action: 'deliver' }) }))
 
 // Runtime tests for the POST /api/messages sender guards. Until now these
 // 403s were only source-scanned: nothing exercised the route with a real

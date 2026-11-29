@@ -87,6 +87,7 @@ window._i18n.en = {
   'claudeauth.title':           'Accounts and keys',
   // ONE panel, ONE card per account -- see hu.js for the report that prompted it.
   'acchub.title':              'Accounts',
+  'acchub.live_rule': 'Only a live account gets work: it is signed in, running and still within its usage limit. If the recipient is not (the main account is no exception), Marveen hands the work to a live one at once and queues nothing to the dead one. If no account is live, the work does not start, and Marveen says so.',
   'acchub.lead':               'Every connected account on a card of its own. The card carries everything that belongs to that account: what it is signed in with, whether its mail, calendar and Drive work, which Claude Code connectors it has -- and the buttons to check it, make it the default or disconnect it. As many accounts as you like can be in at once; none crowds out another.',
   'acchub.loading':            'Loading accounts…',
   'acchub.empty':              'No account is connected yet. You can add one below: a Claude account, a Google address (mail, Drive, calendar) or a key.',
@@ -5735,7 +5736,7 @@ window._i18n.en = {
   'gitrepos.empty.read_error':      'The sync log is there but I could not read it, so I cannot see. The error: {err}',
   'gitrepos.load_failed':           'I could not query the sync state, so I cannot see. The error: {err}',
   'gitrepos.commit_push_now':       'Commit and Push Now',
-  'gitrepos.commit_push_hint':      'An AI agent reviews, commits and pushes the repos that are behind (uncommitted or not yet pushed). Without this, Sync skips them.',
+  'gitrepos.commit_push_hint':      'An AI agent reviews, commits and pushes the repos that are behind (uncommitted or not yet pushed). Without this, Sync skips them. Only a live account (signed in, running, within its limit) can get it; if none is live it is not handed out and nothing is queued.',
   'gitrepos.commit_push_working':   'Dispatching...',
   'gitrepos.commit_push_dispatched':'I handed the work to the most capable available agent.',
   'gitrepos.commit_push_none':      'Every repository is committed and pushed.',

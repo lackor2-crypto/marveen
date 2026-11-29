@@ -11,9 +11,16 @@ const mockState = vi.hoisted(() => ({
   signedOut: new Set<string>(),
 }))
 
+// #1008: the main agent's session has its own name, and "signed out" is also read from disk.
+vi.mock('../web/agent-login-missing.js', () => ({ agentLoginMissing: () => false }))
+const mainId = vi.hoisted(() => ({ id: '' }))
 vi.mock('../web/agent-process.js', async (orig) => {
   const actual = await orig<typeof import('../web/agent-process.js')>()
-  return { ...actual, isAgentRunning: (n: string) => mockState.running.has(n) }
+  return {
+    ...actual,
+    isAgentRunning: (n: string) => mockState.running.has(n),
+    mainChannelsRunState: () => (mockState.running.has(mainId.id) ? 'running' : 'stopped'),
+  }
 })
 vi.mock('../web/agent-config.js', async (orig) => {
   const actual = await orig<typeof import('../web/agent-config.js')>()
@@ -30,6 +37,8 @@ import { isAgentUnableToWork } from '../web/agent-able-to-work.js'
 import { resolveKanbanDispatchTarget } from '../kanban-dispatch.js'
 import { MAIN_AGENT_ID } from '../config.js'
 
+mainId.id = MAIN_AGENT_ID
+
 describe('scheduler and a signed-out agent (#956)', () => {
   beforeEach(() => {
     mockState.running = new Set([MAIN_AGENT_ID, 'lackor3', 'usalackor'])
@@ -38,7 +47,7 @@ describe('scheduler and a signed-out agent (#956)', () => {
   })
 
   it('a task pinned to a signed-out agent goes to a working one', () => {
-    expect(resolveScheduledTargets('lackor3')).toEqual([MAIN_AGENT_ID])
+    expect(resolveScheduledTargets('lackor3')).toEqual(['usalackor'])
   })
 
   it("'any' skips a signed-out agent, 'all' leaves it out", () => {
@@ -79,9 +88,10 @@ describe('scheduler and a signed-out agent (#956)', () => {
       isRunning: () => true,
       isBlocked: (n: string) => isAgentUnableToWork(n),
     }
+    // #1008: the route now asks the shared live gate instead of its own check.
     expect(resolveKanbanDispatchTarget('lackor3', base)).toBeNull()
     expect(resolveKanbanDispatchTarget('usalackor', base)).toBe('usalackor')
     const src = readFileSync(join(process.cwd(), 'src', 'web', 'routes', 'kanban.ts'), 'utf8')
-    expect(src).toContain('isBlocked: a => isAgentUnableToWork(a)')
+    expect(src).toContain('decideLiveRecipient(')
   })
 })

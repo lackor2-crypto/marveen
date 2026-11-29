@@ -100,21 +100,6 @@ export function pickAnyTarget(
 // Policy: never inject into a quota-blocked agent; after a few attempts (at
 // once when the non-start is provable) hand the row to an agent that can work.
 
-/** Retry attempts a task may spend on a quota-blocked agent before its row is
- *  handed to a working agent (a pinned task keeps its agent only briefly). */
-export const DEAD_AGENT_REASSIGN_AFTER = 3
-
-/** Row reasons that PROVE the prompt never ran on the dead agent. */
-const PROVABLE_NON_START_REASONS = new Set(['did-not-start', 'agent-quota'])
-
-/** Pure: should a retry row sitting on a quota-blocked agent move to a working
- *  one now? Yes once it has burned DEAD_AGENT_REASSIGN_AFTER attempts, or at
- *  once when the reason proves the prompt never started / the agent died
- *  mid-work. No working agent -> the caller holds the row (no injection). */
-export function shouldReassignFromDeadAgent(attemptCount: number, lastReason: string | null): boolean {
-  if (lastReason != null && PROVABLE_NON_START_REASONS.has(lastReason)) return true
-  return attemptCount >= DEAD_AGENT_REASSIGN_AFTER
-}
 
 // --- verify-started: did an injected prompt actually begin running? ---
 //

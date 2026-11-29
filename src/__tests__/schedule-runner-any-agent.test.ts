@@ -16,9 +16,16 @@ const mockState = vi.hoisted(() => ({
   blocked: new Set<string>(),
 }))
 
+// #1008: the main agent's session has its own name, and "signed out" is also read from disk.
+vi.mock('../web/agent-login-missing.js', () => ({ agentLoginMissing: () => false }))
+const mainId = vi.hoisted(() => ({ id: '' }))
 vi.mock('../web/agent-process.js', async (orig) => {
   const actual = await orig<typeof import('../web/agent-process.js')>()
-  return { ...actual, isAgentRunning: (n: string) => mockState.running.has(n) }
+  return {
+    ...actual,
+    isAgentRunning: (n: string) => mockState.running.has(n),
+    mainChannelsRunState: () => (mockState.running.has(mainId.id) ? 'running' : 'stopped'),
+  }
 })
 
 vi.mock('../web/agent-config.js', async (orig) => {
@@ -37,6 +44,8 @@ vi.mock('../web/agent-availability.js', async (orig) => {
 import { resolveScheduledTargets } from '../web/schedule-runner.js'
 import { MAIN_AGENT_ID } from '../config.js'
 
+mainId.id = MAIN_AGENT_ID
+
 describe('resolveScheduledTargets', () => {
   beforeEach(() => {
     mockState.running = new Set<string>()
@@ -44,21 +53,32 @@ describe('resolveScheduledTargets', () => {
     mockState.blocked = new Set<string>()
   })
 
-  it('a specific agent stays pinned to exactly that agent', () => {
-    expect(resolveScheduledTargets('usalackor')).toEqual(['usalackor'])
-    // Pinning holds even when the pinned agent is not running (attemptFireTask
-    // then cold-starts it) -- a pinned task must not silently jump agents.
-    mockState.running = new Set(['lackor3'])
+  it('a live pinned agent keeps its task', () => {
+    mockState.running = new Set(['lackor3', 'usalackor'])
     expect(resolveScheduledTargets('usalackor')).toEqual(['usalackor'])
   })
 
-  it("'all' broadcasts to the main agent plus every RUNNING sub-agent", () => {
-    mockState.running = new Set(['lackor3', 'lagunas'])
+  it('#1008: a stopped pinned agent hands the task to a live one at once', () => {
+    mockState.running = new Set(['lackor3'])
+    expect(resolveScheduledTargets('usalackor')).toEqual(['lackor3'])
+  })
+
+  it('#1008: with nobody live, a signed-in pinned agent keeps its task (it is started)', () => {
+    expect(resolveScheduledTargets('usalackor')).toEqual(['usalackor'])
+  })
+
+  it("'all' broadcasts to every RUNNING agent, the main one included", () => {
+    mockState.running = new Set([MAIN_AGENT_ID, 'lackor3', 'lagunas'])
     expect(resolveScheduledTargets('all')).toEqual([MAIN_AGENT_ID, 'lackor3', 'lagunas'])
   })
 
-  it("'any' prefers the main agent when it is awake", () => {
+  it("#1008: 'any' does not favour the main agent: a live sub-agent takes it", () => {
     mockState.running = new Set([MAIN_AGENT_ID, 'lackor3'])
+    expect(resolveScheduledTargets('any')).toEqual(['lackor3'])
+  })
+
+  it("'any' goes to the main agent when it is the only live one", () => {
+    mockState.running = new Set([MAIN_AGENT_ID])
     expect(resolveScheduledTargets('any')).toEqual([MAIN_AGENT_ID])
   })
 
@@ -128,6 +148,6 @@ describe('resolveScheduledTargets', () => {
   it("#702: 'all' skips a quota-blocked sub-agent", () => {
     mockState.running = new Set(['lackor3', 'lagunas'])
     mockState.blocked = new Set(['lackor3'])
-    expect(resolveScheduledTargets('all')).toEqual([MAIN_AGENT_ID, 'lagunas'])
+    expect(resolveScheduledTargets('all')).toEqual(['lagunas'])
   })
 })

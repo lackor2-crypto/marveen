@@ -89,6 +89,7 @@ window._i18n.hu = {
   // EGY panel, fiókonként EGY kártya (Boss, 2026-08-14: "van 3 panel es mind a
   // 3 ugyanazt mutatja... nem lehetne ezeket egy panelre tenni?").
   'acchub.title':              'Fiókok',
+  'acchub.live_rule': 'Munkát csak élő fiók kap: be van jelentkezve, fut, és van még kerete. Ha a címzett nem ilyen (a fő fiók sem kivétel), a Marveen azonnal egy élőnek adja a munkát, és a nem élőnek semmit nem állít sorba. Ha egy fiók sem él, a munka nem indul el, és ezt megmondja.',
   'acchub.lead':               'Minden bekötött fiók egy-egy kártyán. A kártyán ott van minden, ami ahhoz a fiókhoz tartozik: mivel van bejelentkezve, működik-e a levél, a naptár és a Drive, milyen Claude Code kapcsolatai vannak — és ott vannak a gombok is, amikkel ellenőrizheted, alapértelmezetté teheted vagy leválaszthatod. Annyi fiók lehet egyszerre bent, amennyit szeretnél; egyik sem szorítja ki a másikat.',
   'acchub.loading':            'Töltöm a fiókokat…',
   'acchub.empty':              'Még nincs bekötve egy fiók sem. Lentebb tudsz hozzáadni: Claude-fiókot, Google-címet (levél, Drive, naptár) vagy egy kulcsot.',
@@ -5809,7 +5810,7 @@ window._i18n.hu = {
   'gitrepos.empty.read_error':      'Ott van a szinkron naplója, de nem tudtam elolvasni, ezért nem látok oda. A hiba: {err}',
   'gitrepos.load_failed':           'Nem tudtam lekérdezni a szinkron állapotát, ezért nem látok oda. A hiba: {err}',
   'gitrepos.commit_push_now':       'Commit és Push Most',
-  'gitrepos.commit_push_hint':      'Az elmaradt (nem commitolt vagy fel nem töltött) tárolókat egy AI-ágens átvizsgálja, commitolja és feltölti. E nélkül a Szinkron kihagyja őket.',
+  'gitrepos.commit_push_hint':      'Az elmaradt (nem commitolt vagy fel nem töltött) tárolókat egy AI-ágens átvizsgálja, commitolja és feltölti. E nélkül a Szinkron kihagyja őket. Csak élő (bejelentkezett, futó, még keretes) fiók kaphatja; ha egy sem él, nem adom ki, és semmi nem áll sorba.',
   'gitrepos.commit_push_working':   'Kiadás...',
   'gitrepos.commit_push_dispatched':'Kiadtam a munkát a legokosabb elérhető ágensnek.',
   'gitrepos.commit_push_none':      'Minden tároló commitolva és feltöltve van.',

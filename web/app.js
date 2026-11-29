@@ -49209,7 +49209,8 @@ function _gitreposEmptyState(data) {
     return { tone: 'info', text: t('gitrepos.empty.never_ran') }
   }
   const accounts = Array.isArray(data.accounts) ? data.accounts : []
-  if (!accounts.length) {
+  // #1008: with repositories listed below, "they will appear here" is simply false.
+  if (!accounts.length && !((run && run.results) || []).length) {
     return { tone: 'info', text: t('gitrepos.empty.no_accounts') }
   }
   if (run && (run.results || []).length === 0) {

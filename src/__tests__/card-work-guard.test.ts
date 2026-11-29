@@ -252,7 +252,8 @@ describe('uzenetet SOHA nem utasitunk el', () => {
   it('a /api/messages guard-ja csak figyelmeztet, nem valaszol hibat', () => {
     const src = read('src/web/routes/messages.ts')
     const start = src.indexOf('const verdict = checkCardWork(')
-    const end = src.indexOf('const msg = createAgentMessage(')
+    // #1008: after the card guard comes the live-recipient gate, which may refuse.
+    const end = src.indexOf('const live = decideLiveRecipient(')
     expect(start).toBeGreaterThan(0)
     expect(end).toBeGreaterThan(start)
     // A guard es az uzenet letrehozasa kozott nincs valasz-kuldes: az uzenet
@@ -261,40 +262,27 @@ describe('uzenetet SOHA nem utasitunk el', () => {
   })
 })
 
-describe('stopped recipient: the message is QUEUED, not lost (upstream #1973, rebuilt)', () => {
-  it('the stopped-recipient notice says it is queued, names the abandon window and forbids a duplicate re-send', async () => {
+describe('a recipient that cannot work gets nothing queued (kartya #1008)', () => {
+  it('the redirect notice names who cannot work and who does it instead', async () => {
     const { cardWorkNotice } = await import('../web/card-work-guard.js')
-    const n = cardWorkNotice('msg.warn.recipient_stopped', { to: 'some-agent', alt: 'x', mins: '60' })
-    expect(n.message).toContain('SORBAN VÁR')
-    expect(n.message).toContain('60')
-    expect(n.message).toContain('Ne küldd újra')
+    const n = cardWorkNotice('msg.warn.redirected', { to: 'some-agent', why: 'nincs bejelentkezve', standIn: 'other-agent' })
+    expect(n.message).toContain('some-agent')
+    expect(n.message).toContain('other-agent')
     expect(n.message).not.toContain('{')
   })
 
-  it('the route answers queued:true + targetRunning:false + abandonAt only for a stopped target', () => {
-    const src = readFileSync(join(__dirname, '..', 'web', 'routes', 'messages.ts'), 'utf-8')
-    expect(src).toContain("stoppedTarget = av.reason === 'stopped'")
-    expect(src).toContain('queued: true')
-    expect(src).toContain('abandonAt: msg.created_at + Math.floor(MESSAGE_ABANDON_WINDOW_MS / 1000)')
-  })
-
-  it('the router and the route quote the SAME abandon window', () => {
-    const router = readFileSync(join(__dirname, '..', 'web', 'message-router.ts'), 'utf-8')
-    const route = readFileSync(join(__dirname, '..', 'web', 'routes', 'messages.ts'), 'utf-8')
-    expect(router).toContain("from './message-abandon.js'")
-    expect(route).toContain("from '../message-abandon.js'")
-  })
-})
-
-describe('recipient availability notices (kartya #451)', () => {
-  it('name the recipient and tell the sender to start the work, not to wait', async () => {
+  it('both refusals name the recipient', async () => {
     const { cardWorkNotice } = await import('../web/card-work-guard.js')
-    const alt = cardWorkNotice('msg.warn.alt_self', {}).message
-    for (const key of ['msg.warn.recipient_quota', 'msg.warn.recipient_stopped']) {
-      const n = cardWorkNotice(key, { to: 'some-agent', alt, mins: '60' })
+    for (const key of ['msg.err.no_live_agent', 'msg.err.do_it_yourself']) {
+      const n = cardWorkNotice(key, { to: 'some-agent', why: 'nem fut' })
       expect(n.message).toContain('some-agent')
-      expect(n.message).toContain(alt)
       expect(n.message).not.toContain('{')
     }
+  })
+
+  it('the route never reports a message as queued for a stopped recipient', () => {
+    const src = readFileSync(join(__dirname, '..', 'web', 'routes', 'messages.ts'), 'utf-8')
+    expect(src).not.toContain('queued: true')
+    expect(src).toContain('decideLiveRecipient(')
   })
 })
