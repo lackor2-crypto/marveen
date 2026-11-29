@@ -49393,7 +49393,8 @@ function marveenProcessHtml(m) {
 // "naprakesz" a vegen -- abbol van a legtobb, es abbol nincs mit megnezni.
 const GITREPOS_STATE_ORDER = { error: 0, offline: 1, skipped: 2, updated: 3, current: 4 }
 const GITREPOS_STATE_KEY = {
-  updated: 'gitrepos.state.updated',
+  // #1017: a pulled repo is up to date too; the line under its name says what came in.
+  updated: 'gitrepos.state.current',
   current: 'gitrepos.state.current',
   skipped: 'gitrepos.state.skipped',
   offline: 'gitrepos.state.offline',
@@ -49536,6 +49537,11 @@ function _gitreposRepoName(rel) {
   return parts.length ? parts[parts.length - 1] : String(rel || '')
 }
 
+/** #1017: the sync sentence in the screen's language (older runs have Hungarian only). */
+function _gitreposMsg(r) {
+  return (window._lang === 'en' && r.messageEn) || r.message || ''
+}
+
 /**
  * A NULLA TOBB DOLGOT JELENT -- itt dol el, melyiket mondjuk.
  *
@@ -49590,7 +49596,7 @@ function _gitreposRenderLastRun(data) {
     const reasons = [...new Set(
       results
         .filter((r) => r.state === 'skipped')
-        .map((r) => (r.message || '').trim())
+        .map((r) => _gitreposMsg(r).trim())
         .filter(Boolean),
     )]
     text += ' ' + (reasons.length
@@ -49645,9 +49651,9 @@ function _gitreposRenderList(data) {
           <span class="gitrepos-row-main">
             <span class="gitrepos-row-name"${r.displayName ? ` title="${escapeAttr(t('intezo.real_name', { name: _gitreposRepoName(r.rel) }))}"` : ''}>${escapeHtml(r.displayName || _gitreposRepoName(r.rel))}</span>
             <span class="gitrepos-row-where">${escapeHtml(_gitreposWhere(r.rel))}</span>
-            ${r.state === 'current' ? '' : `<span class="gitrepos-row-msg">${escapeHtml(r.message || '')}</span>`}
+            ${r.state === 'current' ? '' : `<span class="gitrepos-row-msg">${escapeHtml(_gitreposMsg(r))}</span>`}
           </span>
-          <span class="gitrepos-badge gitrepos-badge-${escapeAttr(r.state)}">${escapeHtml(_gitreposStateLabel(r.state))}</span>
+          <span class="gitrepos-badge gitrepos-badge-${escapeAttr(r.state === 'updated' ? 'current' : r.state)}">${escapeHtml(_gitreposStateLabel(r.state))}</span>
         </button>`).join('')}</div>
     </div>`
   }).join('')

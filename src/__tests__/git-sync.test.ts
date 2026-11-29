@@ -189,6 +189,7 @@ describe('syncRepo', () => {
     const r = await syncRepo(WORK)
     expect(r.state).toBe('skipped')
     expect(r.message).toContain('push')
+    expect(r.messageEn).toContain('1 commit(s) not uploaded') // #1017
     // A sajat commit megvan.
     expect(readFileSync(join(WORK, 'b.txt'), 'utf8')).toBe('sajat')
   })

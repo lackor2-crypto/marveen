@@ -5836,7 +5836,6 @@ window._i18n.hu = {
   'gitrepos.browser_file_failed':   'Nem sikerült megnyitni a fájlt: {detail}',
   'gitrepos.unknown_account':       'Ismeretlen fiók',
   'gitrepos.unknown_account_note':  'Ezeknél nem tudtam megállapítani, melyik fiókhoz tartoznak. Ettől még le vannak szinkronizálva.',
-  'gitrepos.state.updated':         'Frissült',
   'gitrepos.state.current':         'Naprakész',
   'gitrepos.state.skipped':         'Kimaradt',
   'gitrepos.state.offline':         'Nem értem el',

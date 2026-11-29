@@ -5762,7 +5762,6 @@ window._i18n.en = {
   'gitrepos.browser_file_failed':   'Could not open the file: {detail}',
   'gitrepos.unknown_account':       'Unknown account',
   'gitrepos.unknown_account_note':  'I could not tell which account these belong to. They are synced all the same.',
-  'gitrepos.state.updated':         'Updated',
   'gitrepos.state.current':         'Up to date',
   'gitrepos.state.skipped':         'Skipped',
   'gitrepos.state.offline':         'Could not reach',
