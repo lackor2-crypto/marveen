@@ -4136,6 +4136,7 @@ export function buildNoFileSendBody(): string {
     'az eletfaban / a projektben; az uzenetben azt ird meg, hol talalja (mappa, munkadarab neve, link a feluletre).',
     'Vazlatot, jovahagyasra varo iratot is igy mutatsz meg. Csak akkor kuldd, ha a tulajdonos azt az iratot',
     'kifejezetten a csatornan keri. A cimzettnek meno e-mail melleklete nem ide tartozik (arra a kuldesi szabaly all).',
+    'Ha keri, elkuldheted, de az eredeti ott marad, ahol volt (az eletfaban vagy barhol): nem mozgatod, nem torlod.',
     'Mas agensnek sem adsz olyan feladatot, hogy fajlt kuldjon a tulajdonosnak a csatornan.',
     'Valos eset: ket levelvazlat PDF-je a Letoltesek mappaban kotott ki (2026-11-29, TG 8333).',
     'Mindenkire all: szakerto, segedmunkas, kod-hid session, projekt chat-asszisztens.',
