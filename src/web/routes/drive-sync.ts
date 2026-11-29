@@ -69,6 +69,10 @@ import {
   loadDriveSkiplist, recordDriveSkip, removeDriveSkip,
 } from '../../drive-skiplist.js'
 import { MAX_FOLDERS, MAX_FILES } from '../../drive-sync-limits.js'
+import {
+  cleanNames, markMovedRows, runPhoneBackup,
+  type PhoneBackupConfig, type PhoneResult, type PhoneSlot,
+} from '../../drive-phone-backup.js'
 
 const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files'
 const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files'
@@ -165,6 +169,8 @@ export interface SyncPair {
    * either side, never overwrites, and skips what the Life tree already holds (md5).
    */
   collect?: true
+  /** #1019, collect pairs only: keep the last two versions of a phone backup in one Life-tree folder. */
+  phone?: PhoneBackupConfig & { enabled: boolean }
   /**
    * A mentendo ag a raktar gyokerehez kepest (pl. `Korpás László/Projektek`).
    *
@@ -222,6 +228,9 @@ export interface SyncFileState {
    * (`needsDownload`), a visszakuldes pedig kulon content-type-ot kivan.
    */
   exported?: boolean
+  /** #1019: the storage copy was moved into the phone-backup folder; `movedTo` is the file there holding it ('' = superseded). */
+  moved?: boolean
+  movedTo?: string
   /**
    * Ha az exportalt fajl VISSZA is mehet, ezzel a content-type-pal kell felkuldeni.
    *
@@ -1431,9 +1440,11 @@ const KOZBEN_MENTES_MS = 60 * 1000
  * Ugyanaz a szabaly, mint mindenhol: amit MAR tudunk, azt azonnal irjuk ki --
  * a leallitas ne vigyen el adatot.
  */
-function mentsdAParost(pair: SyncPair, cfg: SyncConfig): void {
+export function mentsdAParost(pair: SyncPair, cfg: SyncConfig): void {
   const live = loadSyncConfig()
-  live.state = { ...live.state, ...cfg.state }
+  // Only this pair's records: `cfg` may have been read before another pair (or the phone-backup step, #1019) wrote
+  // its own, and a merge of the whole map would put the older records back.
+  if (cfg.state[pair.id]) live.state[pair.id] = cfg.state[pair.id]!
   live.pairs = live.pairs.map((p) => (p.id === pair.id
     ? { ...p, lastRunAt: pair.lastRunAt, lastResult: pair.lastResult, lastPending: pair.lastPending }
     : p))
@@ -2046,8 +2057,15 @@ async function runRestore(pair: SyncPair, dryRun: boolean): Promise<void> {
  * the Life tree -- pulling it down would copy the Life tree onto itself) and any file whose
  * content is already in the Life tree outside this storage folder.
  */
-export function collectSkip(ownRel: string, matchOf: (f: RestoreEntry) => CloudMatch | undefined) {
+export function collectSkip(
+  ownRel: string,
+  matchOf: (f: RestoreEntry) => CloudMatch | undefined,
+  state: Record<string, SyncFileState> = {},
+) {
+  const changed = collectChanged(state)
   return (f: RestoreEntry, rel: string, isFolder: boolean): string => {
+    // #1019: moved into the phone-backup folder and unchanged on the Drive since: it is in the Life tree.
+    if (!isFolder && state[f.id]?.moved && !changed(f)) return 'in-life'
     if (isFolder) {
       // Only the folders Marvin itself made for the Life-tree backup (marked, or the fixed name).
       // The plural "Marveen mentések" is NOT skipped as a folder: other apps (SMS Backup & Restore)
@@ -2086,12 +2104,18 @@ export function collectChanged(state: Record<string, SyncFileState>): (f: Restor
 export function planVerifiedTrash(
   state: Record<string, SyncFileState>,
   localSize: (rel: string) => number | null,
+  movedSize: (name: string) => number | null = () => null,
 ): { ok: Array<{ driveId: string; path: string }>; kept: Array<{ path: string; reason: string }> } {
   const ok: Array<{ driveId: string; path: string }> = []
   const kept: Array<{ path: string; reason: string }> = []
   for (const [driveId, row] of Object.entries(state)) {
     if (!row || typeof row.path !== 'string' || !row.path) continue
-    const got = localSize(row.path)
+    if (row.moved && !row.movedTo) {
+      kept.push({ path: row.path, reason: 'újabb telefonos mentés váltotta le, a gépen ez a változat már nincs meg' })
+      continue
+    }
+    // #1019: a moved copy is verified where it is now.
+    const got = row.moved ? movedSize(row.movedTo!) : localSize(row.path)
     if (got === null) kept.push({ path: row.path, reason: 'nincs meg a gépen' })
     else if (got !== Number(row.size)) kept.push({ path: row.path, reason: `a gépen lévő méret (${got}) nem egyezik (${Number(row.size)})` })
     else ok.push({ driveId, path: row.path })
@@ -2120,6 +2144,7 @@ async function runCollect(pair: SyncPair, dryRun: boolean): Promise<void> {
   await token()
   if (!dryRun) mkdirSync(hely.base, { recursive: true })
   const ownRel = toLifeRel(hely.base)
+  const before = loadSyncConfig().state[pair.id] || {}
   const r = await restoreWalk({
     rootId: pair.folderId,
     base: hely.base,
@@ -2127,8 +2152,8 @@ async function runCollect(pair: SyncPair, dryRun: boolean): Promise<void> {
     // Never a hidden limit: the walk stops only at the module's own folder/file caps and says so.
     list: (id) => listFolder(id, token),
     download: (f, dest) => downloadTo(`${DRIVE_FILES_URL}/${encodeURIComponent(f.id)}?alt=media`, token, dest),
-    skip: collectSkip(ownRel, (f) => matchCloudFiles([{ name: f.name, size: Number(f.size), md5: f.md5Checksum }])[0]),
-    changed: collectChanged(loadSyncConfig().state[pair.id] || {}),
+    skip: collectSkip(ownRel, (f) => matchCloudFiles([{ name: f.name, size: Number(f.size), md5: f.md5Checksum }])[0], before),
+    changed: collectChanged(before),
     onProgress: (x, current) => {
       if (!job) return
       job.downloaded = x.downloaded
@@ -2157,6 +2182,58 @@ async function runCollect(pair: SyncPair, dryRun: boolean): Promise<void> {
   const cfg = loadSyncConfig()
   cfg.state[pair.id] = { ...(cfg.state[pair.id] || {}), ...r.state }
   mentsdAParost(pair, cfg)
+  const phone = loadSyncConfig().pairs.find((p) => p.id === pair.id)?.phone
+  // A failed download may be the newer half of a backup: rotating now could pair the wrong files, the next run does it.
+  if (!phone?.enabled || r.failed.length) return
+  const done = await applyPhoneBackup(pair.id, hely.base, phone, false)
+  for (const p of done.problems) {
+    gond({ pair, phase: 'mappa', failed: true, driveName: p.name, reason: phoneProblemText('hu', p) })
+  }
+  if (job && done.problems.length) job.failed += done.problems.length
+  pair.lastResult = `${pair.lastResult}, ${phoneSummary(done)}`
+  mentsdAParost(pair, loadSyncConfig())
+}
+
+let phoneBusy = false
+
+/** One rotation of a collect pair's phone backup; the pair's settings and download records follow every change. */
+async function applyPhoneBackup(pairId: string, storageAbs: string, phone: PhoneBackupConfig, dryRun: boolean): Promise<PhoneResult> {
+  const targetAbs = resolveLifePath(phone.folder)
+  if (!targetAbs) throw new Error('a telefonos mentés mappája nem érhető el az Életfában')
+  const save = (written: Record<string, PhoneSlot>): void => {
+    const cfg = loadSyncConfig()
+    const p = cfg.pairs.find((x) => x.id === pairId)
+    if (!p?.phone || cfg.corrupt) return
+    p.phone.written = written
+    saveSyncConfig(cfg)
+  }
+  const { result, written } = await runPhoneBackup({ storageAbs, targetAbs, cfg: phone, dryRun, save })
+  if (!dryRun) {
+    save(written)
+    const cfg = loadSyncConfig()
+    if (!cfg.corrupt) {
+      markMovedRows(cfg.state[pairId] || {}, result)
+      saveSyncConfig(cfg)
+    }
+  }
+  return result
+}
+
+export function phoneProblemText(lang: 'hu' | 'en', p: { code: string; name: string; detail: string }): string {
+  if (p.code === 'foreign') return L(lang as any,
+    `${p.name}: a célmappában már van „${p.detail}”, amit nem ez a funkció tett oda (vagy kézzel módosult). Nem nyúltam semmihez: nevezd át vagy helyezd el máshová, aztán indítsd újra.`,
+    `${p.name}: the target folder already holds "${p.detail}", which this feature did not put there (or it was changed by hand). Nothing was touched: rename or move it, then run again.`)
+  if (p.code === 'two_folders') return L(lang as any,
+    `${p.name}: a tárolóban több mappában is van ilyen fájl (${p.detail}), nem tudom, melyik a telefon mentése. Nem nyúltam semmihez.`,
+    `${p.name}: such files sit in more than one storage folder (${p.detail}), so it is unclear which is the phone backup. Nothing was touched.`)
+  if (p.code === 'older') return L(lang as any,
+    `${p.name}: ${p.detail} régebbi a megtartott két változatnál, ezért a tárolóban hagytam.`,
+    `${p.name}: ${p.detail} is older than both kept versions, so it stays in the storage folder.`)
+  return L(lang as any, `${p.name}: nem sikerült (${p.detail}).`, `${p.name}: failed (${p.detail}).`)
+}
+
+export function phoneSummary(r: PhoneResult): string {
+  return `telefonos mentés: ${r.stored.length} új változat a mappába, ${r.removed.length} tároló-példány elrendezve, ${r.dropped.length} legrégebbi törölve`
 }
 
 /**
@@ -2687,9 +2764,11 @@ export async function tryHandleDriveSync(ctx: RouteContext): Promise<boolean> {
       }
     }
     const state = cfg.state[pair.id] || {}
-    const plan = planVerifiedTrash(state, (rel) => {
-      try { const st = statSync(resolve(hely.base, rel)); return st.isFile() ? st.size : null } catch { return null }
-    })
+    const sizeAt = (abs: string): number | null => { try { const st = statSync(abs); return st.isFile() ? st.size : null } catch { return null } }
+    const phoneDir = pair.phone ? resolveLifePath(pair.phone.folder) : null
+    const plan = planVerifiedTrash(state,
+      (rel) => sizeAt(resolve(hely.base, rel)),
+      (name) => (phoneDir ? sizeAt(join(phoneDir, name)) : null))
     if (dryRun) { json(res, { ok: true, dryRun: true, wouldTrash: plan.ok.length, kept: plan.kept }); return true }
     const token = tokenSzolgaltato(account)
     let trashed = 0
@@ -2715,9 +2794,57 @@ export async function tryHandleDriveSync(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
+  // #1019: where the last two versions of the phone backup go. `dryRun` shows what would happen and saves nothing.
+  if (path === '/api/drive/sync/collect/phone' && method === 'POST') {
+    if (job?.running || phoneBusy) { json(res, { error: L(lang, 'Egy szinkronizálás épp fut, várd meg a végét.', 'A sync is running, wait for it to finish.'), code: 'already_running' }, 409); return true }
+    const data = JSON.parse((await readBody(req)).toString('utf-8') || '{}')
+    const account = String(data.account || '').trim()
+    const dryRun = data.dryRun === true
+    const enabled = data.enabled === true
+    if (!account) { json(res, { error: L(lang, 'Válassz fiókot.', 'Pick an account.'), code: 'account_required' }, 400); return true }
+    const cfg = loadSyncConfig()
+    if (cfg.corrupt) { json(res, { error: L(lang, 'A szinkron-beállítás olvashatatlan.', 'The sync settings are unreadable.'), code: 'config_unreadable' }, 409); return true }
+    const pair = cfg.pairs.find((p) => p.collect && p.account === account)
+    const hely = pair ? pairLocalDir(pair) : null
+    if (!pair || !hely) { json(res, { error: L(lang, 'Ehhez a fiókhoz még nincs gyűjtés. Előbb nyomd meg a „Gyűjtés indítása” gombot.', 'This account has no collection yet. Press "Start collecting" first.'), code: 'no_collect_pair' }, 404); return true }
+    // Switching it off keeps the settings and the record of its own files, and moves nothing.
+    if (!enabled && !dryRun) {
+      if (pair.phone) { pair.phone.enabled = false; saveSyncConfig(cfg) }
+      json(res, { ok: true, enabled: false }); return true
+    }
+    const health = depotHealth()
+    if (!health.writable) { json(res, { error: health.message, code: 'depot_unreachable' }, 409); return true }
+    const folder = String(data.folder || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    const names = cleanNames(Array.isArray(data.names) ? data.names : String(data.names || '').split(','))
+    if (!names) { json(res, { error: L(lang, 'Írd be a fájlneveket kiterjesztéssel, vesszővel elválasztva (pl. sms.xml, calls.xml). Egyik név se kezdődjön a másikkal.', 'Enter the file names with their extension, separated by commas (for example sms.xml, calls.xml). No name may start with another.'), code: 'bad_names' }, 400); return true }
+    const targetAbs = folder ? resolveLifePath(folder) : null
+    if (!targetAbs) { json(res, { error: L(lang, 'Add meg az Életfa egyik mappáját, ahová a két változat kerüljön.', 'Name a Life tree folder for the two versions.'), code: 'bad_folder' }, 400); return true }
+    if (targetAbs === hely.base || targetAbs.startsWith(hely.base + sep) || hely.base.startsWith(targetAbs + sep)) {
+      json(res, { error: L(lang, 'A célmappa nem lehet maga a gyűjtő mappa (se benne, se fölötte).', 'The target cannot be the storage folder itself (nor inside or above it).'), code: 'folder_is_storage' }, 400); return true
+    }
+    const sameFolder = pair.phone?.folder === folder
+    const phone = {
+      enabled: true, folder, names,
+      oldWord: sameFolder && Object.keys(pair.phone!.written || {}).length ? pair.phone!.oldWord : L(lang, 'régi', 'old'),
+      written: sameFolder ? pair.phone!.written || {} : {},
+    }
+    if (!dryRun) { pair.phone = phone; saveSyncConfig(cfg) }
+    phoneBusy = true
+    try {
+      const result = await applyPhoneBackup(pair.id, hely.base, phone, dryRun)
+      json(res, { ok: true, dryRun, enabled: true, folder, result, problems: result.problems.map((p) => phoneProblemText(lang as any, p)) })
+    } catch (err: any) {
+      logger.error({ err: err?.message }, '[drive-sync] phone backup rotation failed')
+      json(res, { error: L(lang, `A telefonos mentés elrendezése nem sikerült: ${String(err?.message || err).slice(0, 200)}`, `Arranging the phone backup failed: ${String(err?.message || err).slice(0, 200)}`), code: 'phone_failed' }, 500)
+    } finally {
+      phoneBusy = false
+    }
+    return true
+  }
+
   // #957: collect one account's Drive down into its storage folder (download only).
   if (path === '/api/drive/sync/collect' && method === 'POST') {
-    if (job?.running) { json(res, { error: L(lang, 'A szinkronizálás már fut.', 'The sync is already running.'), code: 'already_running', job }, 409); return true }
+    if (job?.running || phoneBusy) { json(res, { error: L(lang, 'A szinkronizálás már fut.', 'The sync is already running.'), code: 'already_running', job }, 409); return true }
     const data = JSON.parse((await readBody(req)).toString('utf-8') || '{}')
     const account = String(data.account || '').trim()
     const dryRun = data.dryRun === true
@@ -2774,7 +2901,7 @@ export async function tryHandleDriveSync(ctx: RouteContext): Promise<boolean> {
   }
 
   if (path === '/api/drive/sync/run' && method === 'POST') {
-    if (job?.running) { json(res, { error: L(lang, 'A szinkronizálás már fut.', 'The sync is already running.'), code: 'already_running', job }, 409); return true }
+    if (job?.running || phoneBusy) { json(res, { error: L(lang, 'A szinkronizálás már fut.', 'The sync is already running.'), code: 'already_running', job }, 409); return true }
     // "No folder to sync" is checked FIRST (#358, fresh install): the seeded
     // nightly drive-mentes task treats code=no_pairs as "nothing to do". If
     // the depot check came first, a fresh install with no Drive folders and
