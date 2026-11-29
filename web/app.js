@@ -47890,6 +47890,7 @@ async function _intezoCfgSave() {
         ? _cbProjects.map(function (p) { return '<option value="' + escapeAttr(p.project) + '">' + escapeHtml(p.project) + '</option>' }).join('')
         : '<option value="">' + escapeHtml(t('cb.projects.none_option')) + '</option>'
       if (prev && _cbProjects.some(function (p) { return p.project === prev })) sel.value = prev
+      cbShowOnlyProject(sel)
     }
     // A ful-legordulo a projekt-valasztast koveti: projekt-valtasnal mas fulek
     // tartoznak hozza.
@@ -48802,6 +48803,22 @@ async function _intezoCfgSave() {
   // A skillek a PROJEKT mappajaban laknak (`.claude/skills/`), mert a feladatot
   // vegrehajto headless Claude Code is onnan olvassa oket. Marveen sajat
   // `~/.claude/skills`-e ide nem jo: az egy masik gep masik fajlrendszere.
+  // #1013: with a single project there is nothing to choose (a programmer's own
+  // window only ever has its own), so the name is plain text. The select stays in
+  // place, hidden, as the value the rest of the window reads.
+  function cbShowOnlyProject(sel) {
+    const only = sel.options.length === 1 && !!sel.options[0].value
+    let text = document.getElementById(sel.id + 'Only')
+    if (!text) {
+      text = document.createElement('strong')
+      text.id = sel.id + 'Only'
+      sel.insertAdjacentElement('afterend', text)
+    }
+    sel.hidden = only
+    text.hidden = !only
+    text.textContent = only ? sel.options[0].value : ''
+  }
+
   function cbSkillProjectEl() { return document.getElementById('cbSkillProject') }
 
   function cbFillSkillProjects() {
@@ -48821,6 +48838,7 @@ async function _intezoCfgSave() {
       }
     }
     if (want && names.indexOf(want) !== -1) sel.value = want
+    cbShowOnlyProject(sel)
     return sel.value || null
   }
 
@@ -48995,15 +49013,19 @@ async function _intezoCfgSave() {
       const name = (nameEl?.value || '').trim()
       const desc = (descEl?.value || '').trim()
       if (!name || !desc) { if (status) status.textContent = t('cb.skills.need_both'); return }
+      // #1013: the server refuses a skill without a scope, so the form has to ask for it. No default.
+      const scopePick = document.querySelector('input[name="cbSkillScope"]:checked')
+      if (!scopePick) { if (status) status.textContent = t('skills.modal.scope_required'); return }
       tgt.setAttribute('disabled', 'disabled')
       if (status) status.textContent = t('cb.skills.working')
       try {
-        const out = await cbPostJson('/api/code/skills', { project, name, description: desc })
+        const out = await cbPostJson('/api/code/skills', { project, name, description: desc, skillScope: scopePick.value })
         if (status) status.textContent = ''
         if (nameEl) nameEl.value = ''
         if (descEl) descEl.value = ''
+        scopePick.checked = false
         document.getElementById('cbSkillForm').hidden = true
-        showToast(t('cb.skills.created', { n: out.name }))
+        showToast(out.seeded ? t('skills.toast.added_seeded') : t('cb.skills.created', { n: out.name }))
         cbLoadSkills()
       } catch (err) {
         if (status) status.textContent = t('cb.skills.failed', { msg: err.message })

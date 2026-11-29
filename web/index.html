@@ -5857,6 +5857,26 @@
               <label for="cbSkillDesc" data-i18n="cb.skills.desc_label">Mit tudjon?</label>
               <textarea id="cbSkillDesc" class="input" rows="4" data-i18n-placeholder="cb.skills.desc_placeholder" placeholder="Írd le a saját szavaiddal, mikor és hogyan használja. Ebből készül a SKILL.md."></textarea>
             </div>
+            <div class="cb-field" id="cbSkillScopeField">
+              <label data-i18n="skills.modal.scope_label">Kire szól ez a skill? (kötelező)</label>
+              <div class="skill-scope-choice">
+                <label class="skill-scope-opt">
+                  <input type="radio" name="cbSkillScope" value="personal">
+                  <span>
+                    <strong data-i18n="skills.modal.scope_personal">Személyes — csak ezen a gépen</strong>
+                    <small data-i18n="skills.modal.scope_personal_hint">Konkrét emberre, fiókra, számlára, magánügyre szól.</small>
+                  </span>
+                </label>
+                <label class="skill-scope-opt">
+                  <input type="radio" name="cbSkillScope" value="global">
+                  <span>
+                    <strong data-i18n="skills.modal.scope_global">Általános — bárkinek hasznos</strong>
+                    <small data-i18n="skills.modal.scope_global_hint">Bekerül a seed-skills/ mappába, tehát friss telepítésen is meglesz.</small>
+                  </span>
+                </label>
+              </div>
+              <span class="cb-hint" data-i18n="skills.modal.scope_hint">E nélkül nem hozható létre skill. Ha általános, a Marveen automatikusan be is égeti a seed-skills/ mappába, hogy egy friss telepítés is megkapja.</span>
+            </div>
             <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
               <button class="btn-primary btn-compact" id="cbSkillCreateBtn" data-i18n="cb.skills.create">Létrehozás</button>
               <button class="btn-secondary btn-compact" id="cbSkillCancelBtn" data-i18n="common.btn.cancel">Mégse</button>
