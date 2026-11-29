@@ -641,6 +641,8 @@ async function pollOnce(): Promise<void> {
 
   const ownerChat = resolveOwnerChatId()
   for (const update of data.result) {
+    // The switch can go off while an earlier message of this batch is still being answered.
+    if (stopped) return
     writeOffset(update.update_id + 1)
     const msg = update.message
     const chatId = msg?.chat?.id !== undefined ? String(msg.chat.id) : null

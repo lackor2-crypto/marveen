@@ -48068,6 +48068,7 @@ async function _intezoCfgSave() {
       try { rows = (await cbFetch('/api/code/projects')).projects } catch (_) { rows = null }
       if (moved()) return
       _cbLastHealth = health
+      cbShowEnabled(document.getElementById('cbEnabled'), health.enabled !== false)
       // #482: the 5 s refresh redraws these lists in place inside the window.
       keepScroll = preserveScrollBegin(document.getElementById('cbModalBody'), { view: _cbTab })
       const mine = cbWindowRow(rows)
@@ -48167,11 +48168,27 @@ async function _intezoCfgSave() {
     await mountRestartButton(slot, note)
   }
 
+  // The "enabled" box of the Operation card mirrors a switch that other buttons flip too (#993). An untouched
+  // box follows the live value, and only a box the user changed is written back: saving the form for another
+  // field must never switch the bridge. `force` (a reload of the form) drops an unsaved change.
+  function cbShowEnabled(box, on, force) {
+    if (!box) return
+    if (!force && cbEnabledChange(box) !== undefined) return
+    box.checked = on
+    box.dataset.cbShown = on ? '1' : '0'
+  }
+
+  /** '1' / '0' when the user changed the box since it was filled in, otherwise undefined. */
+  function cbEnabledChange(box) {
+    if (!box || box.dataset.cbShown === undefined) return undefined
+    const now = box.checked ? '1' : '0'
+    return now === box.dataset.cbShown ? undefined : now
+  }
+
   async function cbLoadConfig() {
     let cfg = null
     try { cfg = await cbFetch('/api/code/config') } catch (e) { return }
-    const enabled = document.getElementById('cbEnabled')
-    if (enabled) enabled.checked = String(cfg.CODE_BRIDGE_ENABLED) === '1'
+    cbShowEnabled(document.getElementById('cbEnabled'), String(cfg.CODE_BRIDGE_ENABLED) === '1', true)
     const perm = document.getElementById('cbPermMode')
     if (perm) perm.value = cfg.CODE_PERMISSION_MODE || 'acceptEdits'
     // Ures ertek = "amit a VS Code hasznal". Ez ERVENYES valasztas, nem hianyzo
@@ -48951,8 +48968,9 @@ async function _intezoCfgSave() {
         // A modell AZONNAL el (a claim elobol olvassa) -- a szerver megmondja,
         // kell-e egyaltalan ujrainditas (csak a boot-ideju mezokhoz). Igy egy
         // modell-valtas utan a felulet nem hazudik "ujrainditas kell"-t.
+        const flip = cbEnabledChange(enabled)
         const resp = await cbPostJson('/api/code/config', {
-          CODE_BRIDGE_ENABLED: enabled && enabled.checked ? '1' : '0',
+          ...(flip === undefined ? {} : { CODE_BRIDGE_ENABLED: flip }),
           CODE_PERMISSION_MODE: perm ? perm.value : 'acceptEdits',
           CODE_MODEL: model ? model.value : '',
           CODE_BRIDGE_EXCLUDE: excl ? excl.value.trim() : '',
