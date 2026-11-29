@@ -39,3 +39,13 @@ describe('#1024 -- a Drive-side deletion cannot delete the local copy', () => {
     for (const key of ['ddel.delete_here', 'ddel.confirm_down', 'ddel.done_down']) expect(app).not.toContain(key)
   })
 })
+
+describe('#1024 -- a pull notice is written once', () => {
+  // gond() already puts the line into the run's error list; seen live as a doubled "renamed in the cloud" line.
+  it('the pull phase reports through gond() only', () => {
+    const route = readFileSync(join(__dirname, '../web/routes/drive-sync.ts'), 'utf8')
+    const phase = route.slice(route.indexOf('async function lehozasPhase'), route.indexOf('function pullReason'))
+    expect(phase).toContain('gond({')
+    expect(phase).not.toContain('errors.push')
+  })
+})
