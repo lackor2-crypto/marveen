@@ -38,10 +38,8 @@ describe('#991: pane reads stay off the main thread', () => {
     expect(sync.calls).toEqual([])
   })
 
-  // The only synchronous reads left are the first read of an agent behind a background-refreshed cache.
-  const COLD_READS: Record<string, number> = { 'context-broker-store.ts': 1, 'routes/agents.ts': 3 }
-
-  it('no module of the web server reads a pane synchronously outside those cold reads', () => {
+  // Not even the first read behind a background-refreshed cache is synchronous.
+  it('no module of the web server reads a pane synchronously', () => {
     const root = join(__dirname, '..', 'web')
     const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts'))
     const found: Record<string, number> = {}
@@ -52,7 +50,7 @@ describe('#991: pane reads stay off the main thread', () => {
       const n = (code.match(/(?<![\w.]|function )capture(Pane|ParkedInputView)\(/g) ?? []).length
       if (n) found[rel] = n
     }
-    expect(found).toEqual(COLD_READS)
+    expect(found).toEqual({})
   })
 
   it.each(['channel-mcp-reconnect.ts', 'claude-auth-runner.ts', 'channel-plugin-unlock.ts'])('%s neither sleeps nor captures with a synchronous fork', (rel) => {

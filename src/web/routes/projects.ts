@@ -626,7 +626,7 @@ export async function tryHandleProjects(ctx: RouteContext): Promise<boolean> {
     const text = String(body.text ?? '').trim().slice(0, 8000)
     if (!text) return fail(res, 400, 'request_text_required', lang)
     let avail: Array<{ agent: string; available: boolean }> = []
-    try { avail = currentAvailability() } catch { /* fail-open: fall back to the main agent */ }
+    try { avail = await currentAvailability() } catch { /* fail-open: fall back to the main agent */ }
     const target = pickRequestAgent(avail, MAIN_AGENT_ID)
     // #1008: nobody live = nothing queued, and the owner is told.
     if (!target) return fail(res, 409, 'no_live_agent', lang)

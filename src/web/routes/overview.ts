@@ -886,7 +886,7 @@ export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
 
     // #545: a spent 5-hour window keeps its reset time on the row (the watcher knows it even when the usage reading
     // came back without one).
-    const availabilityById = new Map(currentAvailability().map((a) => [a.agent, a]))
+    const availabilityById = new Map((await currentAvailability()).map((a) => [a.agent, a]))
     const claudeAccountsOut = claudeAccounts.map((acc) => fillFiveHourFromAvailability(acc, availabilityById.get(acc.id)).account)
 
     // Same file and the same staleness threshold the quota monitor uses, so the

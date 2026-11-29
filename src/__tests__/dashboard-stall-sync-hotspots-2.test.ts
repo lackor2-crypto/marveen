@@ -18,8 +18,8 @@ describe('#922: no synchronous process fork from the periodic watchers', () => {
     expect(src).toMatch(/void availabilityTickAsync\(\)/)
     expect(src).not.toMatch(/setInterval\(\(\) => availabilityTick\(\)/)
     const { measureFleet } = await import('../web/agent-availability-watch.js')
-    // Panes given for every agent: measureFleet must not fork a tmux capture itself.
-    expect(measureFleet.length).toBeGreaterThanOrEqual(2)
-    expect(src).toMatch(/panes && agent in panes \? panes\[agent\]!/)
+    // measureFleet judges the screens it is handed and never forks a tmux capture itself (#991).
+    expect(measureFleet).toBeTypeOf('function')
+    expect(src).not.toMatch(/\breadAgentPane\(/)
   })
 })

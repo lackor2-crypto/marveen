@@ -2272,6 +2272,8 @@ window._i18n.hu = {
   'activity.avail.ok_tip':       'Fut és a kerete engedi a munkát (percenként mérve).',
   'activity.avail.quota':        'kimerült a keret',
   'activity.avail.stopped':      'nem fut',
+  'activity.avail.signed_out':   'nincs bejelentkezve',
+  'activity.avail.signed_out_tip': 'Ki van jelentkezve, ezért nem kap munkát. Léptesd be a Csapat → Ügynökök oldalon, a kártyáján lévő Bejelentkezés gombbal (a fő fiókot a Fiókok oldalon).',
   'activity.avail.resets':       'visszaáll: {time}',
   'activity.avail.off_tip':      'Most nem tud dolgozni. Amint visszaáll, a rendszer szól neki és folytatja a függő munkáját.',
   'activity.tooltip.mode':       'Jogosultsági mód: {mode}. Ebben a módban az ágens megáll és jóváhagyásra vár, mielőtt eszközt hívna -- ha senki nem figyeli, órákig állhat úgy, hogy közben tétlennek látszik.',

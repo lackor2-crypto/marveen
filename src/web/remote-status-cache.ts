@@ -59,8 +59,39 @@ export class RemoteStatusCache<T> {
 export class BackgroundCache<T> {
   private store = new Map<string, { value: T; at: number }>()
   private inFlight = new Set<string>()
+  private pending = new Map<string, Promise<T>>()
 
   constructor(private readonly ttlMs: number) {}
+
+  /**
+   * get() without any synchronous fetch (#991): the first callers of a key wait for ONE shared asynchronous read, so
+   * even the first answer after a restart carries real data and forks nothing on the event loop. A stale value is
+   * served at once and replaced in the background. A rejected read never escapes: the previous value stays and the
+   * next call retries; a rejected FIRST read answers `undefined` and is retried after the TTL.
+   */
+  getAsync(key: string, nowMs: number, refresh: () => Promise<T>): Promise<T> {
+    const entry = this.store.get(key)
+    if (entry && nowMs - entry.at < this.ttlMs) return Promise.resolve(entry.value)
+    let read = this.pending.get(key)
+    if (!read) {
+      const started: Promise<T> = refresh()
+        .then(
+          (value) => ({ value, at: Date.now() }),
+          () => entry ?? { value: undefined as T, at: nowMs },
+        )
+        .then((next) => {
+          // invalidate() while the read was out: what it saw is already history.
+          if (this.pending.get(key) === started) {
+            this.pending.delete(key)
+            this.store.set(key, next)
+          }
+          return next.value
+        })
+      this.pending.set(key, started)
+      read = started
+    }
+    return entry ? Promise.resolve(entry.value) : read
+  }
 
   /**
    * Last known value, refreshed in the background when stale. `coldFetch` runs
@@ -103,5 +134,6 @@ export class BackgroundCache<T> {
 
   invalidate(key: string): void {
     this.store.delete(key)
+    this.pending.delete(key)
   }
 }
