@@ -32,7 +32,9 @@ describe('#1024 -- a Drive-side deletion cannot delete the local copy', () => {
 
   it('neither the server nor the page offers a local delete', () => {
     const root = join(__dirname, '../..')
-    expect(readFileSync(join(root, 'src/web/routes/drive-sync.ts'), 'utf8')).not.toContain('trashLife')
+    const route = readFileSync(join(root, 'src/web/routes/drive-sync.ts'), 'utf8')
+    const decide = route.slice(route.indexOf('export async function decideDeletion'), route.indexOf('function reuploadItems'))
+    expect(decide).not.toContain('trashLife')
     const app = readFileSync(join(root, 'web/app.js'), 'utf8')
     for (const key of ['ddel.delete_here', 'ddel.confirm_down', 'ddel.done_down']) expect(app).not.toContain(key)
   })

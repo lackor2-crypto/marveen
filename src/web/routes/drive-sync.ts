@@ -57,10 +57,12 @@ import {
 import type { RouteContext } from './types.js'
 import { getQueueItem, loadDeleteQueue, removePairFromQueue, removeQueueItem, syncQueueForPair } from '../../drive-delete-queue.js'
 import { brakeAlertText, planRemoteDeletions } from '../../drive-remote-delete.js'
+import { pullCloudChanges, conflictCopies, type CloudEntry, type PullNotice } from '../../drive-backup-pull.js'
 import { getApproval } from '../../db.js'
 import { sendMarveenAlert } from '../telegram.js'
 import { notifyLang } from '../code-bridge-notify.js'
-import { resolveLifePath, toLifeRel } from '../../life-explorer.js'
+import { resolveLifePath, toLifeRel, trashLife } from '../../life-explorer.js'
+import { isVersionsLifePath } from '../../workbench-assets.js'
 import { matchCloudFiles, type CloudMatch } from '../../life-dup-index.js'
 import { driveErrorKind, driveHibaUzenet, driveVeglegesenElutasitva } from '../../drive-error-kind.js'
 import { DRIVE_QUOTA_PATH, loadDriveQuotas, parseStorageQuota, recordDriveQuota } from '../../drive-quota.js'
@@ -220,6 +222,8 @@ export interface SyncFileState {
    * toltsd vissza / maradjon csak itt). Lasd `drive-remote-delete.ts`.
    */
   remoteDeleted?: boolean
+  /** #1024: changed on both sides; `copy` holds the cloud version until the owner has dealt with it. */
+  conflict?: { copy: string; modifiedTime: string }
   /**
    * Google sajat formatuma (Docs/Sheets/Slides), amit exportalva hoztunk le.
    *
@@ -1063,6 +1067,8 @@ async function syncPair(pair: SyncPair, cfg: SyncConfig): Promise<{
   // hogy egy helyi fajlnak MAR van fent peldanya -- meg akkor is, ha a
   // nyilvantartas elveszett (megszakadt futas, ujra bekotott paros).
   const driveUtak = new Map<string, string>()
+  // #1024: the backed-up files as the cloud has them now; what changed there comes down after the walk.
+  const felhoben: CloudEntry[] = []
   let folders = 0
   let files = 0
   // Halmaz, nem `boolean`: ha tobb okbol is csonka lett, MIND ki kell derulnie.
@@ -1173,14 +1179,15 @@ async function syncPair(pair: SyncPair, cfg: SyncConfig): Promise<{
         continue
       }
       hasznaltUtak.add(rel)
-      // MENTES-PAROS: innentol nem megyunk tovabb. A Drive itt CEL, nem forras
-      // -- egyetlen bajt sem jon LE a munkamappaidba, meg akkor sem, ha fent
-      // van valami, ami itt nincs. (Ez a #47 aszimmetriaja: aki felturja a
-      // Drive-odat, nem tud fajlt BEIRNI a gepedbe, ahogy torolni sem tud.)
-      // A bejaras csak azert fut, hogy tudjuk, mi van mar fent (`driveUtak`),
-      // es hova kerulhet egy uj fajl (`folderIds`).
+      // MENTES-PAROS: a bejaras itt csak feljegyez: mi van mar fent
+      // (`driveUtak`), hova kerulhet egy uj fajl (`folderIds`), es mi a Drive
+      // mostani kepe (`felhoben`). A felhobeli valtozas a bejaras UTAN jon le,
+      // a `drive-backup-pull.ts` szabalyaival (#1024, a tulajdonos dontese): a
+      // gepen semmit nem irhat felul ugy, hogy a regi valtozat elvesszen.
       if (pair.backup) {
-        driveUtak.set(cur.nyers ? join(cur.nyers, f.name) : f.name, f.id)
+        const nyersUt = cur.nyers ? join(cur.nyers, f.name) : f.name
+        driveUtak.set(nyersUt, f.id)
+        felhoben.push({ id: f.id, rel: nyersUt, md5: f.md5Checksum, size: Number(f.size || 0), modifiedTime: f.modifiedTime || '', mimeType: f.mimeType })
         continue
       }
       if (job) job.current = rel
@@ -1402,8 +1409,51 @@ async function syncPair(pair: SyncPair, cfg: SyncConfig): Promise<{
       void sendMarveenAlert(brakeAlertText(notifyLang(), terv.newlyMarked.length, pairLabel(pair)))
     }
   }
+  // #1024: only from a complete walk, and only while the two directions are on.
+  if (pair.backup && !csonkolt.length && !cfg.corrupt && cfg.upload !== false && existsSync(gyokerAbs)) {
+    await lehozasPhase(pair, state, token, gyokerAbs, felhoben)
+  }
   const felmeno = await uploadPhase({ pair, cfg, state, token, base, gyoker, gyokerAbs, folderIds, csonkolt, utkozoIdk, driveUtak })
   return { csonkolt, brake: felmeno.brake, maradt: felmeno.maradt }
+}
+
+/** #1024: brings the cloud-side changes of a backed-up folder down (rules: drive-backup-pull.ts). */
+async function lehozasPhase(pair: SyncPair, state: Record<string, SyncFileState>, token: TokenForras, gyokerAbs: string, felhoben: CloudEntry[]): Promise<void> {
+  const rules = excludeRules(pair.exclude)
+  const skipDirs = mentesKihagy(pair)
+  const r = await pullCloudChanges(gyokerAbs, felhoben, state, {
+    download: async (entry, dest) => {
+      if (job) job.current = entry.rel
+      const plan = driveDownloadPlan(entry.id, entry.mimeType || '', basename(entry.rel))
+      await downloadTo(plan.url, token, dest)
+    },
+    trash: (abs) => {
+      const rel = toLifeRel(abs)
+      return !!rel && trashLife(rel).ok
+    },
+    // What the upload leaves out never comes down either; the saved versions of a work item are system-managed.
+    excluded: (rel) => {
+      const segs = rel.split('/')
+      const dirs = segs.slice(0, -1).map((_, i) => segs.slice(0, i + 1).join('/'))
+      return dirs.some((d) => skipDirs.has(d) || isExcludedDir(rules, d)) || isExcludedFile(rules, rel)
+        || isVersionsLifePath(toLifeRel(join(gyokerAbs, rel)))
+    },
+  })
+  if (job) { job.downloaded += r.downloaded; job.bytes += r.bytes }
+  for (const n of r.notices) {
+    gond({
+      pair, phase: n.kind === 'failed' ? 'letöltés' : 'kihagyva', failed: n.kind === 'failed',
+      localPath: join(gyokerAbs, n.rel), driveName: n.rel, driveId: n.driveId, reason: pullReason(n),
+    })
+    if (n.kind !== 'failed' && job && job.errors.length < 20) job.errors.push(`${n.rel}: ${pullReason(n)}`)
+  }
+}
+
+function pullReason(n: PullNotice): string {
+  if (n.kind === 'conflict') return `mindkét helyen módosult – semmit nem írtam felül. A felhőbeli változat mellé került: „${n.detail}”. Ha eldöntötted, melyik kell, a „felhőből” példányt töröld vagy nevezd át, addig ezt a fájlt nem töltöm fel.`
+  if (n.kind === 'renamed') return `a Drive-on átnevezték vagy áthelyezték (új helye ott: ${n.detail}) – a gépeden semmit nem mozgattam`
+  if (n.kind === 'bad_name') return 'a Drive-beli név a gépen nem használható, ezért nem hoztam le'
+  return `a felhőbeli változást nem tudtam lehozni: ${String(n.detail || '').slice(0, 160)}`
 }
 
 /** Amit a felmeno ag jelent vissza. */
@@ -1568,8 +1618,11 @@ async function uploadPhase(a: {
       logger.warn(`[drive-sync] a kozbenso allapot kiirasa nem sikerult: ${String(e)}`)
     }
   }
+  // #1024: a cloud copy waiting for the owner's decision never goes up, nor does the file it belongs to.
+  const varakozoMasolatok = conflictCopies(state)
   for (const rel of helyiek) {
     const teljes = teljesRel(rel)
+    if (pair.backup && varakozoMasolatok.has(teljes)) continue
     const abs = join(gyokerAbs, rel)
     let st: { mtimeMs: number; size: number }
     try { st = statSync(abs) } catch { continue }   // kozben eltunt
@@ -1578,6 +1631,7 @@ async function uploadPhase(a: {
     // Fent toroltek, a tulajdonos meg nem kerte vissza: NEM toltjuk fel ujra.
     // (Enelkul minden futas visszatoltotte, amit fent kitorolt -- vegtelen kor.)
     if (known?.remoteDeleted) continue
+    if (known?.conflict) continue
     // Google-natív fajl, amit a Drive NEM vesz vissza (Rajz, Apps Script):
     // ezeknel a helyi szerkesztes nem tud felmenni. Merve, nem feltetelezve:
     // egy PNG visszairasa a rajzra 400-zal all meg.
