@@ -3200,7 +3200,7 @@ window._i18n.hu = {
   // "az egeszet egyben kellene szinkronizalni. es nem csak egy egy mappat" +
   // "ne kelljen kivalasztani itt mappakat. az nem kell ide".
   'dsync.title':                 'Drive-mentés futtatása',
-  'dsync.what_html':             '<strong>Mire jó ez?</strong> Minden fájlod <strong>egy példányban, az Életfában</strong> él. A Drive a <strong>mentés</strong> helye: az alsó kártyán kötheted be, mit mentsünk, és ott hozhatod vissza a felhőből is. Ez a kártya a mentést futtatja és mutatja, mi történt.',
+  'dsync.what_html':             '<strong>Mire jó ez?</strong> Minden fájlod <strong>egy példányban, az Életfában</strong> él. A Drive a <strong>mentés</strong> helye: az alsó kártyán kötheted be, mit mentsünk, és ott hozhatod vissza a felhőből is. Ez a kártya a mentést futtatja és mutatja, mi történt. Ha a felhőben jelenik meg új fájl vagy ott módosul egy, a futás ugyanabba a mappába hozza le; a régi változat a Kukába kerül. Ha mindkét helyen módosult, semmit nem ír felül: a felhőbeli változat „(felhőből)” néven mellé kerül. A felhőben törölt, átnevezett vagy áthelyezett fájlhoz a gépen nem nyúl. A Google Dokumentumok és Táblázatok nem jönnek le.',
   'dsync.no_account':            'Előbb válaszd ki, melyik fiókból nézzük.',
   'dsync.no_accounts':           'Egyetlen Google-fiók sincs bekötve. Kösd be a Fiókok oldalon, utána itt tudsz mappát választani.',
   'dsync.accounts_failed':       'Nem sikerült lekérni a Google-fiókokat: {error} — nyomd meg a Frissítés gombot.',
@@ -3398,7 +3398,7 @@ window._i18n.hu = {
   'storages.lead':               'Minden fiókod, amihez tartozik valami a gépeden: a <strong>Google Drive</strong>, a <strong>Google Fotók</strong>, a <strong>MEGA</strong> és a <strong>Git</strong> fiókjai. Ez a lista a fiókok kezelésére való (átnevezés, ki- és bekapcsolás, eltávolítás). Hogy melyik mappa melyik fiókra megy, azt az Intézőben jelölöd, lejjebb fiókonként látod. Az azonosító (például <code>MEGA_01</code>) azé a fióké marad átnevezés után is.',
   // A ket veszelyes kapcsolo. Azt mondjuk el, MI TORTENIK, nem azt, hogy mi a
   // funkcio neve: a felmeno ag ir a Drive-ra, a torles-atvitel torol odafent.
-  'dsync.upload_label':          'A gépemen készült változás menjen fel a Drive-ra',
+  'dsync.upload_label':          'Kétirányú: ami a gépemen készült, menjen fel a Drive-ra, ami a Drive-on új vagy ott módosult, jöjjön le',
   'dsync.delete_up_label':       'Amit a gépemen törlök, az fent is kerüljön a Kukába',
 
   // A gepem mentese a Drive-ra (#47). A masik irany: itt a GEP a forras.

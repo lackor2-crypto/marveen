@@ -115,7 +115,7 @@ describe('a szinkron-motor magatol nem torol', () => {
   it('mindket irany a sorba kerul; helyi torles nincs (#1024)', () => {
     expect(route).toContain("syncQueueForPair(pair.id, 'up'")
     expect(route).toContain("syncQueueForPair(pair.id, 'down'")
-    expect(route).not.toContain('trashLife')
+    expect(route.slice(route.indexOf('export async function decideDeletion'), route.indexOf('function reuploadItems'))).not.toContain('trashLife')
     expect(route).toContain("path === '/api/drive/sync/deletions/decide'")
   })
 

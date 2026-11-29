@@ -3925,7 +3925,7 @@ window._i18n.en = {
   'depot.sudoers.step_retry':    'Come back here and press \u201CFix it now\u201D again.',
   'depot.sudoers.copy':          'Copy line',
   'dsync.title':			'Run the Drive backup',
-  'dsync.what_html':			'<strong>What is this for?</strong> Every file of yours lives <strong>once, in the Life tree</strong>. The Drive is where the <strong>backup</strong> goes: on the card below you choose what to back up, and that is also where you bring it back from the cloud. This card runs the backup and shows what happened.',
+  'dsync.what_html':			'<strong>What is this for?</strong> Every file of yours lives <strong>once, in the Life tree</strong>. The Drive is where the <strong>backup</strong> goes: on the card below you choose what to back up, and that is also where you bring it back from the cloud. This card runs the backup and shows what happened. A file that is new or changed in the cloud is brought down into the same folder; the old version goes to the Trash. If it changed in both places nothing is overwritten: the cloud version is saved beside it as a separate copy marked “(from cloud)”. Files deleted, renamed or moved in the cloud are left alone on your computer. Google Docs and Sheets are not brought down.',
   'dsync.no_account':			'First pick which account to look in.',
   'dsync.no_accounts':			'No Google account is connected yet. Connect one on the Accounts page, then you can pick a folder here.',
   'dsync.accounts_failed':			'Could not load the Google accounts: {error} — press Refresh.',
@@ -4121,7 +4121,7 @@ window._i18n.en = {
   'ddel.err_drive_failed':			'The Drive did not accept the deletion (the file stays, the item stays on the list, try again later).',
   'dsync.brake_warn':			'⚠ Emergency brake: {n} of {tracked} files are missing from your computer. I will not delete that many on the Drive on my own — check that the disk holding the depot is in place, then start it again.',
   'storages.lead':			'Every account that has something on your computer: your <strong>Google Drive</strong>, <strong>Google Photos</strong>, <strong>MEGA</strong> and <strong>Git</strong> accounts. This list is for managing the accounts (rename, switch on and off, remove). Which folder goes to which account you mark in the Explorer, and see per account below. The id (for example <code>MEGA_01</code>) stays with that account after a rename.',
-  'dsync.upload_label':			'Changes I make on my computer should go up to the Drive',
+  'dsync.upload_label':			'Both directions: send what changes on my computer up to the Drive, and bring down what is new or changed on the Drive',
   'dsync.delete_up_label':			'What I delete on my computer should go to the Drive Bin too',
 
   // My computer backed up to the Drive (#47) -- the other direction.
