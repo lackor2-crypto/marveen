@@ -46,6 +46,8 @@ import {
   closeIngestDb,
   type InsertResult,
 } from './channel-coordinator/ingest.js'
+import { NoLiveAgentError } from './agent-live-gate.js'
+import { registerAgentLiveGate } from './web/agent-live-gate-runner.js'
 import { ol } from './owner-lang.js'
 
 const SOURCE = 'telegram'
@@ -324,6 +326,16 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 // ---- batch processing ----------------------------------------------------
 
+// #1011: events waiting because no agent can work. Retried every tick, logged once.
+const waitingForLiveAgent = new Set<number>()
+
+function noteHandoffError(eventId: number, err: unknown, message: string): void {
+  if (!(err instanceof NoLiveAgentError)) { logger.error({ err, eventId }, message); return }
+  if (waitingForLiveAgent.has(eventId)) return
+  waitingForLiveAgent.add(eventId)
+  logger.warn({ eventId, reason: err.reason }, 'channel-coordinator: no agent can work right now; the message is kept and handed over as soon as one is live')
+}
+
 // Process one getUpdates batch. For each update: normalize, dedup-insert, and
 // (if newly inserted) hand off to Marveen. The returned offset only covers
 // updates that are stored or deliberately skipped (unhandled kinds). If a store
@@ -353,9 +365,9 @@ export function processBatch(updates: { update_id: number }[]): { offset: number
     try {
       const agentMessageId = createHandoffMessage(buildHandoffContent(ev))
       markEventDelivered(ins.eventId, agentMessageId)
-      logger.info({ update_id: ev.update_id, chat_id: ev.chat_id, kind: ev.kind, agentMessageId }, 'channel-coordinator: backfilled to main agent')
+      logger.info({ update_id: ev.update_id, chat_id: ev.chat_id, kind: ev.kind, agentMessageId }, 'channel-coordinator: backfilled to the agent queue')
     } catch (err) {
-      logger.error({ err, eventId: ins.eventId }, 'channel-coordinator: handoff failed; event left pending for replay')
+      noteHandoffError(ins.eventId, err, 'channel-coordinator: handoff failed; event left pending for replay')
     }
   }
   return { offset: durable, stalled: false }
@@ -394,9 +406,10 @@ function reconcilePending(): void {
         meta: parsedMeta,
       }))
       markEventDelivered(ev.id, agentMessageId)
+      waitingForLiveAgent.delete(ev.id)
       logger.warn({ update_id: ev.update_id, eventId: ev.id, agentMessageId }, 'channel-coordinator: re-queued abandoned/stranded inbound message')
     } catch (err) {
-      logger.error({ err, eventId: ev.id }, 'channel-coordinator: reconcile re-handoff failed; will retry next cycle')
+      noteHandoffError(ev.id, err, 'channel-coordinator: reconcile re-handoff failed; will retry next cycle')
     }
   }
 }
@@ -537,6 +550,7 @@ async function main(): Promise<void> {
   const token = readToken()
   acquireSingleInstanceLock()
   initIngestDb()
+  registerAgentLiveGate()
   installSignalHandlers()
   logger.info({ stateDir: STATE_DIR, session: SESSION, provider: PROVIDER }, 'channel-coordinator: started in BACKFILL mode (idle while native is up)')
   await runLoop(token)

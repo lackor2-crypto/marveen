@@ -35,6 +35,8 @@ import {
 import { detectPaneState, detectsPastePlaceholder, type PaneState } from '../pane-state.js'
 import { setLastInboundModality } from './voice-modality.js'
 import { classifyAgentMessage, wrapAgentMessageForDelivery } from './agent-message-wrap.js'
+import { COORDINATOR_AGENT_ID } from '../channel-coordinator/ingest.js'
+import { sanitizeAgentIdent } from '../prompt-safety.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
 
 import { MESSAGE_ABANDON_WINDOW_MS } from './message-abandon.js'
@@ -483,6 +485,10 @@ const STOPPED_GRACE_MS = 2 * 60 * 1000
 // notices): nobody else may get them.
 const PERSONAL_SENDERS = new Set(['system', 'desktop-lock'])
 
+function isFromCoordinator(msg: AgentMessage): boolean {
+  return sanitizeAgentIdent(msg.from_agent) === COORDINATOR_AGENT_ID
+}
+
 /**
  * #1008: nothing stays queued for an agent that can no longer work. Waiting work
  * moves to a live agent at once; what cannot move is closed when the recipient is
@@ -500,14 +506,17 @@ export function moveWorkOffDeadAgents(pending: AgentMessage[], now: number): Set
         verdicts.set(key, verdict)
       }
       if (verdict.action === 'deliver') continue
-      // A relayed owner message is the channel coordinator's to replay, not work to move.
-      if (classifyAgentMessage(msg.from_agent, msg.to_agent, msg.owner_verified)?.category === 'channel-inbound') continue
       if (verdict.reason === 'stopped' && now - msg.created_at * 1000 < STOPPED_GRACE_MS) continue
-      if (verdict.action === 'redirect' && !PERSONAL_SENDERS.has(msg.from_agent)) {
+      const relayedOwner = classifyAgentMessage(msg.from_agent, msg.to_agent, msg.owner_verified)?.category === 'channel-inbound'
+      if (isFromCoordinator(msg)) {
+        // #1011: the coordinator keeps the original and replays a failed handoff to
+        // a live agent (or holds it until there is one), so nothing waits here.
+        markMessageFailed(msg.id, `Closed: ${msg.to_agent} cannot work (${verdict.reason}); the channel coordinator hands it to a live agent`)
+      } else if (verdict.action === 'redirect' && !PERSONAL_SENDERS.has(msg.from_agent)) {
         // The gate addresses the copy to the stand-in; the original closes only after it exists.
         const copy = createAgentMessage(msg.from_agent, msg.to_agent, msg.content, msg.origin_note, null, msg.owner_verified === 1)
         markMessageDone(msg.id, `Moved to ${copy.to_agent} as message ${copy.id}: ${msg.to_agent} cannot work (${verdict.reason})`)
-      } else if (verdict.reason === 'signed_out') {
+      } else if (verdict.reason === 'signed_out' && !relayedOwner) {
         markMessageFailed(msg.id, `Closed: ${msg.to_agent} is signed out, and a signed-out agent gets nothing`)
       } else continue
       routerLoggedMisses.delete(msg.id)
@@ -817,12 +826,16 @@ export async function runMessageRouterTick(): Promise<void> {
         const voiceFileId = extractVoiceFileId(msg.content)
         const chatId = extractChatId(msg.content)
         const voiceCfg = readAgentVoiceConfig(msg.to_agent)
+        // #1011: a file id only opens with the bot that received it. The
+        // coordinator polls the main bot, so a stand-in cannot fetch the audio
+        // itself: transcribe with the main bot, whatever its reply mode is.
+        const fileOwner = isFromCoordinator(msg) ? MAIN_AGENT_ID : msg.to_agent
         if (voiceFileId && chatId) {
           // Always record modality so auto-mode TTS can fire on reply.
           setLastInboundModality(msg.to_agent, chatId, 'voice')
-          if (voiceCfg.responseMode !== 'text') {
+          if (voiceCfg.responseMode !== 'text' || fileOwner !== msg.to_agent) {
             // Attempt STT; on failure fall through to raw voice block.
-            const transcript = await callVoiceSTT(voiceFileId, msg.to_agent)
+            const transcript = await callVoiceSTT(voiceFileId, fileOwner)
             if (transcript) {
               deliveryContent = injectTranscript(msg.content, transcript)
               logger.info({ id: msg.id, agent: msg.to_agent }, 'message-router: voice STT applied')
