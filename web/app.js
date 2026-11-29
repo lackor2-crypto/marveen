@@ -41997,7 +41997,7 @@ async function loadIntezoPage() {
     const el = document.getElementById(id)
     if (el && !el._intezoBound) { el._intezoBound = 1; el.addEventListener(ev, fn) }
   }
-  bind('intezoRefreshBtn', 'click', () => _intezoOpen(_intezoPath))
+  bind('intezoRefreshBtn', 'click', () => { void _bkCloudLoad(true); _intezoOpen(_intezoPath) })
   bind('intezoDupBtn', 'click', () => _dupToggle())
   bind('intezoGphotosBtn', 'click', () => _cloudUpChoose())
   void _dupRefreshStatus()
@@ -45890,7 +45890,25 @@ async function _bkLoad() {
       _bkError = (e && e.message) || t('backup.load_failed')
     } finally { _bkLoading = null }
   })()
+  void _bkCloudLoad()
   return _bkLoading
+}
+
+/** #1022: which backup files are really in the cloud. Never waited for: the cloud answers when it answers. */
+let _bkCloud = null
+let _bkCloudLoading = false
+async function _bkCloudLoad(fresh) {
+  if (_bkCloudLoading) return
+  _bkCloudLoading = true
+  try {
+    let d = null
+    try { d = await _intezoGet('/api/backup/cloud-files' + (fresh ? '?fresh=1' : '')) } catch (e) { d = null }
+    if (!d || !Array.isArray(d.onCloud)) return
+    const key = (x) => x ? JSON.stringify([x.configured, x.ok, x.reason, x.account, x.onCloud, x.notOnCloud]) : ''
+    const changed = key(d) !== key(_bkCloud)
+    _bkCloud = d
+    if (changed && d.configured && _intezoShown) { _intezoRender(); _intezoTreeRender() }
+  } finally { _bkCloudLoading = false }
 }
 
 function _bkNorm(p) { return String(p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') }
@@ -45945,6 +45963,9 @@ function _cfSetMode(m) {
  *  cloud (Drive / MEGA / Photos) counts; what a rule's exclude list leaves out does not change it. */
 function _cfState(e, rules) {
   const rel = _bkNorm(e.rel)
+  // #1022: Marveen's own backup files go up by the backup run, not by a rule: judged one by one.
+  const cl = typeof _bkCloud !== 'undefined' && _bkCloud && _bkCloud.configured && _bkCloud.ok ? _bkCloud : null
+  if (cl && !e.isDir && cl.onCloud.indexOf(rel) > -1) return { up: true, down: false, covered: true }
   const by = new Map((rules || []).map((r) => [r.path, r]))
   let p = e.isDir ? rel : (rel.lastIndexOf('/') > -1 ? rel.slice(0, rel.lastIndexOf('/')) : '')
   let rule = null
@@ -45963,6 +45984,10 @@ function _cfState(e, rules) {
     if (r === rule || !(below ? r.path.startsWith(below) : r.path !== '')) continue
     if (r.target) up = true
     else down = true
+  }
+  if (cl) {
+    const under = (x) => rel === '' || x.startsWith(rel + '/')
+    if (cl.onCloud.some(under)) up = true
   }
   return { up: up, down: down, covered: covered }
 }
@@ -45988,11 +46013,18 @@ function _cfDownHasFiles(e, rules, kidsOf, depth) {
   if (!s.down) return false
   const c = e.content
   if (!c || c.pending || c.state !== 'has') return true
-  // Files directly in the folder follow the folder's own effective rule.
-  if (!s.covered && c.files > 0) return true
+  // Files directly in the folder follow the folder's own effective rule, except the uploaded backups (#1022).
+  if (!s.covered && c.files > _cfCloudDirect(e.rel)) return true
   const kids = typeof kidsOf === 'function' && depth < 12 ? kidsOf(e.rel) : undefined
   if (!Array.isArray(kids)) return true
   return kids.some((k) => k.isDir && _cfDownHasFiles(k, rules, kidsOf, depth + 1))
+}
+/** How many files directly in this folder are backups the cloud confirmed. */
+function _cfCloudDirect(folder) {
+  const cl = typeof _bkCloud !== 'undefined' && _bkCloud && _bkCloud.configured && _bkCloud.ok ? _bkCloud : null
+  if (!cl) return 0
+  const below = _bkNorm(folder) + '/'
+  return cl.onCloud.filter((x) => x.startsWith(below) && x.indexOf('/', below.length) < 0).length
 }
 /** A folder measured to hold no file at any depth. */
 function _cfProvenNoFiles(e) {
@@ -46008,7 +46040,7 @@ function _cfNeedKids(entries, rules, kidsOf, skip, out, depth) {
     const s = _cfState(e, rules)
     const c = e.content
     if (!s.down || !c || c.pending || c.state !== 'has') continue
-    if (!s.covered && c.files > 0) continue
+    if (!s.covered && c.files > _cfCloudDirect(e.rel)) continue
     const kids = kidsOf(e.rel)
     if (!Array.isArray(kids)) { if (!skip.has(e.rel) && out.indexOf(e.rel) < 0) out.push(e.rel); continue }
     if ((depth || 0) < 12) _cfNeedKids(kids, rules, kidsOf, skip, out, (depth || 0) + 1)
@@ -46069,6 +46101,8 @@ function _bkFileTarget(e, eff) {
  * The mark shows the ASSIGNMENT only (TG 7166): leave-out lists do not change it, for folders and files alike.
  */
 function _bkBadge(e) {
+  const cloud = e && !e.isDir ? _bkCloudBadge(e) : ''
+  if (cloud) return cloud
   if (!e || !_bkRules) return ''
   const eff = _bkEffective(e.rel)
   if (eff.from === null) return ''
@@ -46090,6 +46124,29 @@ function _bkBadge(e) {
   return ' <span class="intezo-backup' + (own ? ' own' : '') + '" title="' + escapeHtml(tip) + '"'
     + ' style="font-size:11px;white-space:nowrap;margin-left:6px;color:' + color
     + ';opacity:' + (own ? '1' : '.5') + (own ? ';font-weight:600' : '') + '">'
+    + escapeHtml(txt) + '</span>'
+}
+/** #1022: the mark of one of Marveen's own backup files -- what the cloud itself answered. */
+function _bkCloudBadge(e) {
+  const cl = typeof _bkCloud !== 'undefined' ? _bkCloud : null
+  if (!cl || !cl.configured) return ''
+  const rel = _bkNorm(e.rel)
+  if (!rel.startsWith(cl.dirRel + '/')) return ''
+  let txt, tip, color
+  if (cl.ok) {
+    if (cl.onCloud.indexOf(rel) < 0) return ''
+    const target = _bkTargetText({ kind: cl.kind, account: cl.account })
+    txt = '☁ ' + target
+    tip = t('backup.tip_cloud_file', { target: target, folder: cl.folderName, at: new Date(cl.checkedAt).toLocaleString(typeof window !== 'undefined' && window._lang === 'en' ? 'en-US' : 'hu-HU') })
+    color = cl.kind === 'mega' ? '#c2410c' : '#2563eb'
+  } else {
+    if (!/\.mbk$/.test(rel)) return ''
+    const why = cl.reason === 'cloud_auth' ? t('backup.cloud_why_auth') : cl.reason === 'cloud_offline' ? t('backup.cloud_why_offline') : t('backup.cloud_why_other')
+    txt = '☁ ?'
+    tip = t('backup.tip_cloud_unknown', { account: cl.account, why: why })
+    color = 'var(--text-muted,#888)'
+  }
+  return ' <span class="intezo-backup cloud" title="' + escapeHtml(tip) + '" style="font-size:11px;white-space:nowrap;margin-left:6px;color:' + color + '">'
     + escapeHtml(txt) + '</span>'
 }
 // BACKUP-BADGE-END
