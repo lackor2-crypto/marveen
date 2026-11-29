@@ -8,12 +8,14 @@ import { initDatabase, getDb } from '../db.js'
 import { createProject, updateProject, getProject } from '../projects.js'
 import { createWorkItem, getWorkItem } from '../workbench.js'
 import { ensureWorkItemFolder, listWorkItemAssets, registerAsset } from '../workbench-assets.js'
-import { ensureItemContext, readItemContext, readItemMaterials, sweepItemContexts } from '../workbench-item-context.js'
+import { appendItemContext, ensureItemContext, readItemContext, readItemMaterials, recordTaskFromChat, setSendDetails, sweepItemContexts } from '../workbench-item-context.js'
 import { extractionBlockLines, isReadableKind, readNewMaterials } from '../workbench-upload-extract.js'
 import { _setSpeechDeps, _transcriptsIdle, queueTranscript, type SpeechResult } from '../workbench-media-transcript.js'
 import { transcriptText } from '../workbench-media-recognise.js'
 import { backgroundThreads } from '../workbench-video-autosub.js'
 import { setLiveTranscript } from '../workbench-media-state.js'
+import { buildContext } from '../workbench-agent/context.js'
+import { executeTool } from '../workbench-agent/execute.js'
 
 describe('#986 audio and video are transcribed into the context of the work item', () => {
   let depot = ''
@@ -85,6 +87,64 @@ describe('#986 audio and video are transcribed into the context of the work item
     const view = listWorkItemAssets(item.id).find((a) => a.name.endsWith('.m4a'))!
     expect(view.support).toBe('usable')
     expect(view.transcript).toEqual({ state: 'done' })
+  })
+
+  it('a transcript of hours does not stop the notes: the context file still takes the task, entries and sending details', async () => {
+    // About two and a half hours of speech: more than the whole size the human part of the file may have.
+    const long = Array.from({ length: 2_800 }, (_, i) => `[${i}] Anyu ma reggel nem ismerte fel a lakást.`).join('\n')
+    expect(long.length).toBeGreaterThan(120_000)
+    recogniser(() => ({ ok: true, text: long }))
+    const { item, project } = newItem()
+    mkdirSync(join(depot, 'Család'), { recursive: true })
+    file('Család/hosszu.m4a')
+    registerAsset(item.id, 'Család/hosszu.m4a', 'hosszu.m4a', 'sha-6', 10, null)
+    await readItemMaterials(item, project)
+    await _transcriptsIdle()
+    expect(readItemContext(item)!.text.length).toBeGreaterThan(120_000)
+    expect(recordTaskFromChat(item, project, 'Kérelem a bíróságnak a felvételek alapján')).toBe(true)
+    expect(appendItemContext(item, project, 'info', 'A felvétel 2019-ben készült.')).toMatchObject({ ok: true })
+    expect(setSendDetails(item, project, { email: 'birosag@example.org' })).toMatchObject({ ok: true })
+    const cf = readItemContext(item)!.text
+    expect(cf).toContain('A felvétel 2019-ben készült.')
+    expect(cf).toContain('birosag@example.org')
+    expect(cf).toContain('[2799] Anyu')
+    // The human part keeps its own size rule.
+    expect(appendItemContext(item, project, 'info', 'x'.repeat(130_000))).toEqual({ ok: false, code: 'too_big' })
+  })
+
+  it('the assistant can read a long transcript to its end, with the path its context shows', async () => {
+    const long = Array.from({ length: 900 }, (_, i) => `[${i}] Anyu ma reggel nem ismerte fel a lakást.`).join('\n') + '\nVEGE-A-FELVETELNEK'
+    recogniser(() => ({ ok: true, text: long }))
+    const { item, project } = newItem()
+    mkdirSync(join(depot, 'Család'), { recursive: true })
+    file('Család/egy-oras.m4a')
+    registerAsset(item.id, 'Család/egy-oras.m4a', 'egy-oras.m4a', 'sha-7', 10, null)
+    await readItemMaterials(item, project)
+    await _transcriptsIdle()
+    const seen = (await buildContext(project, item, 'hu')).contextText
+    // Only the beginning fits the context, so it has to say how the rest is read.
+    expect(seen).not.toContain('VEGE-A-FELVETELNEK')
+    const shown = /^context file: (.+\.md)$/m.exec(seen)![1]!
+    expect(seen).toContain(`file.read with path "${shown}"`)
+    const ctx = { projectId: project.id, workItemId: item.id, lang: 'hu' as const }
+    let all = ''
+    let offset: number | null = 0
+    for (let n = 0; offset !== null && n < 20; n++) {
+      const r = executeTool('file.read', { path: shown, offset }, ctx)
+      if (!r.ok) throw new Error(`${r.code}: ${r.detail}`)
+      const page = r.data as { text: string; nextOffset: number | null }
+      all += page.text
+      offset = page.nextOffset
+    }
+    expect(all).toContain('VEGE-A-FELVETELNEK')
+    // The path inside the project folder keeps working; the longer form opens nothing outside that folder.
+    expect(executeTool('file.read', { path: shown.replace('Projektek/Iroda/', '') }, ctx).ok).toBe(true)
+    writeFileSync(join(depot, 'Család', 'titok.txt'), 'titok')
+    for (const path of ['Család/titok.txt', 'Projektek/Iroda/../../Család/titok.txt']) {
+      expect(executeTool('file.read', { path }, ctx).ok, path).toBe(false)
+    }
+    // Writing tools keep their own rule: the project-folder path only.
+    expect(executeTool('file.delete', { path: shown }, ctx).ok).toBe(false)
   })
 
   it('a material added to an older item is read at the next light pass, not an hour later', async () => {

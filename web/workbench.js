@@ -17668,6 +17668,8 @@
   function dpPagesLoad() {
     var id = WB.selectedId
     if (!id || !dpPagesOn() || archived() || !dpPagesRoot()) return
+    // A new, empty document has no outline yet: there is no PDF to measure, and asking only brought an error message (#986).
+    if (!dpPagesHash()) return
     if (WB.dpPagesBusy) { WB.dpPagesAgain = true; return }
     WB.dpPagesBusy = true
     WB.dpPagesAgain = false

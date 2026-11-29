@@ -27,6 +27,7 @@ The transcript is printed to stdout. A file on disk works as it is, videos too (
 
 - "The voice toolkit is not installed": tell the owner to open Settings, Voice, and press install.
   Do not install packages on your own.
+- "The file has no sound track": tell the owner there is nothing to hear in it.
 - Anything else: report the error message as it is. Never make up what the recording says.
 
 ## Check

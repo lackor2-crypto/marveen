@@ -561,6 +561,16 @@ export function readItemContext(item: WorkItemRow): { rel: string; text: string 
 
 export type AppendOutcome = { ok: true; rel: string } | { ok: false; code: 'no_context_file' | 'too_big' | 'write_failed' | 'empty' }
 
+/**
+ * The length of what people and the AI write in the file; CONTEXT_MAX_CHARS is about this. The machine list between our
+ * markers is not counted: it carries the transcripts whole, and hours of recordings must not stop the notes (#986).
+ */
+function writtenLength(text: string): number {
+  const a = text.indexOf(BLOCK_BEGIN)
+  const b = text.indexOf(BLOCK_END)
+  return a >= 0 && b > a ? text.length - (b + BLOCK_END.length - a) : text.length
+}
+
 /** Adds text under a section of the context file (the section is made when the owner's file lacks it). */
 export function appendItemContext(item: WorkItemRow, project: ProjectRow, section: ContextSection, text: string): AppendOutcome {
   const add = text.replace(/\s+$/, '').trim()
@@ -593,7 +603,7 @@ export function appendItemContext(item: WorkItemRow, project: ProjectRow, sectio
     const tail = body.slice(end)
     next = body.slice(0, start) + sectionBody + '\n' + add + '\n' + (tail ? '\n' + tail : '')
   }
-  if (next.length > CONTEXT_MAX_CHARS) return { ok: false, code: 'too_big' }
+  if (writtenLength(next) > CONTEXT_MAX_CHARS) return { ok: false, code: 'too_big' }
   try { writeFileSync(abs, next) } catch { return { ok: false, code: 'write_failed' } }
   return { ok: true, rel: r.rel }
 }
@@ -649,7 +659,7 @@ export function setSendDetails(item: WorkItemRow, project: ProjectRow, patch: Se
   let body: string
   try { body = readFileSync(abs, 'utf8') } catch { return { ok: false, code: 'no_context_file' } }
   const next = applySendPatch(body, patch, ol)
-  if (next.length > CONTEXT_MAX_CHARS) return { ok: false, code: 'too_big' }
+  if (writtenLength(next) > CONTEXT_MAX_CHARS) return { ok: false, code: 'too_big' }
   try { writeFileSync(abs, next) } catch { return { ok: false, code: 'write_failed' } }
   return { ok: true, rel: r.rel }
 }
