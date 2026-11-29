@@ -10,7 +10,10 @@ let openrouterKey: string | null = null
 vi.mock('../web/vault.js', () => ({
   getSecret: (id: string) => (id === 'zai-coding-key' ? vaultKey : id === 'DEEPSEEK_API_KEY' ? deepseekKey : id === 'openrouter-fleet-key' ? openrouterKey : null),
 }))
-vi.mock('../platform.js', () => ({ tryResolveFromPath: () => '/usr/bin/claude' }))
+vi.mock('../platform.js', async (orig) => {
+  const actual = await orig<typeof import('../platform.js')>()
+  return { ...actual, tryResolveFromPath: () => '/usr/bin/claude', makeLazyBinResolver: () => () => '/usr/bin/claude' }
+})
 let model = ''
 vi.mock('../settings-store.js', async (orig) => {
   const actual = await orig<typeof import('../settings-store.js')>()

@@ -1,10 +1,16 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { Readable } from 'node:stream'
 import { tryHandleMessages } from '../web/routes/messages.js'
 import { initDatabase, claimPendingForAgent, getAgentMessage, getPendingMessages } from '../db.js'
 import { classifyAgentMessage, wrapAgentMessageForDelivery } from '../web/agent-message-wrap.js'
 import { isOwnerTypedMessage } from '../web/message-router.js'
 import { currentOwnerName, MAIN_AGENT_ID } from '../config.js'
+
+// This file is about who the sender is; the recipient is taken to be live
+// (the liveness gate has its own test, live-only-dispatch-1008).
+vi.mock('../web/agent-live-gate-runner.js', () => ({
+  decideLiveRecipient: () => ({ action: 'deliver' }),
+}))
 
 // #1003: a message the owner typed on the dashboard Messages page arrived at the
 // agent as <untrusted> data. Only a browser signed in by name and password
