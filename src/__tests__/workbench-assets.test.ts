@@ -85,6 +85,22 @@ describe('anyagok egy MEGLEVO munkadarabhoz', () => {
     return w.item
   }
 
+  it('#1025: the item\'s own registry file is never listed as a material, and an old row goes away', () => {
+    const item = newItem('Sajat nyilvantarto')
+    const f = ensureWorkItemFolder(item)
+    if (!f.ok) throw new Error('mappa')
+    const dir = join(projDir(), f.folder)
+    writeFileSync(join(dir, 'marveen-item.json'), '{"format":1}')
+    writeFileSync(join(dir, 'jegyzet.md'), 'szoveg')
+    const names = () => listWorkItemAssetsSynced(item.id).map((a) => a.name)
+    expect(names()).toContain('jegyzet.md')
+    expect(names()).not.toContain('marveen-item.json')
+    // what the live system already holds from before the fix
+    registerAsset(item.id, `Projektek/Iroda/${f.folder}/marveen-item.json`, 'marveen-item.json', 'x', 12, null)
+    expect(names()).not.toContain('marveen-item.json')
+    expect(existsSync(join(dir, 'marveen-item.json'))).toBe(true)
+  })
+
   it('#794: a plain annex (a file of the project folder) stands in the item Mellekletek folder as a link', () => {
     const item = newItem('Berlini level')
     const f = ensureWorkItemFolder(item)

@@ -2475,8 +2475,18 @@ export function dropVersionNoteAssets(itemId: string): number {
   return n
 }
 
+/**
+ * #1025: the item's own registry file (marveen-item.json) is never one of its materials. Rows an earlier sync made are
+ * taken off the list here (soft: the file stays where it is).
+ */
+function dropSnapshotAssets(itemId: string): void {
+  getDb().prepare('UPDATE work_item_assets SET removed_at = ? WHERE work_item_id = ? AND name = ? AND removed_at IS NULL')
+    .run(Math.floor(Date.now() / 1000), itemId, ITEM_SNAPSHOT_NAME)
+}
+
 export function syncFolderAssets(itemId: string): number {
   ensureAssetTables()
+  dropSnapshotAssets(itemId)
   const item = getWorkItem(itemId)
   if (!item || !item.folder) return 0
   const project = getProject(item.project_id)
@@ -2485,7 +2495,7 @@ export function syncFolderAssets(itemId: string): number {
   if (!t.ok) return 0
   let names: string[]
   try {
-    names = readdirSync(t.dirAbs, { withFileTypes: true }).filter((d) => d.isFile() && !hiddenName(d.name)).map((d) => d.name)
+    names = readdirSync(t.dirAbs, { withFileTypes: true }).filter((d) => d.isFile() && !hiddenName(d.name) && d.name !== ITEM_SNAPSHOT_NAME).map((d) => d.name)
   } catch { return 0 }
   const known = new Set((getDb().prepare('SELECT path FROM work_item_assets WHERE work_item_id = ?').all(itemId) as { path: string }[]).map((r) => r.path))
   const version = isLanguageVersion(itemId)

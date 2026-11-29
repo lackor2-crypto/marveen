@@ -188,7 +188,7 @@ function* linkedMaterialSteps(itemId: string, dirRel: string, files: MaterialFil
     if (walked.has(r.path)) continue
     const abs = resolveLifePath(r.path)
     yield
-    if (!abs || seen.has(abs) || isContextFileName(basename(abs)) || isTodoFileName(basename(abs)) || !existsSync(abs)) continue
+    if (!abs || seen.has(abs) || basename(abs) === 'marveen-item.json' || isContextFileName(basename(abs)) || isTodoFileName(basename(abs)) || !existsSync(abs)) continue
     seen.add(abs)
     files.push({ rel: r.path, abs })
     lines.push(`- ${ol('Hozzáadott anyag', 'Added material')}: ${r.path}`)
