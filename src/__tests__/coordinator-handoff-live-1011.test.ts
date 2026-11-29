@@ -8,6 +8,16 @@ import { join } from 'node:path'
 
 const state = vi.hoisted(() => ({ dead: new Map<string, 'signed_out' | 'stopped'>(), live: 'helper' as string | null }))
 
+// #1016: the coordinator hands over only senders on the channel's allowlist.
+vi.mock('../channel-provider.js', async (orig) => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'coord-access-'))
+  writeFileSync(join(dir, 'access.json'), JSON.stringify({ allowFrom: ['5'] }))
+  return { ...(await orig<typeof import('../channel-provider.js')>()), channelStateDir: () => dir }
+})
+
 import { initDatabase, getAgentMessage, getPendingMessages, setAgentMessageGate, createAgentMessage } from '../db.js'
 import { decideRecipient } from '../agent-live-gate.js'
 import { initIngestDb, insertIncomingEvent, getEventsNeedingHandoff, COORDINATOR_AGENT_ID, VOICE_CHANNEL_AGENT_ID } from '../channel-coordinator/ingest.js'

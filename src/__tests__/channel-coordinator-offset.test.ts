@@ -11,6 +11,16 @@ vi.mock('../channel-coordinator/ingest.js', async (importOriginal) => {
   }
 })
 
+// #1016: the coordinator hands over only senders on the channel's allowlist.
+vi.mock('../channel-provider.js', async (orig) => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'coord-access-'))
+  writeFileSync(join(dir, 'access.json'), JSON.stringify({ allowFrom: ['42'] }))
+  return { ...(await orig<typeof import('../channel-provider.js')>()), channelStateDir: () => dir }
+})
+
 import { processBatch } from '../channel-coordinator.js'
 import { mapUpdate } from '../channel-coordinator/telegram-client.js'
 import * as ingest from '../channel-coordinator/ingest.js'

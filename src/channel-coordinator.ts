@@ -33,19 +33,21 @@ import { pathToFileURL } from 'node:url'
 import { execFile } from 'node:child_process'
 import { logger } from './logger.js'
 import { PROJECT_ROOT, MAIN_AGENT_ID, CHANNEL_PROVIDER, BOT_NAME } from './config.js'
-import { getUpdates, probeHighWater, mapUpdate, TelegramApiError } from './channel-coordinator/telegram-client.js'
+import { getUpdates, getBotUsername, probeHighWater, mapUpdate, TelegramApiError } from './channel-coordinator/telegram-client.js'
 import { probeNativeChannelDown } from './channel-coordinator/liveness.js'
 import {
   initIngestDb,
   insertIncomingEvent,
   createHandoffMessage,
   markEventDelivered,
+  markEventFailed,
   getEventsNeedingHandoff,
   getOffset,
   setOffset,
   closeIngestDb,
   type InsertResult,
 } from './channel-coordinator/ingest.js'
+import { judgeSender, type GateEvent } from './channel-coordinator/sender-gate.js'
 import { NoLiveAgentError } from './agent-live-gate.js'
 import { registerAgentLiveGate } from './web/agent-live-gate-runner.js'
 import { ol } from './owner-lang.js'
@@ -336,6 +338,25 @@ function noteHandoffError(eventId: number, err: unknown, message: string): void 
   logger.warn({ eventId, reason: err.reason }, 'channel-coordinator: no agent can work right now; the message is kept and handed over as soon as one is live')
 }
 
+// #1016: only people on the native channel's allowlist reach the agent. Fetched
+// once the coordinator needs it; used for group mentions only.
+let botUsername: string | null = null
+const waitingForAllowlist = new Set<number>()
+
+/** False = do not hand over: either refused for good, or kept for a later tick. */
+function senderMayPass(eventId: number, ev: GateEvent): boolean {
+  const verdict = judgeSender(ev, botUsername)
+  if (verdict.action === 'allow') { waitingForAllowlist.delete(eventId); return true }
+  if (verdict.action === 'deny') {
+    markEventFailed(eventId, `sender refused: ${verdict.reason}`)
+    logger.warn({ eventId, userId: ev.user_id, chatId: ev.chat_id, reason: verdict.reason }, 'channel-coordinator: message not handed over')
+  } else if (!waitingForAllowlist.has(eventId)) {
+    waitingForAllowlist.add(eventId)
+    logger.warn({ eventId, reason: verdict.reason }, 'channel-coordinator: the sender cannot be checked yet; the message is kept')
+  }
+  return false
+}
+
 // Process one getUpdates batch. For each update: normalize, dedup-insert, and
 // (if newly inserted) hand off to Marveen. The returned offset only covers
 // updates that are stored or deliberately skipped (unhandled kinds). If a store
@@ -363,6 +384,7 @@ export function processBatch(updates: { update_id: number }[]): { offset: number
     if (!ins.inserted || ins.eventId == null) continue // dedup: already handed off
 
     try {
+      if (!senderMayPass(ins.eventId, ev)) continue
       const agentMessageId = createHandoffMessage(buildHandoffContent(ev))
       markEventDelivered(ins.eventId, agentMessageId)
       logger.info({ update_id: ev.update_id, chat_id: ev.chat_id, kind: ev.kind, agentMessageId }, 'channel-coordinator: backfilled to the agent queue')
@@ -383,7 +405,7 @@ export function processBatch(updates: { update_id: number }[]): { offset: number
 // the router later while we sit idle. Idempotent: in-flight handoffs are
 // excluded by getEventsNeedingHandoff, and a re-handoff creates a fresh
 // agent_message rather than duplicating the source event.
-function reconcilePending(): void {
+export function reconcilePending(): void {
   let events
   try {
     events = getEventsNeedingHandoff(SOURCE)
@@ -395,6 +417,7 @@ function reconcilePending(): void {
     try {
       let parsedMeta: Record<string, unknown> = {}
       try { if (ev.meta) parsedMeta = JSON.parse(ev.meta) as Record<string, unknown> } catch {}
+      if (!senderMayPass(ev.id, { ...ev, content: ev.content ?? '', meta: parsedMeta })) continue
       const agentMessageId = createHandoffMessage(buildHandoffContent({
         kind: ev.kind,
         chat_id: ev.chat_id,
@@ -432,6 +455,9 @@ async function runLoop(token: string): Promise<void> {
   let transientAttempt = 0
   let stallAttempt = 0
   while (!stopping) {
+    // Needed before a group mention can be judged; retried until it answers.
+    if (!botUsername && (state === 'backfilling' || waitingForAllowlist.size)) botUsername = await getBotUsername(token)
+
     // No-message-loss replay runs every tick, regardless of state.
     reconcilePending()
 
