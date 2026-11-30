@@ -7,12 +7,13 @@
 //   * a Csapat lap AKKOR IS kirak egy kod-hid kartyat, ha nulla projekt van --
 //     mert a nema lap pontosan ugy nez ki, mint a nem letezo funkcio.
 
+import { isTempWorkspacePath } from '../web/routes/code.js'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { initDatabase } from '../db.js'
 import {
   resetCodeBridgeTablesForTests, upsertCodeSession, enqueueCodeTask,
   claimNextCodeTask, completeCodeTask, cancelCodeTask, listCodeTasks,
-  clearFinishedCodeTasks, pruneUnreportedCodeSessions, listCodeSessions,
+  clearFinishedCodeTasks, pruneUnreportedCodeSessions, listCodeSessions, setCodeProjectPaused,
 } from '../web/code-bridge-store.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -194,18 +195,46 @@ describe('elhagyott projekt-sorok', () => {
     expect(pruneUnreportedCodeSessions('PC1', [])).toEqual([])
   })
 
-  it('lets go once the work is finished', () => {
+  // #1037: the stock programmer vanished (with its Stop) when its transcripts disappeared from the machine.
+  it('#1037: a programmer the owner stopped stays, still stopped', () => {
+    upsertCodeSession({ ...WS, host: 'PC1' }, { fromDiscovery: true })
+    setCodeProjectPaused('marvin', true)
+    expect(pruneUnreportedCodeSessions('PC1', [])).toEqual([])
+    expect(listCodeSessions().map((s) => [s.project, s.paused])).toEqual([['marvin', true]])
+  })
+
+  it('#1037: a stopped and then restarted programmer stays too, even with no work yet', () => {
+    upsertCodeSession({ ...WS, host: 'PC1' }, { fromDiscovery: true })
+    setCodeProjectPaused('marvin', true)
+    setCodeProjectPaused('marvin', false)
+    expect(pruneUnreportedCodeSessions('PC1', [])).toEqual([])
+    expect(listCodeSessions()).toHaveLength(1)
+  })
+
+  it('#1037: a programmer that has done work stays; only the owner removes it', () => {
     upsertCodeSession({ ...WS, host: 'PC1' }, { fromDiscovery: true })
     const out = enqueueCodeTask({ project: 'marvin', prompt: 'fut', origin: 'telegram' })
     const id = 'task' in out ? out.task.id : ''
     claimNextCodeTask('PC1')
     completeCodeTask(id, { status: 'done', result: 'kesz' })
-    expect(pruneUnreportedCodeSessions('PC1', [])).toEqual(['marvin'])
+    expect(pruneUnreportedCodeSessions('PC1', [])).toEqual([])
+    expect(listCodeSessions()).toHaveLength(1)
+  })
+
+  it('#1037: a temporary folder still goes after its work, unless it was stopped', () => {
+    const tmp = { project: 'scratch', workspacePath: '\\\\wsl.localhost\\Ubuntu\\tmp\\x', sessionId: other.sessionId }
+    upsertCodeSession({ ...tmp, host: 'PC1' }, { fromDiscovery: true })
+    const out = enqueueCodeTask({ project: 'scratch', prompt: 'fut', origin: 'telegram' })
+    const id = 'task' in out ? out.task.id : ''
+    claimNextCodeTask('PC1')
+    completeCodeTask(id, { status: 'done', result: 'kesz' })
+    expect(pruneUnreportedCodeSessions('PC1', [], isTempWorkspacePath)).toEqual(['scratch'])
   })
 
   it('is wired into the discovery route, not just exported', () => {
     const route = readFileSync(join(process.cwd(), 'src/web/routes/code.ts'), 'utf8')
     expect(route).toContain('pruneUnreportedCodeSessions(body.host')
     expect(route).toContain('pruned')
+    expect(route).toContain('registered, isTempWorkspacePath)')
   })
 })
