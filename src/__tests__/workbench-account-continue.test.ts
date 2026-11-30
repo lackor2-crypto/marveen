@@ -185,9 +185,9 @@ describe('continueBridgeTaskElsewhere -- the completion hook', () => {
 
 describe('the chat names the accounts (Boss, 2026-09-29)', () => {
   it('switch messages name the exhausted and the next account, both languages', () => {
-    expect(msg('live_account_switched', 'hu', { from: 'a1', to: 'a2' })).toBe('A(z) a1 fiók kerete kifogyott, a munkát a(z) a2 fiókkal folytatom.')
+    expect(msg('live_account_switched', 'hu', { from: 'a1', to: 'a2' })).toBe('A(z) a1 fiók kerete kifogyott. Most a(z) a2 fiókkal próbálom meg.')
     expect(msg('live_account_switched', 'en', { from: 'a1', to: 'a2' })).toContain('a2')
-    expect(msg('code_bridge_limit_fallback', 'hu', { to: 'a2' })).toContain('a(z) a2 fiókkal folytatom')
+    expect(msg('code_bridge_limit_fallback', 'hu', { to: 'a2' })).toContain('a(z) a2 fiókkal próbálom meg') // #1033: no success is claimed before it is known
     expect(msg('code_bridge_stalled_fallback', 'en', { to: 'a2' })).toContain('a2')
     // Boss, 2026-10-02: a plain bridge error also continues on another account.
     expect(msg('code_bridge_error_fallback', 'hu', { to: 'a2' })).toContain('a2 fiókkal folytatom')
