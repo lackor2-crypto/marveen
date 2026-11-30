@@ -2214,6 +2214,7 @@ window._i18n.hu = {
   'vsc.checking': 'Ellenőrzöm a gépet…',
   'vsc.load_failed': 'Nem tudtam lekérdezni az állapotot. Ellenőrizd, hogy fut-e a Marveen, majd próbáld újra.',
   'vsc.save_failed': 'Nem sikerült elmenteni. Próbáld újra.',
+  'vsc.err.not_supported': 'Ezen a rendszeren innen nem tudom telepíteni a VS Code-ot. Töltsd le a letöltő oldalról.',
   'vsc.recheck': 'Újra ellenőrzöm',
   'vsc.ready': 'Minden kész: a programozóid kártyája a Csapat oldalon van.',
   'vsc.state.done': 'kész',

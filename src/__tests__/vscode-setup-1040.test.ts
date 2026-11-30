@@ -108,6 +108,12 @@ describe('a new user can find it', () => {
       expect([...keys].filter((k) => !text.includes(`'${k}':`)), lang).toEqual([])
     }
   })
+  it('every refusal the setup route can send has its sentence in both languages', () => {
+    const route = readFileSync(join(__dirname, '..', 'web', 'routes', 'code.ts'), 'utf8')
+    const keys = [...route.matchAll(/errorKey: '(vsc\.[a-z_.]+)'/g)].map((m) => m[1]!)
+    expect(keys).toContain('vsc.err.not_supported')
+    for (const lang of ['lang/hu.js', 'lang/en.js']) expect(keys.filter((k) => !read(lang).includes(`'${k}':`)), lang).toEqual([])
+  })
   it('the five steps follow what is measured', () => {
     const win: { MarvinVsCode?: { _steps(v: unknown, h: unknown): { id: string; done: boolean }[] } } = {}
     new Function('window', 'document', script)(win, { getElementById: () => null })

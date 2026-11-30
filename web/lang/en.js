@@ -3589,6 +3589,7 @@ window._i18n.en = {
   'vsc.checking': 'Checking this computer…',
   'vsc.load_failed': 'The state could not be read. Check that Marveen is running, then try again.',
   'vsc.save_failed': 'Saving failed. Please try again.',
+  'vsc.err.not_supported': 'VS Code cannot be installed from here on this system. Get it from the download page.',
   'vsc.recheck': 'Check again',
   'vsc.ready': 'All set: the cards of your programmers are on the Team page.',
   'vsc.state.done': 'done',
