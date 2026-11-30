@@ -99,7 +99,7 @@ export interface SetupItem {
    * megjelennie hanem az autorizacios panelnak". A link plus a terminal command
    * is not a walkthrough; a step that CAN be done on the page must be.
    */
-  flowId?: 'claude-login' | 'system-deps' | 'google-oauth-client' | 'voice-install'
+  flowId?: 'claude-login' | 'system-deps' | 'google-oauth-client' | 'voice-install' | 'vscode-setup'
   /**
    * A live "try it now" the wizard offers under the field (POST /api/setup-wizard/check): it asks the
    * service itself whether the saved key works, so the answer is a measurement, not "a value is there".
@@ -301,6 +301,13 @@ export const SETUP_ITEMS: SetupItem[] = [
     stepKeys: ['wizard.item.wsl_memory_step1', 'wizard.item.wsl_memory_step2', 'wizard.item.wsl_memory_step3', 'wizard.item.wsl_memory_step4'],
     links: [{ url: 'https://learn.microsoft.com/windows/wsl/wsl-config#configuration-setting-for-wslconfig', labelKey: 'wizard.link.wsl_config' }],
     exampleKey: 'wizard.item.wsl_memory_example',
+    required: false, tier: 'recommended',
+  },
+  {
+    // #1040 (Boss TG 11209): the VS Code external programmer must be offered on a new install -- nothing else tells a new
+    // user it exists. The step opens the guided window (web/vscode-setup.js), which checks VS Code and installs it.
+    id: 'vscode-programmer', group: 'maintenance', kind: 'external', flowId: 'vscode-setup',
+    labelKey: 'wizard.item.vscode', descKey: 'wizard.item.vscode_desc', helpKey: 'wizard.item.vscode_help',
     required: false, tier: 'recommended',
   },
   {

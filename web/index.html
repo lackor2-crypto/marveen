@@ -4345,6 +4345,17 @@
     </div>
   </div>
 
+  <!-- #1040: setting up the VS Code external programmer, step by step (web/vscode-setup.js). -->
+  <div class="modal-overlay" id="vscOverlay">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h2 data-i18n="vsc.title">VS Code külső programozó</h2>
+        <button class="modal-close" id="vscClose" data-i18n-title="common.close" data-i18n-aria-label="common.close">&times;</button>
+      </div>
+      <div class="modal-body vsc-body" id="vscBody"></div>
+    </div>
+  </div>
+
   <!-- Modal: Ügynök wizard (multi-step creation) -->
   <div class="modal-overlay" id="agentWizardOverlay">
     <div class="modal modal-wide">
@@ -4361,6 +4372,14 @@
 
         <!-- Step 1: Description -->
         <div class="wizard-panel" id="wizardStep1">
+          <!-- #1040: the external programmer is a different kind of agent: it works in VS Code, not inside Marveen. -->
+          <div class="vsc-pick">
+            <span class="federated-badge" data-i18n="vsc.pick.badge">Külső programozó</span>
+            <strong data-i18n="vsc.pick.title">VS Code külső programozó</strong>
+            <p data-i18n="vsc.what"></p>
+            <button type="button" class="btn-primary" id="wizardVsCodeBtn" data-i18n="vsc.pick.btn">VS Code programozó hozzáadása</button>
+          </div>
+          <p class="vsc-or" data-i18n="vsc.pick.or">Vagy hozz létre egy belső ügynököt itt:</p>
           <div class="avatar-gallery" id="avatarGallery">
             <label class="form-label-sm" data-i18n="agents.wizard.choose_avatar">Válassz avatart</label>
             <div class="avatar-grid" id="avatarGrid"></div>
@@ -6156,5 +6175,6 @@
   <script src="/app.js"></script>
   <script src="/workbench.js"></script>
   <script src="/backup.js"></script>
+  <script src="/vscode-setup.js"></script>
 </body>
 </html>

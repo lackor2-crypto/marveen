@@ -13309,3 +13309,21 @@ body.sidebar-collapsed .sidebar-collapse-btn { left: 0; }
 .cb-own-steps { font-size: 14px; line-height: 1.7; margin-top: 10px; padding-left: 22px; }
 .cb-own-steps > li > .cb-own-row { margin-bottom: 10px; }
 .cb-own-cmd { flex: 1; min-width: 0; flex-basis: 260px; white-space: pre-wrap; word-break: break-all; padding: 8px; border-radius: 6px; display: block; background: rgba(127, 127, 127, .12); }
+
+/* #1040: the VS Code external programmer -- the highlighted choice under "New agent" and its step-by-step window. */
+.vsc-pick { border: 2px solid #007acc; background: rgba(0, 122, 204, 0.12); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+.vsc-pick strong { display: block; font-size: 16px; margin: 6px 0 4px; }
+.vsc-pick p { margin: 0 0 10px; font-size: 13px; line-height: 1.55; }
+.vsc-or { margin: 0 0 12px; font-size: 13px; color: var(--text-muted); }
+.vsc-body p { margin: 6px 0 10px; font-size: 13px; line-height: 1.55; }
+.vsc-body .vsc-lead { font-size: 16px; font-weight: 600; }
+.vsc-steps { list-style: none; margin: 0; padding: 0; }
+.vsc-step { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.vsc-step > div { flex: 1; min-width: 0; }
+.vsc-step:not(.is-open):not(.is-done) { opacity: 0.6; }
+.vsc-mark { min-width: 20px; }
+.vsc-step.is-done .vsc-mark { color: #3fb950; }
+.vsc-state { margin-left: 6px; font-size: 12px; color: var(--text-muted); }
+.vsc-err { color: var(--danger); }
+.vsc-run { font-weight: 600; }
+.vsc-log { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 160px; overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }

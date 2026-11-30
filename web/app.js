@@ -25988,16 +25988,24 @@ function dismissOnboarding() {
   const overlay = document.getElementById('onboardingOverlay')
   if (overlay) { overlay.classList.remove('active'); overlay.hidden = true }
   document.body.style.overflow = ''
+  void offerVsCodeProgrammer()
+}
+// #1040: once the first-run screens are out of the way, a new install is asked whether it wants the VS Code external
+// programmer too (the server remembers the answer, so it is asked once).
+async function offerVsCodeProgrammer() {
+  if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }))
+  if (window.MarvinVsCode) await window.MarvinVsCode.offer()
 }
 async function initOnboarding() {
-  if (onboardingDismissed()) return
+  if (onboardingDismissed()) return offerVsCodeProgrammer()
   // #396: a fresh install first asks "do you have a backup?" (web/backup.js);
   // choosing the restore path skips the normal onboarding. backup.js loads
   // AFTER this file, so wait until every script has run.
   if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }))
   if (typeof window.maybeAskRestoreFirst === 'function' && await window.maybeAskRestoreFirst()) return
   const s = await fetchOnboardingStatus()
-  if (!s || !s.needsOnboarding) return
+  if (!s) return
+  if (!s.needsOnboarding) return offerVsCodeProgrammer()
   renderOnboarding(s)
 }
 async function refreshOnboarding() {
@@ -26009,7 +26017,12 @@ function renderOnboarding(s) {
   const overlay = document.getElementById('onboardingOverlay')
   if (!overlay) return
   const step = onboardingCurrentStep(s)
-  if (step === 0) { overlay.classList.remove('active'); overlay.hidden = true; document.body.style.overflow = ''; return }
+  if (step === 0) {
+    const justFinished = !overlay.hidden
+    overlay.classList.remove('active'); overlay.hidden = true; document.body.style.overflow = ''
+    if (justFinished) void offerVsCodeProgrammer()
+    return
+  }
   overlay.hidden = false
   overlay.classList.add('active')
   document.body.style.overflow = 'hidden'
@@ -30220,7 +30233,8 @@ function renderWizardStep(host) {
   const flow = item.flowId === 'claude-login' ? wizardClaudeLoginHtml()
     : item.flowId === 'voice-install' ? wizardVoiceInstallHtml()
     : item.flowId === 'system-deps' ? wizardSystemDepsHtml()
-    : item.flowId === 'google-oauth-client' ? wizardGoogleClientHtml(item) : ''
+    : item.flowId === 'google-oauth-client' ? wizardGoogleClientHtml(item)
+    : item.flowId === 'vscode-setup' ? `<div style="margin-top:12px"><button type="button" class="btn-primary" id="wizVsCodeOpenBtn">${escapeHtml(t('vsc.wizard.open'))}</button></div>` : ''
 
   const example = item.exampleKey ? t(item.exampleKey) : (item.placeholder || '')
   // A Vault key (#765) is written under its Vault id, never under an .env name; like any secret it is never
@@ -30279,6 +30293,7 @@ function renderWizardStep(host) {
   if (item.flowId === 'claude-login') wireWizardClaudeLogin()
   if (item.flowId === 'system-deps') void loadWizardSystemDeps(false)
   if (item.flowId === 'google-oauth-client') wireWizardGoogleClient()
+  if (item.flowId === 'vscode-setup') document.getElementById('wizVsCodeOpenBtn')?.addEventListener('click', () => window.MarvinVsCode?.open())
   const leaveStep = () => _wizClaudeStopPoll()
   const back = document.getElementById('wizardBackBtn')
   if (back) back.addEventListener('click', () => { leaveStep(); stash(); _wizardStepIdx--; renderWizardStep(host) })

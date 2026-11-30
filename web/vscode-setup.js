@@ -1,0 +1,206 @@
+/* #1040 (Boss TG 11209): a VS Code KULSO PROGRAMOZO beallitasa, a "plusz" gombtol a kartyaig.
+ *
+ * Kulon fajl (fork-barat, mint a backup.js). Egy ablak, lepesrol lepesre: van-e VS Code a gepen (ha nincs, a
+ * tulajdonos kattintasara telepiti), Claude Code kiegeszito, kod-hid, vegrehajto, vegul a programozo kartyaja.
+ * Minden allapot MERT: a "nem latok oda" kulon valasz, nem "nincs".
+ *
+ * Az app.js-bol hasznalt globalisok: t, escapeHtml, escapeAttr, showToast, openModal, closeModal, switchPage,
+ * openCodeBridgeModal, loadAgents. Minden szoveg a t()-n megy at, kulcs-elotag: `vsc.`.
+ */
+(function () {
+  'use strict'
+
+  var S = { vs: null, health: null, error: false, intro: false, busy: false, timer: null }
+
+  function h(s) { return escapeHtml(String(s == null ? '' : s)) }
+  function a(s) { return escapeAttr(String(s == null ? '' : s)) }
+
+  async function getJson(url) {
+    var res = await fetch(url)
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    return res.json()
+  }
+  async function post(url, body) {
+    var res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    return res.json()
+  }
+
+  /** The five steps and what is measured about each. Pure, so the tests run it. */
+  function steps(vs, health) {
+    // A connected executor works with VS Code on ITS machine, which may not be this one: then nothing is missing here.
+    var remote = !!(health && health.workerOnline) && (vs.host === 'linux' || vs.host === 'mac')
+    var vsc = remote ? 'yes' : vs.vscode
+    var ext = remote ? 'yes' : vs.extension
+    var sessions = Number(health && health.sessions) || 0
+    return [
+      { id: 'vscode', state: vsc, done: vsc === 'yes' },
+      { id: 'extension', state: ext, done: ext === 'yes' },
+      { id: 'bridge', done: !!(health && health.enabled) },
+      { id: 'worker', done: !!(health && health.workerOnline) },
+      { id: 'project', done: sessions > 0, count: sessions },
+    ]
+  }
+
+  function link(url, key) {
+    return '<a href="' + a(url) + '" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-compact">' + h(t(key)) + ' &#8599;</a>'
+  }
+  function btn(act, key, primary) {
+    return '<button type="button" class="' + (primary ? 'btn-primary' : 'btn-secondary') + ' btn-compact" data-vsc="' + act + '"' + (S.busy ? ' disabled' : '') + '>' + h(t(key)) + '</button>'
+  }
+  function p(key, params) { return '<p>' + h(t(key, params)) + '</p>' }
+
+  /** What the install run says right now (or how the last one ended). */
+  function installNote(vs) {
+    var i = vs.install || {}
+    if (i.running) return '<p class="vsc-run" role="status">' + h(t(i.step === 'extension' ? 'vsc.run.extension' : 'vsc.run.vscode')) + '</p>'
+    if (i.ok === false) {
+      return '<p class="vsc-err" role="alert">' + h(t('vsc.fail.' + (i.failure || 'other'))) + '</p>'
+        + (i.detail ? '<pre class="vsc-log">' + h(i.detail) + '</pre>' : '')
+    }
+    return ''
+  }
+
+  function stepBody(step, vs) {
+    var running = !!(vs.install && vs.install.running)
+    if (step.id === 'vscode') {
+      if (step.state === 'unknown') return p('vsc.vscode.unknown') + link(vs.downloadUrl, 'vsc.vscode.download') + ' ' + btn('refresh', 'vsc.recheck')
+      if (vs.canInstall) return p('vsc.vscode.ask') + (running ? '' : btn('install', 'vsc.vscode.install_yes', true) + ' ') + link(vs.downloadUrl, 'vsc.vscode.download') + installNote(vs)
+      return p('vsc.vscode.manual') + link(vs.downloadUrl, 'vsc.vscode.download') + ' ' + btn('refresh', 'vsc.recheck')
+    }
+    if (step.id === 'extension') {
+      if (vs.vscode !== 'yes' && step.state !== 'unknown') return p('vsc.extension.after_vscode')
+      return p('vsc.extension.todo') + (vs.canInstall && !running ? btn('install', 'vsc.extension.install', true) + ' ' : '') + link(vs.extensionUrl, 'vsc.extension.page') + ' ' + btn('refresh', 'vsc.recheck') + (vs.vscode === 'yes' ? installNote(vs) : '')
+    }
+    if (step.id === 'bridge') return p('vsc.bridge.todo') + btn('enable', 'vsc.bridge.enable', true)
+    if (step.id === 'worker') return p('vsc.worker.todo') + (vs.host === 'wsl' || vs.host === 'windows' ? '' : p('vsc.worker.windows_only')) + btn('worker', 'vsc.worker.open', true)
+    return p('vsc.project.todo') + btn('projects', 'vsc.project.open')
+  }
+
+  function html() {
+    if (S.intro) {
+      return '<p class="vsc-lead">' + h(t('vsc.offer.question')) + '</p>' + p('vsc.what') + p('vsc.why') + p('vsc.cost')
+        + '<div class="vsc-actions">' + btn('yes', 'vsc.offer.yes', true) + ' ' + btn('later', 'vsc.offer.later') + '</div>' + p('vsc.offer.later_where')
+    }
+    if (S.error) return '<p class="vsc-err" role="alert">' + h(t('vsc.load_failed')) + '</p>' + btn('refresh', 'vsc.recheck')
+    if (!S.vs) return p('vsc.checking')
+    var list = steps(S.vs, S.health)
+    // One thing to do at a time: only the first unfinished step is open, the rest say they come after it.
+    var open = list.filter(function (s) { return !s.done })[0]
+    var rows = list.map(function (s, i) {
+      var isOpen = open && s.id === open.id
+      var mark = s.done ? '&#10003;' : (i + 1) + '.'
+      var body = isOpen ? stepBody(s, S.vs) : ''
+      if (s.id === 'extension' && s.done) body = p('vsc.extension.signin')
+      if (s.id === 'project' && s.done) body = p('vsc.project.done', { n: s.count }) + btn('projects', 'vsc.project.open')
+      return '<li class="vsc-step' + (s.done ? ' is-done' : '') + (isOpen ? ' is-open' : '') + '"><span class="vsc-mark" aria-hidden="true">' + mark + '</span><div><strong>' + h(t('vsc.' + s.id + '.title')) + '</strong>'
+        + ' <span class="vsc-state">' + h(t(s.done ? 'vsc.state.done' : (isOpen ? 'vsc.state.now' : 'vsc.state.later'))) + '</span>' + body + '</div></li>'
+    }).join('')
+    return p('vsc.what') + '<ol class="vsc-steps">' + rows + '</ol>' + (open ? '' : '<p class="vsc-lead">' + h(t('vsc.ready')) + '</p>')
+  }
+
+  function overlay() { return document.getElementById('vscOverlay') }
+  function isOpen() { var o = overlay(); return !!o && o.classList.contains('active') }
+  function draw() {
+    var box = document.getElementById('vscBody')
+    if (!box) return
+    var next = html()
+    if (box._html !== next) { box._html = next; box.innerHTML = next }
+  }
+
+  async function refresh() {
+    try {
+      var both = await Promise.all([getJson('/api/code/vscode'), getJson('/api/code/health')])
+      S.vs = both[0]; S.health = both[1]; S.error = false
+    } catch (e) { S.error = true }
+    if (isOpen()) draw()
+  }
+
+  /** While the window is open it follows by itself what the owner does outside (VS Code, the executor, the install). */
+  function poll() {
+    clearTimeout(S.timer)
+    if (!isOpen()) return
+    S.timer = setTimeout(function () { (S.intro ? Promise.resolve() : refresh()).then(poll) }, S.vs && S.vs.install && S.vs.install.running ? 3000 : 6000)
+  }
+
+  function close() {
+    clearTimeout(S.timer)
+    var o = overlay()
+    if (o) closeModal(o)
+    if (typeof loadAgents === 'function') loadAgents()
+  }
+
+  function open(opts) {
+    var o = overlay()
+    if (!o) return
+    S.intro = !!(opts && opts.intro)
+    S.busy = false
+    openModal(o)
+    draw()
+    refresh().then(poll)
+  }
+
+  /** The bridge window, scrolled to the card the step is about. */
+  function showInBridge(cardId) {
+    close()
+    switchPage('agents')
+    openCodeBridgeModal('', 'settings')
+    setTimeout(function () {
+      var target = document.getElementById(cardId)
+      if (!target) return
+      var panel = target.closest('.tab-panel')
+      var tabs = { cbTabOverview: 'overview', cbTabSettings: 'settings', cbTabChannel: 'channel', cbTabSkills: 'skills', cbTabTeam: 'team' }
+      if (panel && tabs[panel.id]) window.cbSwitchTab(tabs[panel.id])
+      var details = target.closest('details')
+      if (details) details.open = true
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 600)
+  }
+
+  async function act(what) {
+    if (what === 'refresh') return refresh()
+    if (what === 'worker') return showInBridge('cbWorkerCard')
+    if (what === 'projects') return showInBridge('cbProjectsCard')
+    if (what === 'yes' || what === 'later') {
+      try { await post('/api/code/vscode/offer', { answer: what }) } catch (e) { showToast(t('vsc.save_failed'), 'error') }
+      if (what === 'later') return close()
+      S.intro = false
+      draw()
+      return refresh()
+    }
+    S.busy = true; draw()
+    try {
+      if (what === 'install') await post('/api/code/vscode/install')
+      if (what === 'enable') await post('/api/code/config', { CODE_BRIDGE_ENABLED: '1' })
+    } catch (e) {
+      showToast(t(what === 'install' ? 'vsc.fail.did_not_start' : 'vsc.save_failed'), 'error')
+    }
+    S.busy = false
+    await refresh()
+    poll()
+  }
+
+  /** A new install is asked once, after the first-run screens: "do you want the VS Code programmer too?" */
+  async function offer() {
+    try {
+      var vs = await getJson('/api/code/vscode')
+      if (vs.offer) open({ intro: true })
+    } catch (e) { /* the plus button still offers it */ }
+  }
+
+  var o = typeof document !== 'undefined' ? overlay() : null
+  if (o) {
+    o.addEventListener('click', function (e) {
+      if (e.target === o || e.target.closest('#vscClose')) return close()
+      var b = e.target.closest('[data-vsc]')
+      if (b) act(b.getAttribute('data-vsc'))
+    })
+    document.getElementById('wizardVsCodeBtn')?.addEventListener('click', function () {
+      var w = document.getElementById('agentWizardOverlay')
+      if (w) closeModal(w)
+      open()
+    })
+  }
+
+  window.MarvinVsCode = { open: open, offer: offer, _steps: steps }
+})()
