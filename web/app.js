@@ -29275,11 +29275,25 @@ async function renderWindowLayoutPanel(host) {
   // buttons that cannot work is how a page ends up looking broken rather than
   // inapplicable.
   if (!data.supported || !data.installed) {
+    // #1041: a missing program is installable from here; the panel follows the install and draws itself again.
+    const job = data.install || {}
     host.innerHTML = `
-      <div class="card" style="margin-bottom:16px">
+      <div class="card vsc-body" style="margin-bottom:16px">
         <h3>${t('winlayout.title')}</h3>
         <p class="muted-13">${data.supported ? t('winlayout.not_installed') : t('winlayout.not_windows')}</p>
+        ${data.supported ? `<p>${escapeHtml(t('winst.pw.what'))}</p>
+          ${job.running ? '' : `<button type="button" class="btn-primary btn-compact" id="pwInstallBtn">${escapeHtml(t('winst.pw.btn'))}</button>`}
+          <a href="${escapeAttr(data.downloadUrl || '')}" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-compact">${escapeHtml(t('winst.pw.download'))} &#8599;</a>
+          ${window.MarvinVsCode ? window.MarvinVsCode.jobNote(job, 'pw') : ''}` : ''}
       </div>`
+    document.getElementById('pwInstallBtn')?.addEventListener('click', async () => {
+      try {
+        const r = await fetch('/api/persistent-windows/install', { method: 'POST' })
+        if (!r.ok) throw new Error(String(r.status))
+      } catch { showToast(t('winst.fail.did_not_start'), 'error') }
+      renderWindowLayoutPanel(host)
+    })
+    if (job.running) setTimeout(() => { if (host.isConnected && !host.closest('[hidden]')) renderWindowLayoutPanel(host) }, 4000)
     return
   }
 

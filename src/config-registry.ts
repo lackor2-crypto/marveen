@@ -564,6 +564,26 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   // --- Channels module ---
   {
+    key: 'WHATSAPP_FALLBACK_EMAIL',
+    type: 'string',
+    default: '',
+    description: 'WhatsApp-küldés tartalék e-mail-címe: ha egy WhatsApp-üzenetet nem sikerül kézbesíteni, ugyanannak a címzettnek erre a címre megy e-mailben. Üresen hagyva nincs tartalék e-mail. Azonnal érvényes.',
+    module: 'channels',
+    secret: false,
+    requiresRestart: false,
+  },
+  {
+    key: 'MARVEEN_AGENT_CAP',
+    type: 'int',
+    default: 12,
+    min: 0,
+    max: 1000,
+    description: 'Egyszerre futó ügynökök korlátja (memóriafigyelő): ha ennyi ügynök fut, a Marveen nem indít újabbat (a fő ügynök mindig elindulhat). 0 = nincs darabszám-korlát; a memória telítettsége elleni védelem ettől függetlenül megmarad. Azonnal érvényes.',
+    module: 'system',
+    secret: false,
+    requiresRestart: false,
+  },
+  {
     key: 'MAIN_AGENT_ISOLATED_CONFIG',
     type: 'boolean',
     default: '1',

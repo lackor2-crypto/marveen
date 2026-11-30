@@ -80,7 +80,14 @@ HEAVY_KILL_PCT="${MARVEEN_MEM_HEAVY_KILL_PCT:-${_HEAVY_KILL_PCT_ENV:-85}}"
 # .env is the documented way to configure this script (see file header), but
 # only MAIN_AGENT_ID actually read it until now.
 _AGENT_CAP_ENV="$(_env_val MARVEEN_AGENT_CAP)"
-AGENT_CAP="${MARVEEN_AGENT_CAP:-${_AGENT_CAP_ENV:-12}}"
+# #1041: the value typed on the dashboard's Settings page (store/config-overrides.json) comes before .env.
+_AGENT_CAP_SET="$(python3 -I -c 'import json,sys
+v=json.load(open(sys.argv[1])).get("MARVEEN_AGENT_CAP")
+print("" if v is None else v)' "${MARVEEN_STORE:-$INSTALL_DIR/store}/config-overrides.json" 2>/dev/null || true)"
+AGENT_CAP="${MARVEEN_AGENT_CAP:-${_AGENT_CAP_SET:-${_AGENT_CAP_ENV:-12}}}"
+[[ "$AGENT_CAP" =~ ^[0-9]+$ ]] || AGENT_CAP=12
+# 0 = no limit on the NUMBER of agents (the memory bands still protect the machine).
+cap_reached() { (( AGENT_CAP > 0 && running >= AGENT_CAP )); }
 # Core = never-throttled agents. Defaults to THIS install's main agent so the
 # primary bot always survives the safe-mode band; override with MARVEEN_CORE_AGENTS.
 CORE_AGENTS="${MARVEEN_CORE_AGENTS:-$MAIN_AGENT_ID}"
@@ -371,7 +378,7 @@ case "$MODE" in
     # verdict exit: 0 if a generic non-core start would be allowed, else 10
     if [[ "$band" == "hard" ]]; then exit 10; fi
     if [[ "$band" == "warn" ]]; then exit 10; fi
-    if (( running >= AGENT_CAP )); then exit 10; fi
+    if cap_reached; then exit 10; fi
     exit 0
     ;;
   shed)
@@ -431,8 +438,8 @@ case "$MODE" in
     if [[ "$band" == "hard" || "$band" == "warn" ]]; then
       echo "block non-core (${band}): $agent | $status_line"; exit 10
     fi
-    if (( running >= AGENT_CAP )); then
-      send_alert cap "$(ol "Marveen memória-kapu: agent-cap elérve (${running}/${AGENT_CAP}). Új nem-core agent-indítás visszafogva, amíg csökken a szám." "Marveen memory gate: agent cap reached (${running}/${AGENT_CAP}). New non-core agent starts are held back until the number drops.")"
+    if cap_reached; then
+      send_alert cap "$(ol "Marveen memória-kapu: agent-cap elérve (${running}/${AGENT_CAP}). Új nem-core agent-indítás visszafogva, amíg csökken a szám. A korlát a vezérlőpult Beállítások oldalán állítható (Rendszer, MARVEEN_AGENT_CAP; 0 = nincs korlát)." "Marveen memory gate: agent cap reached (${running}/${AGENT_CAP}). New non-core agent starts are held back until the number drops. The limit can be changed on the dashboard Settings page (System, MARVEEN_AGENT_CAP; 0 = no limit).")"
       echo "block non-core (cap ${running}/${AGENT_CAP}): $agent | $status_line"; exit 10
     fi
     echo "allow: $agent | $status_line"; exit 0

@@ -28,6 +28,7 @@ import {
   CODE_BOT_TOKEN, CODE_BOT_ALLOWED_CHAT_IDS, CODE_BRIDGE_EXCLUDE,
 } from '../../config.js'
 import { codeBridgeEnabled } from '../code-bridge-switch.js'
+import { executorJob, executorInstallScript, executorPlan } from '../../windows-programs-install.js'
 import { probeThisMachine, canInstallHere, installState, startVsCodeInstall, VSCODE_DOWNLOAD_URL, CLAUDE_EXTENSION_URL } from '../../vscode-setup.js'
 import {
   listCodeSessions, getCodeSession, upsertCodeSession, deleteCodeSession,
@@ -326,6 +327,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     || path === '/api/code/worker-script' || path === '/api/code/avatar'
     // #1040: setting up the external programmer starts BEFORE the bridge is on.
     || path === '/api/code/vscode' || path === '/api/code/vscode/install' || path === '/api/code/vscode/offer'
+    || path === '/api/code/executor/install'
     // #923: the project cards stay on the Team page when the whole bridge is switched off (they show as stopped),
     // so the read-only project list answers too. Moving a task stays behind the gate.
     || (path === '/api/code/projects' && method === 'GET')
@@ -347,6 +349,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       ...probe,
       canInstall: canInstallHere(probe.host),
       install: installState(),
+      executorInstall: executorJob.state(),
       downloadUrl: VSCODE_DOWNLOAD_URL,
       extensionUrl: CLAUDE_EXTENSION_URL,
       // The one-time question on a new install: never answered, and no programmer yet.
@@ -368,6 +371,29 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     const started = startVsCodeInstall(probe.host)
     if (!started.ok) { json(res, { error: 'cannot install from here on this system', errorKey: 'vsc.err.not_supported' }, 409); return true }
     json(res, { ...started, install: installState() })
+    return true
+  }
+
+  // #1041: the Windows executor, installed by one click of the owner instead of two downloads and a pasted command.
+  if (path === '/api/code/executor/install' && method === 'GET') {
+    const host = (await probeThisMachine()).host
+    json(res, { canInstall: canInstallHere(host), install: executorJob.state() })
+    return true
+  }
+  if (path === '/api/code/executor/install' && method === 'POST') {
+    const host = (await probeThisMachine()).host
+    if ((host !== 'wsl' && host !== 'windows') || !canInstallHere(host)) {
+      json(res, { error: 'cannot install from here on this system', errorKey: 'winst.err.not_supported' }, 409)
+      return true
+    }
+    try {
+      executorJob.start(executorInstallScript(await executorPlan(host)))
+    } catch (err) {
+      logger.warn({ err }, 'code-bridge: the executor install could not be prepared')
+      json(res, { error: 'could not prepare the install', errorKey: 'winst.err.prepare' }, 500)
+      return true
+    }
+    json(res, { install: executorJob.state() })
     return true
   }
 
