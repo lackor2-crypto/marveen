@@ -215,6 +215,12 @@ export function shouldEscalateStuckSession(paneState: PaneState | null, stuckMs:
   return stuckMs > (paneState === 'busy' ? BUSY_STUCK_ESCALATE_MS : STUCK_ESCALATE_MS)
 }
 
+/** Asked only past the threshold: the gate reads the live fleet, so it is not a per-tick question. */
+function isWaitingForQuota(agent: string): boolean {
+  const verdict = judgeAgentMessage('system', agent)
+  return verdict.action !== 'deliver' && verdict.reason === 'quota'
+}
+
 // ---- reconnect-backlog batching (card 2922e380 thread b) --------------------
 // When a session was absent and reconnects, old pending messages are summarized
 // into ONE batch delivery instead of FIFO-bursting them one by one (the pattern
@@ -713,6 +719,10 @@ export async function runMessageRouterTick(): Promise<void> {
         // Track how long this session has been continuously not-ready.
         const stuckStart = agentStuckSince.get(msg.to_agent)
         if (!stuckStart) {
+          agentStuckSince.set(msg.to_agent, now)
+        } else if (now - stuckStart > STUCK_ESCALATE_MS && isWaitingForQuota(msg.to_agent)) {
+          // #1034: not wedged, out of quota. There is nothing to diagnose and a restart brings no quota back. The
+          // window starts again, so a pane that stays not-ready after the quota returns is still reported.
           agentStuckSince.set(msg.to_agent, now)
         } else if (now - stuckStart > STUCK_ESCALATE_MS) {
           // Past the normal threshold -- now, and only now, read the pane. A
