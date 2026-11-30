@@ -9,9 +9,10 @@ description: Weekly supply-chain hygiene scan (Perplexity Bumblebee). Monday 09:
 Monday 09:00. The fleet uses many third-party MCP servers, auto-installed CLIs, packages, and skills, creating supply-chain risk. This is a read-only inventory + known-threat match.
 
 ## Binary
-- Path: `~/.local/bin/bumblebee` (Go build, PIN v0.1.1)
+- Path: `~/.local/bin/bumblebee` (Go build from the `main` branch)
 - Source: `github.com/perplexityai/bumblebee` (Apache 2.0)
 - Build: `git clone https://github.com/perplexityai/bumblebee && cd bumblebee && go build -o ~/.local/bin/bumblebee ./cmd/bumblebee` (Go >= 1.25 required)
+- **Releases can lag behind the catalogs** (measured 2026-11-30): the latest release v0.1.2 reads only catalog schema 0.1.0, while the shipped catalogs are 0.2.0, so the scan stops with exit 2 on every one. Build from `main`, not from the release archive. A non-zero exit is INSTRUMENT FAILURE: report it, never as a clean result. No Go on the machine: a toolchain unpacked into a temporary directory from go.dev (verify the sha256) is enough to build, and installing it is the owner's decision.
 
 ## Procedure
 
