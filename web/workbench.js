@@ -12064,9 +12064,15 @@
     var s = WB.chatStatus
     var bits = []
     if (s.provider && s.provider.available) {
-      bits.push(esc(s.provider.account
-        ? t('workbench.chat.provider_on_account', { model: s.provider.model || '-', account: s.provider.account })
-        : t('workbench.chat.provider_on', { model: s.provider.model || '-' })))
+      // #1033: "the account with the most quota left" is only said while that is true.
+      var accRows = s.accounts || []
+      var allClosed = !!s.provider.account && accRows.length > 0 && accRows.every(function (a) { return a.status === 'limited' })
+      var namedClosed = accRows.some(function (a) { return a.agent === s.provider.account && a.status === 'limited' })
+      bits.push(esc(allClosed
+        ? t('workbench.chat.provider_all_closed', { model: s.provider.model || '-' })
+        : s.provider.account && !namedClosed
+          ? t('workbench.chat.provider_on_account', { model: s.provider.model || '-', account: s.provider.account })
+          : t('workbench.chat.provider_on', { model: s.provider.model || '-' })))
     } else {
       bits.push('<span class="wb-chat-state-bad">' + esc((s.provider && s.provider.message) || t('workbench.chat.provider_off')) + '</span>')
     }
@@ -12493,7 +12499,7 @@
     for (var i = 0; i < accs.length; i++) {
       var a = accs[i]
       var back = a.status === 'limited' && a.resetsAt
-        ? ' ' + t('workbench.chat.account_back_at', { when: new Date(a.resetsAt).toLocaleString((document.documentElement.lang || 'hu') === 'en' ? 'en-GB' : 'hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })
+        ? ' ' + t('workbench.chat.account_back_at', { when: new Date(a.resetsAt).toLocaleString(window._lang === 'en' ? 'en-GB' : 'hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })
         : ''
       var suffix = a.status === 'limited' ? ' ' + t('workbench.chat.account_limited_suffix') + back
         : a.status === 'caution' ? ' ' + t('workbench.chat.account_caution_suffix')

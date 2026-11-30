@@ -8510,6 +8510,7 @@ window._i18n.hu = {
   "workbench.chat.account_auto": "Automatikus (a legszabadabb élő fiók)",
   "workbench.chat.account_limited_suffix": "(a kereted kifogyott)",
   "workbench.chat.account_back_at": "– visszatér: {when}",
+  "workbench.chat.provider_all_closed": "Modell: {model} · most minden fiók kerete elfogyott",
   "workbench.chat.account_caution_suffix": "(figyelem: 95% fölött)",
   "workbench.chat.quota_out": "A kereted kifogyott.",
   "workbench.chat.quota_warn": "Figyelem, {pct}%-on a kereted: mostantól nincs programozás, csak kérdés-felelet.",

@@ -3,6 +3,8 @@
 // forget that refusal on a 99% reading, told the owner to send the message again while also saying they need not,
 // and never said when each account comes back.
 import { describe, it, expect, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   workbenchAccounts, workbenchAccountStatuses, setWorkbenchAccountListerForTest, noteLimitAnswer,
   resetObservedLimitsForTest, resetLiveOverlayForTest, parseLimitReset, limitedAccountsText,
@@ -72,5 +74,34 @@ describe('the chat does not claim what it did not measure', () => {
       expect(text).toContain('second: x')
       expect(detectsUsageLimit(text)).toBe(true)
     }
+  })
+})
+
+describe('the account list shows the return time in the language of the interface', () => {
+  it('takes the locale from window._lang, like the other dates of the page', () => {
+    // Measured in a browser: <html lang> stays "hu" in the English interface, so the date came out Hungarian.
+    const src = readFileSync(join(__dirname, '..', '..', 'web', 'workbench.js'), 'utf8')
+    const line = src.split('\n').find((l) => l.includes("t('workbench.chat.account_back_at'")) ?? ''
+    expect(line).toContain("window._lang === 'en' ? 'en-GB' : 'hu-HU'")
+    expect(line).not.toContain('documentElement')
+  })
+})
+
+describe('the header does not name a "freest" account when none is free', () => {
+  const header = (accounts: Array<{ agent: string; status: string }>, lang: string): string => {
+    const src = readFileSync(join(__dirname, '..', '..', 'web', 'workbench.js'), 'utf8')
+    const from = src.indexOf('      // #1033: "the account with the most quota left"')
+    const to = src.indexOf('    } else {', from)
+    expect(from).toBeGreaterThan(0)
+    const run = new Function('s', 't', 'esc', 'bits', src.slice(from, to))
+    const bits: string[] = []
+    run({ provider: { model: 'm', account: 'b' }, accounts }, (k: string) => k + ':' + lang, (x: string) => x, bits)
+    return bits[0] ?? ''
+  }
+  it('all closed, only the named one closed, and the normal case', () => {
+    expect(header([{ agent: 'a', status: 'limited' }, { agent: 'b', status: 'limited' }], 'hu')).toBe('workbench.chat.provider_all_closed:hu')
+    expect(header([{ agent: 'a', status: 'online' }, { agent: 'b', status: 'limited' }], 'hu')).toBe('workbench.chat.provider_on:hu')
+    expect(header([{ agent: 'a', status: 'limited' }, { agent: 'b', status: 'online' }], 'hu')).toBe('workbench.chat.provider_on_account:hu')
+    expect(header([], 'hu')).toBe('workbench.chat.provider_on_account:hu')
   })
 })

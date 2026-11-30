@@ -8436,6 +8436,7 @@ window._i18n.en = {
   "workbench.chat.account_auto": "Automatic (the freest live account)",
   "workbench.chat.account_limited_suffix": "(your quota is used up)",
   "workbench.chat.account_back_at": "– back: {when}",
+  "workbench.chat.provider_all_closed": "Model: {model} · every account is out of quota right now",
   "workbench.chat.account_caution_suffix": "(warning: over 95%)",
   "workbench.chat.quota_out": "Your quota is used up.",
   "workbench.chat.quota_warn": "Warning: your quota is at {pct}%. From now on no programming, only questions and answers.",
