@@ -8447,6 +8447,7 @@ window._i18n.hu = {
   "workbench.tool.context.send": "A levél küldési adatainak beírása a kontextus-fájl tetejére",
   "workbench.tool.workItem.writeText": "A jegyzet szövegének megírása",
   "workbench.tool.workItem.addPart": "Rész hozzáadása a munkadarabhoz",
+  "workbench.tool.workItem.toDocument": "Munkadarab átalakítása dokumentummá",
   "workbench.tool.workItem.compareVersions": "Verziók összehasonlítása",
   "workbench.tool.workItem.create": "Munkadarab létrehozása",
   "workbench.tool.workItem.fromTemplate": "Munkadarab sablonból",

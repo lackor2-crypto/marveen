@@ -8373,6 +8373,7 @@ window._i18n.en = {
   "workbench.tool.context.send": "Filling in the sending details at the top of the context file",
   "workbench.tool.workItem.writeText": "Writing the text of the note",
   "workbench.tool.workItem.addPart": "Adding a part to the work item",
+  "workbench.tool.workItem.toDocument": "Turn the work item into a document",
   "workbench.tool.workItem.compareVersions": "Comparing versions",
   "workbench.tool.workItem.create": "Creating a work item",
   "workbench.tool.workItem.fromTemplate": "Creating a work item from a template",
