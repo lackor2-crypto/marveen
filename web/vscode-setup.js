@@ -10,7 +10,7 @@
 (function () {
   'use strict'
 
-  var S = { vs: null, health: null, error: false, intro: false, busy: false, timer: null }
+  var S = { vs: null, health: null, error: false, intro: false, busy: false, timer: null, create: null }
 
   function h(s) { return escapeHtml(String(s == null ? '' : s)) }
   function a(s) { return escapeAttr(String(s == null ? '' : s)) }
@@ -91,10 +91,99 @@
       var ex = vs.executorInstall || {}
       return p('winst.executor.what') + (ex.running ? '' : btn('executor', 'winst.executor.btn', true) + ' ') + btn('worker', 'winst.executor.manual') + jobNote(ex, 'executor')
     }
-    return p('vsc.project.todo') + btn('projects', 'vsc.project.open')
+    return p('vsc.project.todo') + btn('create', 'vsc.create.title', true)
+  }
+
+  /* ---- #1042: create a new programmer: pick the folder, give a name, the card appears ---- */
+  function nameFromFolder(path) {
+    var parts = String(path || '').split(/[\\/]+/).filter(Boolean)
+    var last = parts.length ? parts[parts.length - 1] : ''
+    return /^[A-Za-z]:$/.test(last) ? '' : last.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '')
+  }
+
+  function createHtml() {
+    var c = S.create
+    var rows = (c.entries || []).map(function (e) {
+      return '<button type="button" class="cb-browse-item" data-vsc="into" data-path="' + a(e.path) + '"><span class="cb-browse-name">' + h(e.name) + '</span></button>'
+    }).join('')
+    return '<p>' + h(t('vsc.create.intro')) + '</p>'
+      + '<p><strong>' + h(t('vsc.create.step_folder')) + '</strong></p>'
+      + '<div class="vsc-path">' + (c.path ? btn('up', 'vsc.create.up') : '') + ' <code>' + h(c.path || t('cb.browse.drives')) + '</code></div>'
+      + (c.note ? '<p class="vsc-run" role="status">' + h(c.note) + '</p>' : '')
+      + (rows ? '<div class="vsc-folders">' + rows + '</div>' : '')
+      + (c.path ? '<div class="vsc-row"><input type="text" class="input" id="vscNewFolder" autocomplete="off" placeholder="' + a(t('vsc.create.new_folder_ph')) + '">' + btn('mkdir', 'vsc.create.new_folder') + '</div>' : '')
+      + '<p><strong>' + h(t('vsc.create.step_name')) + '</strong></p>'
+      + '<input type="text" class="input" id="vscName" autocomplete="off" placeholder="' + a(t('vsc.create.name_ph')) + '" value="' + a(c.name) + '">'
+      + (c.error ? '<p class="vsc-err" role="alert">' + h(c.error) + '</p>' : '')
+      + '<div class="vsc-actions">' + btn('make', 'vsc.create.make', true) + ' ' + btn('back', 'vsc.create.back') + '</div>'
+      + (c.path ? '<p>' + h(t('vsc.create.chosen', { path: c.path })) + '</p>' : '')
+  }
+
+  var browseRun = 0
+  async function browse(path) {
+    var c = S.create
+    if (!c) return
+    var run = ++browseRun
+    c.path = path; c.entries = []; c.parent = ''; c.error = ''; c.note = t('cb.browse.waiting')
+    if (!c.nameTyped) c.name = nameFromFolder(path)
+    draw()
+    var fail = function (note) { if (run === browseRun && S.create === c) { c.note = note; draw() } }
+    try {
+      var started = await post('/api/code/browse', { path: path })
+      for (var i = 0; i < 40; i++) {
+        var r = await getJson('/api/code/browse/' + encodeURIComponent(started.id))
+        if (run !== browseRun || S.create !== c || !isOpen()) return
+        if (r.status === 'pending') { await new Promise(function (ok) { setTimeout(ok, 1200) }); continue }
+        if (r.status === 'no_worker') return fail(t('cb.browse.no_worker'))
+        if (r.status === 'expired') return fail(t('cb.browse.expired'))
+        if (r.status === 'error') return fail(t('cb.browse.error', { msg: r.error || '' }))
+        c.entries = r.entries || []; c.parent = r.parent || ''
+        c.note = c.entries.length ? '' : t('vsc.create.no_subfolder')
+        return draw()
+      }
+      fail(t('cb.browse.expired'))
+    } catch (e) { fail(t('cb.browse.failed', { msg: e.message })) }
+  }
+
+  /** The server's own sentence for a refusal (errorKey -> this language), never a guessed one. */
+  async function send(url, body) {
+    var res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    var data = await res.json().catch(function () { return {} })
+    if (!res.ok) throw new Error(data.errorKey ? t(data.errorKey, data.errorParams || {}) : (data.error || 'HTTP ' + res.status))
+    return data
+  }
+
+  async function createAct(what, el) {
+    var c = S.create
+    if (what === 'back') { S.create = null; return draw() }
+    if (what === 'into') return browse(el.getAttribute('data-path'))
+    if (what === 'up') return browse(c.parent || '')
+    c.error = ''
+    try {
+      if (what === 'mkdir') {
+        var made = await send('/api/code/browse/new-folder', { parent: c.path, name: (document.getElementById('vscNewFolder') || {}).value || '' })
+        await browse(made.path)
+        return
+      }
+      if (!c.path) { c.error = t('vsc.create.need_folder'); return draw() }
+      var row = await send('/api/code/projects', { project: c.name, workspacePath: c.path, newProgrammer: true })
+      S.create = null
+      close()
+      switchPage('agents')
+      if (typeof loadCodeBridgeCards === 'function') await loadCodeBridgeCards()
+      if (typeof loadAgents === 'function') await loadAgents()
+      showToast(t('vsc.create.done', { project: row.project }), 'success')
+    } catch (e) { c.error = e.message; draw() }
+  }
+
+  function startCreate() {
+    S.intro = false
+    S.create = { path: '', parent: '', entries: [], name: '', nameTyped: false, note: '', error: '' }
+    browse('')
   }
 
   function html() {
+    if (S.create) return createHtml()
     if (S.intro) {
       return '<p class="vsc-lead">' + h(t('vsc.offer.question')) + '</p>' + p('vsc.what') + p('vsc.why') + p('vsc.cost')
         + '<div class="vsc-actions">' + btn('yes', 'vsc.offer.yes', true) + ' ' + btn('later', 'vsc.offer.later') + '</div>' + p('vsc.offer.later_where')
@@ -113,7 +202,10 @@
       return '<li class="vsc-step' + (s.done ? ' is-done' : '') + (isOpen ? ' is-open' : '') + '"><span class="vsc-mark" aria-hidden="true">' + mark + '</span><div><strong>' + h(t('vsc.' + s.id + '.title')) + '</strong>'
         + ' <span class="vsc-state">' + h(t(s.done ? 'vsc.state.done' : (isOpen ? 'vsc.state.now' : 'vsc.state.later'))) + '</span>' + body + '</div></li>'
     }).join('')
-    return p('vsc.what') + '<ol class="vsc-steps">' + rows + '</ol>' + (open ? '' : '<p class="vsc-lead">' + h(t('vsc.ready')) + '</p>')
+    // #1042: once the machine is ready (VS Code, extension, bridge, helper), creating is the main thing -- on top.
+    var ready = list.slice(0, 4).every(function (s) { return s.done })
+    var top = ready ? '<div class="vsc-pick"><strong>' + h(t('vsc.create.title')) + '</strong><p>' + h(t('vsc.create.lead', { n: list[4].count })) + '</p>' + btn('create', 'vsc.create.title', true) + '</div>' : ''
+    return p('vsc.what') + top + '<ol class="vsc-steps">' + rows + '</ol>'
   }
 
   function overlay() { return document.getElementById('vscOverlay') }
@@ -130,7 +222,7 @@
       var both = await Promise.all([getJson('/api/code/vscode'), getJson('/api/code/health')])
       S.vs = both[0]; S.health = both[1]; S.error = false
     } catch (e) { S.error = true }
-    if (isOpen()) draw()
+    if (isOpen() && !S.create) draw()
   }
 
   /** While the window is open it follows by itself what the owner does outside (VS Code, the executor, the install). */
@@ -138,7 +230,8 @@
     clearTimeout(S.timer)
     if (!isOpen()) return
     var busy = S.vs && ((S.vs.install && S.vs.install.running) || (S.vs.executorInstall && S.vs.executorInstall.running))
-    S.timer = setTimeout(function () { (S.intro ? Promise.resolve() : refresh()).then(poll) }, busy ? 3000 : 6000)
+    // The create form is not redrawn by the poll: it would take the cursor out of the field being typed in.
+    S.timer = setTimeout(function () { (S.intro || S.create ? Promise.resolve() : refresh()).then(poll) }, busy ? 3000 : 6000)
   }
 
   function close() {
@@ -152,6 +245,7 @@
     var o = overlay()
     if (!o) return
     S.intro = !!(opts && opts.intro)
+    S.create = null
     S.busy = false
     openModal(o)
     draw()
@@ -175,7 +269,9 @@
     }, 600)
   }
 
-  async function act(what) {
+  async function act(what, el) {
+    if (what === 'create') return startCreate()
+    if (S.create) return createAct(what, el)
     if (what === 'refresh') return refresh()
     if (what === 'worker') return showInBridge('cbWorkerCard')
     if (what === 'projects') return showInBridge('cbProjectsCard')
@@ -232,7 +328,16 @@
     o.addEventListener('click', function (e) {
       if (e.target === o || e.target.closest('#vscClose')) return close()
       var b = e.target.closest('[data-vsc]')
-      if (b) act(b.getAttribute('data-vsc'))
+      if (b) act(b.getAttribute('data-vsc'), b)
+    })
+    o.addEventListener('input', function (e) {
+      if (S.create && e.target.id === 'vscName') { S.create.name = e.target.value; S.create.nameTyped = true }
+    })
+    document.getElementById('cbNewProgrammerBtn')?.addEventListener('click', function () {
+      var bw = document.getElementById('cbOverlay')
+      if (bw) closeModal(bw)
+      open()
+      startCreate()
     })
     document.getElementById('wizardVsCodeBtn')?.addEventListener('click', function () {
       var w = document.getElementById('agentWizardOverlay')
@@ -252,5 +357,5 @@
     }).observe(bridge, { attributes: true, attributeFilter: ['class'] })
   }
 
-  window.MarvinVsCode = { open: open, offer: offer, jobNote: jobNote, _steps: steps }
+  window.MarvinVsCode = { open: open, offer: offer, jobNote: jobNote, _steps: steps, _nameFromFolder: nameFromFolder }
 })()
