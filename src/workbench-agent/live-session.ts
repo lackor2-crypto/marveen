@@ -444,14 +444,14 @@ export class LiveSessionPool {
       const fin = end as TurnEnd | null
       if (fin) {
         if (fin.ok) { yield { type: 'done', model: st.model, via: null }; return }
-        yield { type: 'error', code: failCode(fin.detail), message: msg('live_session_failed', lang, { detail: fin.detail }) }
+        yield { type: 'error', code: failCode(fin.detail), message: msg('live_session_failed', lang, { detail: fin.detail }), detail: String(fin.detail) }
         return
       }
       if (signal?.aborted) return
       // A folyamat a valasz elott elhalt. Folytatott munkamenetnel egyszer
       // ujrainditjuk elozmennyel (az eltett id elavult lehet).
       if (attempt === 0 && !sawAny && !wasFresh) { this.forgetId(spec.key); continue }
-      yield { type: 'error', code: failCode(String(exitDetail)), message: msg('live_session_failed', lang, { detail: String(exitDetail) }) }
+      yield { type: 'error', code: failCode(String(exitDetail)), message: msg('live_session_failed', lang, { detail: String(exitDetail) }), detail: String(exitDetail) }
       return
     }
   }

@@ -12492,7 +12492,10 @@
     var opts = ['<option value="auto"' + (cur === 'auto' ? ' selected' : '') + '>' + esc(t('workbench.chat.account_auto')) + '</option>']
     for (var i = 0; i < accs.length; i++) {
       var a = accs[i]
-      var suffix = a.status === 'limited' ? ' ' + t('workbench.chat.account_limited_suffix')
+      var back = a.status === 'limited' && a.resetsAt
+        ? ' ' + t('workbench.chat.account_back_at', { when: new Date(a.resetsAt).toLocaleString((document.documentElement.lang || 'hu') === 'en' ? 'en-GB' : 'hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })
+        : ''
+      var suffix = a.status === 'limited' ? ' ' + t('workbench.chat.account_limited_suffix') + back
         : a.status === 'caution' ? ' ' + t('workbench.chat.account_caution_suffix')
         : a.status === 'unknown' ? ' ' + t('workbench.chat.account_unknown_suffix') : ''
       var label = dot(a.status) + ' ' + a.agent + (a.model ? ' · ' + a.model : '') + suffix

@@ -39,7 +39,7 @@ import {
 import { settleWorkbenchApprovals } from '../../workbench-agent/approved-runner.js'
 import { pickAIProvider, whyNoAIProvider } from '../../workbench-agent/provider.js'
 import { OFF_BUDGET, getRemaining } from '../../workbench-agent/usage-manager.js'
-import { workbenchAccountStatuses, isKnownWorkbenchAccount, workbenchAccounts, noteLimitAnswer, refreshLiveAccountUsage } from '../../workbench-agent/accounts.js'
+import { workbenchAccountStatuses, isKnownWorkbenchAccount, workbenchAccounts, noteLimitAnswer, refreshLiveAccountUsage, limitedAccountsText } from '../../workbench-agent/accounts.js'
 import {
   runTurn, validateTurn, MESSAGE_MAX_CHARS, turnKey, isTurnRunning, claimTurn, releaseTurn,
 } from '../../workbench-agent/orchestrator.js'
@@ -1242,13 +1242,21 @@ export async function tryHandleWorkbenchAgent(ctx: RouteContext): Promise<boolea
                 break
               }
             }
+            // #1033: no account left to switch to. Not "send it again" (the work continues by itself): what is
+            // closed and until when.
+            const out = ev.type === 'error' && ev.code === 'live_limit'
+              ? { ...ev, message: msg('live_limit_stopped', lang, {
+                detail: ev.detail || ev.message,
+                accounts: limitedAccountsText(lang) || cur.account || '?',
+              }) }
+              : ev
             if (ev.type === 'text') answer += ev.text
-            if (ev.type === 'error') failed = ev.message
+            if (out.type === 'error') failed = out.message
             if (ev.type === 'tool') { toolsThisRound++; recordLiveTool(session.id, openTools, ev) }
             // A kliens elmenetele utan is vegigolvassuk: a valasz igy a
             // beszelgetesbe kerul, nem szakad felbe. A befejezes jele nem a
             // tulajdonosnak szol: a folyamból is kimarad.
-            send(ev.type, ev.type === 'text' && typeof ev.text === 'string' ? { ...ev, text: ev.text.split(COMPLETION_MARKER).join('') } : ev)
+            send(out.type, out.type === 'text' && typeof out.text === 'string' ? { ...out, text: out.text.split(COMPLETION_MARKER).join('') } : out)
           }
         }
         if (answer.trim()) addAgentMessage(session.id, 'assistant', stripCompletionMarker(answer))

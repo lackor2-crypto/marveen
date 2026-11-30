@@ -70,6 +70,11 @@ export const MESSAGES = {
     en: 'The full agent session stopped: {detail}. Send your message again -- the conversation continues.',
   },
 
+  live_limit_stopped: {
+    hu: 'Most nem tudok válaszolni, mert elfogyott a keret. A szolgáltató üzenete: {detail}. Zárva lévő fiókok: {accounts}.',
+    en: 'I cannot answer right now because the quota is used up. The provider said: {detail}. Closed accounts: {accounts}.',
+  },
+
   // --- teljes erteku agent a kod-hidon (#433, B opcio) ---------------------
   code_bridge_handed_off: {
     hu: 'Átadtam a teljes értékű ügynöknek (feladat {id}). A válasza itt jelenik meg, amint kész. A részletes lépések a Kód-híd nézetben is látszanak.',
@@ -112,8 +117,8 @@ export const MESSAGES = {
     en: 'The VS Code code bridge account hit its usage limit: {detail}',
   },
   code_bridge_limit_fallback: {
-    hu: 'A VS Code kódhíd (a Windows-oldali bejelentkezés) fiókjának kerete kifogyott. A munkát a(z) {to} fiókkal folytatom, annak a kerete rendben van.',
-    en: 'The quota of the account the VS Code code bridge (the Windows-side login) is signed in with ran out. I continue the work with the {to} account, its quota is fine.',
+    hu: 'A VS Code kódhíd (a Windows-oldali bejelentkezés) fiókjának kerete kifogyott. Most a(z) {to} fiókkal próbálom meg.',
+    en: 'The quota of the account the VS Code code bridge (the Windows-side login) is signed in with ran out. I now try it with the {to} account.',
   },
   code_bridge_stalled_fallback: {
     hu: 'A VS Code kódhíd futása elakadt (időkorlát), a munkát a(z) {to} fiókkal folytatom.',
@@ -148,8 +153,8 @@ export const MESSAGES = {
     en: 'The run stopped before the whole work was finished, I continue it with the {to} account until the whole task is done.',
   },
   live_account_switched: {
-    hu: 'A(z) {from} fiók kerete kifogyott, a munkát a(z) {to} fiókkal folytatom.',
-    en: 'The {from} account ran out of quota, I continue the work with the {to} account.',
+    hu: 'A(z) {from} fiók kerete kifogyott. Most a(z) {to} fiókkal próbálom meg.',
+    en: 'The {from} account ran out of quota. I now try it with the {to} account.',
   },
   live_continue_note: {
     hu: 'Az egész munka még nincs kész, ezért folytatom.',
