@@ -8,6 +8,7 @@
  * "Could not ask" is not "nothing is there": ok=false carries the reason and no
  * file is judged either way. Local reads are asynchronous (slow disks).
  */
+import { systemSubName } from './cloud-layout.js'
 import { cloudHolds, cloudListings, walkArchives, type ArchiveFile } from './archive-files.js'
 import {
   cloudReason, resolveDestinations, type BackupConfig, type DestinationDeps, type RemoteFile,
@@ -35,7 +36,7 @@ export async function cloudInventory(cfg: BackupConfig, deps: DestinationDeps, d
   if (!cloud?.enabled || !dir) return none
   const head = {
     configured: true, kind: cloud.kind === 'mega' ? 'mega' as const : 'drive' as const,
-    account: cloud.account!, folderName: cloud.folderName!, dirRel,
+    account: cloud.account!, folderName: `${cloud.folderName!}/${systemSubName(deps.lang)}`, dirRel,
   }
   let local: ArchiveFile[]
   try { local = await walkArchives(dir) } catch (e: any) {

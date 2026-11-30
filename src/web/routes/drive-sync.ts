@@ -40,6 +40,8 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { execFile } from 'node:child_process'
 import { PROJECT_ROOT, APP_LANG } from '../../config.js'
+import { defaultCloudFolder, readConfig as readBackupConfig } from '../../backup/destinations.js'
+import { FOLDERS_SUB_NAMES, foldersSubName, systemSubName } from '../../backup/cloud-layout.js'
 import { trashRelPath } from '../../life-tree.js'
 import { dropMigrated, isMigratedPath, loadMigrated } from '../../drive-migrated.js'
 import { readBody, json, reqLang, L } from '../http-helpers.js'
@@ -334,8 +336,47 @@ export function safeSegment(name: string): string {
   return cleaned.slice(0, 120) || 'nevtelen'
 }
 
-/** A mentesek gyujtomappaja a Drive gyokereben. */
+/** The OLD collecting folder in the Drive root (before #1029): never created any more, still read. */
 export const MENTES_MAPPA = 'Marveen mentés'
+
+/** #1029: where the backed-up Life-tree folders go: [the one common backup folder, its folders sub-folder]. */
+export function backupDriveRootPath(configured: string | null, lang: 'hu' | 'en'): [string, string] {
+  return [configured || defaultCloudFolder(lang), foldersSubName(lang)]
+}
+
+/** The names the common backup folder can have here (the configured one and the defaults). */
+function backupRootNames(): string[] {
+  const configured = readBackupConfig(join(PROJECT_ROOT, 'store')).cloud.folderName
+  return [...new Set([configured, defaultCloudFolder('hu'), defaultCloudFolder('en')].filter((x): x is string => !!x))]
+}
+
+/**
+ * A Drive folder that is Marvin's own backup of this machine: pulling it down would copy the Life tree onto itself.
+ * The common folder ITSELF is not one: other apps (SMS Backup & Restore) keep their files there too.
+ */
+export function isOwnBackupFolder(rel: string, name: string, appProperties: Record<string, string> | null | undefined, roots: string[]): boolean {
+  if (appProperties && appProperties[BACKUP_PATH_PROP] !== undefined) return true
+  const parts = rel.split(/[\\/]/).filter(Boolean)
+  if (parts.length === 1) return name === MENTES_MAPPA
+  const ours = [...FOLDERS_SUB_NAMES, systemSubName('hu'), systemSubName('en')]
+  return parts.length === 2 && roots.includes(parts[0]!) && ours.includes(name)
+}
+
+/** Every folder on the Drive that holds Life-tree backups: <common folder>/Mappák and the old collecting folder. */
+async function backupRootFolders(token: TokenForras): Promise<{ id: string; label: string }[]> {
+  const isFolder = (f: any): boolean => f.mimeType === 'application/vnd.google-apps.folder'
+  const top = (await listFolder('root', token)).filter(isFolder)
+  const names = backupRootNames()
+  const out: { id: string; label: string }[] = []
+  for (const f of top) {
+    if (f.name === MENTES_MAPPA) out.push({ id: String(f.id), label: MENTES_MAPPA })
+    if (!names.includes(f.name)) continue
+    for (const c of await listFolder(String(f.id), token)) {
+      if (isFolder(c) && FOLDERS_SUB_NAMES.includes(c.name)) out.push({ id: String(c.id), label: `${f.name}/${c.name}` })
+    }
+  }
+  return out
+}
 
 /**
  * A paros HELYI oldala: melyik mappat egyezteti a gepen.
@@ -1124,7 +1165,11 @@ async function syncPair(pair: SyncPair, cfg: SyncConfig): Promise<{
       if (f.mimeType === 'application/vnd.google-apps.folder') {
         // ONE COPY (#513): the backup folder holds what the Life tree already
         // has. Mirroring it down would store every document a second time.
-        if (!pair.backup && cur.rel === gyoker && f.name === MENTES_MAPPA) continue
+        // The depth below the Drive root: the mirror's own root folder (`gyoker`) is the Drive root itself.
+        if (!pair.backup) {
+          const fromTop = join(cur.rel.slice(gyoker.length), f.name).replace(/^[\\/]+/, '')
+          if (isOwnBackupFolder(fromTop, f.name, null, backupRootNames())) continue
+        }
         const rel = join(cur.rel, seg)
         folderIds.set(rel, f.id)
         const nyers = cur.nyers ? join(cur.nyers, f.name) : f.name
@@ -2154,8 +2199,7 @@ export function collectSkip(
       // Only the folders Marvin itself made for the Life-tree backup (marked, or the fixed name).
       // The plural "Marveen mentések" is NOT skipped as a folder: other apps (SMS Backup & Restore)
       // keep their files there too -- only Marvin's own .mbk files inside it are left alone.
-      const marked = !!(f.appProperties && f.appProperties[BACKUP_PATH_PROP] !== undefined)
-      if (!rel.includes('/') && (marked || f.name === MENTES_MAPPA)) {
+      if (isOwnBackupFolder(rel, f.name, f.appProperties, backupRootNames())) {
         return 'Marvin saját mentése a Drive-on, ezt nem hozzuk le (a gépen megvan az eredeti)'
       }
       return ''
@@ -2622,7 +2666,7 @@ export async function tryHandleDriveSync(ctx: RouteContext): Promise<boolean> {
       unreadable: nemLathato,
       truncated: csonkolt,
       excluded: mentesUtNorm(rel) ? null : `${DEPOT_SYSTEM_ROOT}, ${trashRelPath(APP_LANG)}`,
-      driveFolder: `${MENTES_MAPPA}/${mentesMappaNev(rel)}`,
+      driveFolder: `${backupDriveRootPath(readBackupConfig(join(PROJECT_ROOT, 'store')).cloud.folderName, lang === 'en' ? 'en' : 'hu').join('/')}/${mentesMappaNev(rel)}`,
       perRun: MAX_UPLOADS,
       runs: Math.max(1, Math.ceil(Math.max(0, meres.files - tulNagy) / MAX_UPLOADS)),
       maxFileMb: Math.round(MAX_UPLOAD_BYTES / 1024 / 1024),
@@ -2668,7 +2712,10 @@ export async function tryHandleDriveSync(ctx: RouteContext): Promise<boolean> {
     let folderId: string
     try {
       const token = await getAccessToken(account)
-      const mentesGyoker = await ensureDriveFolderByName(MENTES_MAPPA, 'root', token)
+      let mentesGyoker = 'root'
+      for (const part of backupDriveRootPath(readBackupConfig(join(PROJECT_ROOT, 'store')).cloud.folderName, APP_LANG === 'en' ? 'en' : 'hu')) {
+        mentesGyoker = await ensureDriveFolderByName(part, mentesGyoker, token)
+      }
       folderId = await ensureDriveFolderByName(mentesMappaNev(rel), mentesGyoker, token)
       // Where this backup came from, ON the folder itself (#513): a fresh
       // install restores it to exactly this branch, without guessing it back
@@ -2709,8 +2756,7 @@ export async function tryHandleDriveSync(ctx: RouteContext): Promise<boolean> {
     let backupRootFound = false
     try {
       const token = await getAccessToken(account)
-      const gyokerben = await listFolder('root', token)
-      const mentesek = gyokerben.filter((f: any) => f.mimeType === 'application/vnd.google-apps.folder' && f.name === MENTES_MAPPA)
+      const mentesek = await backupRootFolders(token)
       backupRootFound = mentesek.length > 0
       folders = []
       for (const m of mentesek) {
@@ -2733,7 +2779,7 @@ export async function tryHandleDriveSync(ctx: RouteContext): Promise<boolean> {
       // ZERO MEANS TWO THINGS: the folder is not there at all, or it is there
       // and empty. The page says which.
       backupRootFound,
-      backupRoot: MENTES_MAPPA,
+      backupRoot: backupDriveRootPath(readBackupConfig(join(PROJECT_ROOT, 'store')).cloud.folderName, lang === 'en' ? 'en' : 'hu').join('/'),
       folders: folders.map((f) => {
         // A pair linked here knows the current place better than the mark
         // (a rename since the last run has not reached the Drive yet).
