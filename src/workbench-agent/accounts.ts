@@ -78,6 +78,50 @@ export function limitResetMatches(text: string, resetsAt: number): boolean {
   return true
 }
 
+/** The longest window the provider has is a week: a "reset" further away than this is a misread. */
+const MAX_RESET_AHEAD_MS = 8 * 24 * 3_600_000
+
+/**
+ * #1033: the moment the sentence itself names ("resets Dec 3, 7pm (Europe/Budapest)", "resets 3:10am"), as the next
+ * such instant after `now`. null = the sentence names no time we can read.
+ */
+export function parseLimitReset(text: string, now: number = Date.now()): number | null {
+  const m = /resets\s+(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s*(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?/i.exec(text)
+  if (!m) return null
+  const hour = (Number(m[3]) % 12) + (m[5].toLowerCase() === 'pm' ? 12 : 0)
+  const minute = Number(m[4] ?? '0')
+  let fmt: Intl.DateTimeFormat
+  try {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: m[6] || undefined, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+    })
+  } catch { return null }
+  const wall = (ts: number): { y: number; mo: number; d: number; asUtc: number } => {
+    const p = fmt.formatToParts(new Date(ts))
+    const n = (t: string): number => Number(p.find((x) => x.type === t)?.value ?? 0)
+    return { y: n('year'), mo: n('month'), d: n('day'), asUtc: Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute')) }
+  }
+  /** The instant that reads as this wall-clock time in the named zone. */
+  const instant = (y: number, mo: number, d: number): number => {
+    const want = Date.UTC(y, mo - 1, d, hour, minute)
+    let ts = want
+    for (let i = 0; i < 2; i++) ts += want - wall(ts).asUtc
+    return ts
+  }
+  const today = wall(now)
+  let at: number
+  if (m[1]) {
+    const mo = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(m[1].toLowerCase()) + 1
+    if (!mo) return null
+    at = instant(today.y, mo, Number(m[2]))
+    if (at <= now) at = instant(today.y + 1, mo, Number(m[2]))
+  } else {
+    at = instant(today.y, today.mo, today.d)
+    if (at <= now) at = instant(today.y, today.mo, today.d + 1)
+  }
+  return at > now && at - now <= MAX_RESET_AHEAD_MS ? at : null
+}
+
 /**
  * The CLI answered with its limit sentence: remember which account ran out.
  * `configDir` given = the caller knows the account (live session); otherwise
@@ -101,7 +145,8 @@ export function noteLimitAnswer(text: string, opts: { configDir?: string; now?: 
   }
   let hit = hits.length === 1 ? hits[0] : null
   if (!hit && opts.configDir && cands.length === 1) {
-    hit = { agent: cands[0].agent, window: win ?? 'five', until: now + UNMATCHED_LIMIT_HOLD_MS }
+    // #1033: the sentence's own reset time is the best end we have; 30 minutes only when it names none.
+    hit = { agent: cands[0].agent, window: win ?? 'five', until: parseLimitReset(text, now) ?? now + UNMATCHED_LIMIT_HOLD_MS }
   }
   if (!hit) return null
   marks.set(hit.agent, { window: hit.window, until: hit.until, at: now })
@@ -109,14 +154,15 @@ export function noteLimitAnswer(text: string, opts: { configDir?: string; now?: 
 }
 
 /** The accounts as measured, with the observed limits laid over them. A mark
- *  ends at its reset, or when a statusline reading taken AFTER it says the
- *  window is no longer full. */
+ *  ends at its reset, or when a reading taken AFTER it shows the window clearly
+ *  open again. #1033: a 99% is not that -- the provider refuses at a shown 99%
+ *  too ("weekly limit ... out of usage credits"), so the refusal stays. */
 function withObservedLimits(cands: ClaudeAccount[], now: number): ClaudeAccount[] {
   return cands.map((c) => {
     const mk = marks.get(c.agent)
     if (!mk) return c
     const measuredPct = mk.window === 'five' ? c.fiveHourPct : c.sevenDayPct
-    if (mk.until <= now || (c.usageAt != null && c.usageAt > mk.at && measuredPct != null && measuredPct < 100)) {
+    if (mk.until <= now || (c.usageAt != null && c.usageAt > mk.at && measuredPct != null && measuredPct < WORKBENCH_WARN_PCT)) {
       marks.delete(c.agent)
       return c
     }
@@ -222,6 +268,19 @@ export interface WorkbenchAccountStatus {
   status: WorkbenchAccountState
   fiveHourPct: number | null
   sevenDayPct: number | null
+  /** #1033: when a 'limited' account can work again (ms); null = not limited, or the provider did not say. */
+  resetsAt: number | null
+}
+
+/** #1033: one line naming every closed account and when it comes back; '' = none is known to be closed. */
+export function limitedAccountsText(lang: 'hu' | 'en', now: number = Date.now()): string {
+  return workbenchAccountStatuses(now).filter((r) => r.status === 'limited').map((r) => {
+    const when = r.resetsAt
+      ? new Date(r.resetsAt).toLocaleString(lang === 'en' ? 'en-GB' : 'hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : null
+    if (lang === 'en') return `${r.agent} (${when ? `back: ${when}` : 'return time unknown'})`
+    return `${r.agent} (${when ? `visszatér: ${when}` : 'nem tudni, mikor tér vissza'})`
+  }).join(', ')
 }
 
 /**
@@ -262,7 +321,11 @@ export function workbenchAccountStatuses(now: number = Date.now()): WorkbenchAcc
     const stale = c.usageAt != null && now - c.usageAt > STALE_AFTER_MS
     const status: WorkbenchAccountState =
       weeklyDead || fiveCritical ? 'limited' : noMeasure || stale ? 'unknown' : fiveWarn ? 'caution' : 'online'
-    return { agent: c.agent, model: c.model, status, fiveHourPct: c.fiveHourPct, sevenDayPct: c.sevenDayPct ?? null }
+    // Both windows closed = the account works again only after the later one.
+    const ends = [fiveCritical ? c.fiveHourResetsAt : null, weeklyDead ? c.sevenDayResetsAt : null]
+      .filter((x): x is number => typeof x === 'number' && x > now)
+    const resetsAt = status === 'limited' && ends.length ? Math.max(...ends) : null
+    return { agent: c.agent, model: c.model, status, fiveHourPct: c.fiveHourPct, sevenDayPct: c.sevenDayPct ?? null, resetsAt }
   })
   const rank = (s: WorkbenchAccountState): number => (s === 'online' ? 0 : s === 'caution' ? 1 : s === 'unknown' ? 2 : 3)
   rows.sort((a, b) =>

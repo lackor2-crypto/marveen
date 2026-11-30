@@ -24,6 +24,7 @@
  * szolgaltato vagy betelt a keret, az agens NEM nemul el: ember-nyelvu (HU/EN)
  * `notice` esemenyt ad, es a beszelgetesbe is bekerul.
  */
+import { limitedAccountsText } from './accounts.js'
 import { chatCaseKey } from '../workbench-chat-case.js'
 import { readItemMaterials, recordTaskFromChat } from '../workbench-item-context.js'
 import { randomUUID } from 'node:crypto'
@@ -58,6 +59,12 @@ import { OFF_BUDGET, getRemaining, record, reserve } from './usage-manager.js'
  * agens valaszolni tudott volna. 10 kor eleg a lapozashoz PLUSZ a valaszhoz, es
  * meg mindig megfogja a vegtelen tool-hurkot.
  */
+/** #1033: the "out of quota" answers also say which account comes back when (as far as it is known). */
+function withClosedAccounts(text: string, lang: 'hu' | 'en'): string {
+  const list = limitedAccountsText(lang)
+  return list ? `${text} ${list}.` : text
+}
+
 export const MAX_TOOL_ROUNDS = 10
 /** Egy felhasznaloi uzenet felso hatara. */
 export const MESSAGE_MAX_CHARS = 2_000_000
@@ -69,7 +76,7 @@ export type OrchestratorEvent =
   /** Ember-nyelvu kozlendo, ami NEM a modelltol jon (keret, szolgaltato, korlat). */
   | { type: 'notice'; code: string; message: string }
   | { type: 'done'; model: string | null; via?: AIVia | null }
-  | { type: 'error'; code: string; message: string }
+  | { type: 'error'; code: string; message: string; detail?: string }
 
 export interface TurnInput {
   projectId: string
@@ -466,8 +473,8 @@ export async function* runTurn(input: TurnInput, providerOverride?: AIProvider):
                 ? !onClaudeBudget
                   ? { code: 'model_provider_limited', message: msg('model_provider_limited', lang, { model: provider.model() }) }
                   : input.account
-                    ? { code: 'chosen_account_limited', message: msg('chosen_account_limited', lang, { account: input.account }) }
-                    : { code: 'all_accounts_limited', message: msg('all_accounts_limited', lang) }
+                    ? { code: 'chosen_account_limited', message: withClosedAccounts(msg('chosen_account_limited', lang, { account: input.account }), lang) }
+                    : { code: 'all_accounts_limited', message: withClosedAccounts(msg('all_accounts_limited', lang), lang) }
                 : chunk.code === 'not_configured'
                   ? { code: 'no_provider', message: notReadyMessage(provider, lang) }
                   : chunk.code === 'no_answer'
