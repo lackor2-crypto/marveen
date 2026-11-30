@@ -61,6 +61,18 @@
     return ''
   }
 
+  /** What an install job (executor, PersistentWindows) is doing or how it ended. */
+  function jobNote(job, what) {
+    if (!job) return ''
+    if (job.running) return '<p class="vsc-run" role="status">' + h(t('winst.running')) + '</p>'
+    if (job.ok === true) return '<p class="vsc-run" role="status">' + h(t('winst.' + what + '.done')) + '</p>'
+    if (job.ok === false) {
+      return '<p class="vsc-err" role="alert">' + h(t('winst.fail.' + (job.failure || 'other'))) + '</p>'
+        + (job.detail ? '<pre class="vsc-log">' + h(job.detail) + '</pre>' : '')
+    }
+    return ''
+  }
+
   function stepBody(step, vs) {
     var running = !!(vs.install && vs.install.running)
     if (step.id === 'vscode') {
@@ -73,7 +85,12 @@
       return p('vsc.extension.todo') + (vs.canInstall && !running ? btn('install', 'vsc.extension.install', true) + ' ' : '') + link(vs.extensionUrl, 'vsc.extension.page') + ' ' + btn('refresh', 'vsc.recheck') + (vs.vscode === 'yes' ? installNote(vs) : '')
     }
     if (step.id === 'bridge') return p('vsc.bridge.todo') + btn('enable', 'vsc.bridge.enable', true)
-    if (step.id === 'worker') return p('vsc.worker.todo') + (vs.host === 'wsl' || vs.host === 'windows' ? '' : p('vsc.worker.windows_only')) + btn('worker', 'vsc.worker.open', true)
+    if (step.id === 'worker') {
+      // #1041: where Marveen reaches Windows it installs the helper itself; the two downloads stay as the other way.
+      if (!vs.canInstall) return p('vsc.worker.todo') + (vs.host === 'wsl' || vs.host === 'windows' ? '' : p('vsc.worker.windows_only')) + btn('worker', 'vsc.worker.open', true)
+      var ex = vs.executorInstall || {}
+      return p('winst.executor.what') + (ex.running ? '' : btn('executor', 'winst.executor.btn', true) + ' ') + btn('worker', 'winst.executor.manual') + jobNote(ex, 'executor')
+    }
     return p('vsc.project.todo') + btn('projects', 'vsc.project.open')
   }
 
@@ -120,7 +137,8 @@
   function poll() {
     clearTimeout(S.timer)
     if (!isOpen()) return
-    S.timer = setTimeout(function () { (S.intro ? Promise.resolve() : refresh()).then(poll) }, S.vs && S.vs.install && S.vs.install.running ? 3000 : 6000)
+    var busy = S.vs && ((S.vs.install && S.vs.install.running) || (S.vs.executorInstall && S.vs.executorInstall.running))
+    S.timer = setTimeout(function () { (S.intro ? Promise.resolve() : refresh()).then(poll) }, busy ? 3000 : 6000)
   }
 
   function close() {
@@ -171,6 +189,7 @@
     S.busy = true; draw()
     try {
       if (what === 'install') await post('/api/code/vscode/install')
+      if (what === 'executor') await post('/api/code/executor/install')
       if (what === 'enable') await post('/api/code/config', { CODE_BRIDGE_ENABLED: '1' })
     } catch (e) {
       showToast(t(what === 'install' ? 'vsc.fail.did_not_start' : 'vsc.save_failed'), 'error')
@@ -178,6 +197,26 @@
     S.busy = false
     await refresh()
     poll()
+  }
+
+  /* #1041: the same one-click executor install on the bridge window's worker card. */
+  var cardTimer = null
+  async function drawExecutorCard() {
+    var box = document.getElementById('cbExecInstallBox')
+    if (!box) return
+    clearTimeout(cardTimer)
+    var r
+    try { r = await getJson('/api/code/executor/install') } catch (e) { box.hidden = true; return }
+    box.hidden = !r.canInstall
+    if (!r.canInstall) return
+    box.innerHTML = '<p>' + h(t('winst.executor.what')) + '</p>'
+      + (r.install.running ? '' : '<button type="button" class="btn-primary btn-compact" id="cbExecInstallBtn">' + h(t('winst.executor.btn')) + '</button>')
+      + jobNote(r.install, 'executor')
+    document.getElementById('cbExecInstallBtn')?.addEventListener('click', async function () {
+      try { await post('/api/code/executor/install') } catch (e) { showToast(t('winst.fail.did_not_start'), 'error') }
+      drawExecutorCard()
+    })
+    if (r.install.running) cardTimer = setTimeout(drawExecutorCard, 3000)
   }
 
   /** A new install is asked once, after the first-run screens: "do you want the VS Code programmer too?" */
@@ -202,5 +241,16 @@
     })
   }
 
-  window.MarvinVsCode = { open: open, offer: offer, _steps: steps }
+  var bridge = typeof document !== 'undefined' ? document.getElementById('cbOverlay') : null
+  if (bridge && typeof MutationObserver !== 'undefined') {
+    var wasOpen = false
+    new MutationObserver(function () {
+      var now = bridge.classList.contains('active')
+      if (now && !wasOpen) drawExecutorCard()
+      if (!now) clearTimeout(cardTimer)
+      wasOpen = now
+    }).observe(bridge, { attributes: true, attributeFilter: ['class'] })
+  }
+
+  window.MarvinVsCode = { open: open, offer: offer, jobNote: jobNote, _steps: steps }
 })()

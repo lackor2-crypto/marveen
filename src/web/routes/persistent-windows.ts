@@ -12,6 +12,7 @@
 import { json, readBody } from '../http-helpers.js'
 import { logger } from '../../logger.js'
 import { readPwStatus, runPwAction, isPwRunning } from '../../persistent-windows.js'
+import { persistentWindowsJob, PERSISTENT_WINDOWS_SCRIPT, PERSISTENT_WINDOWS_URL } from '../../windows-programs-install.js'
 import {
   pushWindowLayout,
   restoreWindowLayout,
@@ -48,11 +49,21 @@ export async function tryHandlePersistentWindows(ctx: RouteContext): Promise<boo
       // at all (see isPwRunning), so the panel shows it rather than leaving Boss
       // to guess why a green tick changed nothing.
       const [sync, running] = await Promise.all([windowLayoutSyncInfo(), isPwRunning()])
-      json(res, { ...status, running, sync })
+      json(res, { ...status, running, sync, install: persistentWindowsJob.state(), downloadUrl: PERSISTENT_WINDOWS_URL })
     } catch (err) {
       logger.error({ err }, 'PersistentWindows status failed')
       json(res, { error: 'Status failed' }, 500)
     }
+    return true
+  }
+
+  // #1041: the missing program is installed from the panel (winget), by the owner's own click.
+  if (path === '/api/persistent-windows/install' && method === 'POST') {
+    await readBody(req)
+    const status = readPwStatus()
+    if (!status.supported) { json(res, { error: 'needs Windows', errorKey: 'winst.err.not_supported' }, 409); return true }
+    if (!status.installed) persistentWindowsJob.start(PERSISTENT_WINDOWS_SCRIPT)
+    json(res, { install: persistentWindowsJob.state(), installed: status.installed })
     return true
   }
 

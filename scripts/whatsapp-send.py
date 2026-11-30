@@ -41,6 +41,7 @@ Host-specific values come from the environment, never hardcoded:
 """
 import argparse
 import base64
+import json
 import os
 import shutil
 import subprocess
@@ -90,8 +91,23 @@ def package_family() -> str:
             or _dotenv_value("WHATSAPP_PACKAGE_FAMILY") or DEFAULT_PACKAGE_FAMILY)
 
 
+def _dashboard_setting(key: str):
+    """The value saved on the dashboard (store/config-overrides.json), or None when never saved."""
+    try:
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "store", "config-overrides.json")
+        with open(path, encoding="utf-8") as f:
+            value = json.load(f).get(key)
+        return None if value is None else str(value)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def fallback_email() -> str:
-    return os.environ.get("WHATSAPP_FALLBACK_EMAIL") or _dotenv_value("WHATSAPP_FALLBACK_EMAIL")
+    if os.environ.get("WHATSAPP_FALLBACK_EMAIL"):
+        return os.environ["WHATSAPP_FALLBACK_EMAIL"]
+    # #1041: the address typed on the dashboard's Settings page comes before .env.
+    saved = _dashboard_setting("WHATSAPP_FALLBACK_EMAIL")
+    return saved if saved is not None else _dotenv_value("WHATSAPP_FALLBACK_EMAIL")
 
 
 def find_powershell() -> str | None:
