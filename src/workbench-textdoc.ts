@@ -16,7 +16,7 @@ import { APP_LANG } from './config.js'
 import { resolveLifePath } from './life-explorer.js'
 import { getProject } from './projects.js'
 import {
-  BLANK_LINE, PLACEHOLDER_SECTION_TITLES, SECTION_TITLE_MAX, addSection, documentOutline, hasDocModel, listSections, replacePage,
+  BLANK_LINE, PLACEHOLDER_SECTION_TITLES, addSection, documentOutline, hasDocModel, listSections, replacePage,
   type PageSectionIn,
 } from './workbench-docmodel.js'
 import { sectionHash, translateSection, variantOf, listVariants, ensureDocLangTables } from './workbench-doclang.js'
@@ -71,7 +71,7 @@ export function parseTextToPage(rawText: string, title: string): PageSectionIn[]
     const h = HEADING_RE.exec(line)
     if (h) {
       flush()
-      const heading = (h[2] || '').trim().slice(0, SECTION_TITLE_MAX)
+      const heading = (h[2] || '').trim()
       // The first level-1 heading that repeats the item's title is the title line, not a chapter.
       if (!sections.length && !cur && h[1].length === 1 && heading.toLowerCase() === String(title || '').trim().toLowerCase()) continue
       cur = { title: heading || placeholderTitle(), blocks: [] }

@@ -119,7 +119,6 @@ export function tableBlockParts(text: string): { text: string; width: number | n
 export const SOURCE_KINDS = ['document', 'owner', 'official', 'inference'] as const
 export type SourceKind = typeof SOURCE_KINDS[number]
 
-export const SECTION_TITLE_MAX = 200
 
 /**
  * #565 (Boss TG 8971: "ures sorokat nem tur meg a lapon"): an EMPTY LINE the owner put on the page with Enter is a
@@ -341,7 +340,7 @@ const PARKED = 1_000_000_000
 export function addSection(itemId: string, rawTitle: unknown, opts: { position?: number; status?: unknown; placed?: boolean } = {}): ModelResult<{ section: SectionRow }> {
   ensureDocModelTables()
   const title = String(rawTitle ?? '').trim()
-  if (!title || title.length > SECTION_TITLE_MAX) return { ok: false, code: 'bad_input', detail: `the title must be 1 to ${SECTION_TITLE_MAX} characters` }
+  if (!title) return { ok: false, code: 'bad_input', detail: 'the title cannot be empty' }
   const status = SECTION_STATUSES.includes(opts.status as SectionStatus) ? opts.status as SectionStatus : 'todo'
   const db = getDb()
   const count = (db.prepare('SELECT COUNT(*) AS n FROM wb_doc_sections WHERE work_item_id = ?').get(itemId) as { n: number }).n
@@ -372,7 +371,7 @@ export function updateSection(itemId: string, id: string, patch: { title?: unkno
   let title = s.title
   if (patch.title !== undefined && patch.title !== null) {
     title = String(patch.title).trim()
-    if (!title || title.length > SECTION_TITLE_MAX) return { ok: false, code: 'bad_input', detail: `the title must be 1 to ${SECTION_TITLE_MAX} characters` }
+    if (!title) return { ok: false, code: 'bad_input', detail: 'the title cannot be empty' }
   }
   let status = s.status
   if (patch.status !== undefined && patch.status !== null) {

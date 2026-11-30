@@ -26,7 +26,6 @@ export type AnnexScheme = typeof ANNEX_SCHEMES[number]
 export const ANNEX_MODES = ['separate', 'combined'] as const
 export type AnnexMode = typeof ANNEX_MODES[number]
 
-export const ANNEXES_MAX = 200
 export const ANNEX_TITLE_MAX = 300
 
 export interface DocSettings { annex_scheme: AnnexScheme; annex_prefix: string; annex_mode: AnnexMode }
@@ -148,7 +147,7 @@ export function annexRefs(raw: string, s: Pick<DocSettings, 'annex_scheme' | 'an
     const a = hits[i] as typeof hits[number]
     const b = hits[i + 1] as typeof hits[number]
     const between = text.slice(a.end, b.at)
-    if (/^\s*(?:[-–—]|bis|to|through)\s*$/i.test(between) && b.n > a.n && b.n - a.n <= ANNEXES_MAX) {
+    if (/^\s*(?:[-–—]|bis|to|through)\s*$/i.test(between) && b.n > a.n) {
       for (let n = a.n + 1; n < b.n; n++) out.add(n)
     }
   }
@@ -157,7 +156,8 @@ export function annexRefs(raw: string, s: Pick<DocSettings, 'annex_scheme' | 'an
     const range = new RegExp(`${refPattern(s)}\\s*[-–—]\\s*(\\d{1,3})${NA}`, 'gu')
     for (const m of text.matchAll(range)) {
       const a = Number(m[1]); const b = Number(m[2])
-      if (b > a && b - a <= ANNEXES_MAX) for (let n = a; n <= b; n++) out.add(n)
+      // The pattern itself reads three digits at most, so a range is a short loop.
+      if (b > a) for (let n = a; n <= b; n++) out.add(n)
     }
   }
   return [...out].sort((x, y) => x - y)
@@ -219,7 +219,7 @@ export function docSettings(itemId: string): DocSettings {
   }
 }
 
-export type AnnexError = 'not_found' | 'bad_input' | 'too_many' | 'duplicate' | 'file_missing' | 'not_in_life'
+export type AnnexError = 'not_found' | 'bad_input' | 'duplicate' | 'file_missing' | 'not_in_life'
 export type AnnexResult<T> = ({ ok: true } & T) | { ok: false; code: AnnexError; detail: string }
 
 /** Sema, betujel vagy modvaltas. Ha a cimke alakja valtozik, a szovegbeli hivatkozasok is atiroddnak. */
@@ -357,7 +357,6 @@ export function addAnnex(itemId: string, input: { path?: unknown; title?: unknow
   const title = String(input.title ?? '').trim() || f.name.replace(/\.[^.]+$/, '')
   if (title.length > ANNEX_TITLE_MAX) return { ok: false, code: 'bad_input', detail: `the title is at most ${ANNEX_TITLE_MAX} characters` }
   const rows = listAnnexRows(itemId)
-  if (rows.length >= ANNEXES_MAX) return { ok: false, code: 'too_many', detail: `a document has at most ${ANNEXES_MAX} annexes` }
   if (rows.some((r) => r.path === path)) return { ok: false, code: 'duplicate', detail: 'this file is already an annex of this document' }
   const id = randomUUID().slice(0, 12)
   getDb().prepare('INSERT INTO wb_doc_annexes (id, work_item_id, position, path, title, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -421,7 +420,6 @@ export function linkAnnex(itemId: string, input: { docId: string; lifeRel: strin
   const title = String(input.title ?? '').trim() || f.name.replace(/\.[^.]+$/, '')
   if (title.length > ANNEX_TITLE_MAX) return { ok: false, code: 'bad_input', detail: `the title is at most ${ANNEX_TITLE_MAX} characters` }
   const rows = listAnnexRows(itemId)
-  if (rows.length >= ANNEXES_MAX) return { ok: false, code: 'too_many', detail: `a document has at most ${ANNEXES_MAX} annexes` }
   if (rows.some((r) => r.path === path)) return { ok: false, code: 'duplicate', detail: 'this file is already an annex of this document' }
   const id = randomUUID().slice(0, 12)
   getDb().prepare('INSERT INTO wb_doc_annexes (id, work_item_id, position, path, title, created_at, created_by, life_rel) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
