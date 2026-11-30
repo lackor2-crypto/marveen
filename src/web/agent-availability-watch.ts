@@ -127,7 +127,7 @@ export function applyPaneEvidence(a: AgentAvailability, pane: string | null): Ag
   if (!a.available || !pane) return a
   const live = pane.split('\n').filter((l) => l.trim()).slice(-PANE_LIVE_LINES).join('\n')
   if (detectReauthNeeded(live).needsReauth) return { ...a, available: false, reason: 'signed_out', since: a.measuredAt, resetsAt: null }
-  if (paneShowsLimitBlock(live)) return { ...a, available: false, reason: 'quota', since: a.measuredAt, resetsAt: null }
+  if (paneShowsLimitBlock(live)) return { ...a, available: false, reason: 'quota', since: a.measuredAt, resetsAt: null, fromScreen: true }
   return a
 }
 

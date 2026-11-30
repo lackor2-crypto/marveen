@@ -16,6 +16,7 @@
 // yet -> not blocked -> fail-open).
 
 import { readRateLimitSnapshot } from './rate-limit-status-io.js'
+import { isAgentHeldByLimitScreen } from './screen-limit-hold.js'
 import type { RateLimitSnapshot } from '../rate-limit-status.js'
 
 // A usage window at or above this percent is the account's ceiling, where
@@ -53,11 +54,11 @@ export function snapshotSaysBlocked(
   return windowBlocks(snap.fiveHour) || windowBlocks(snap.sevenDay)
 }
 
-/** Live: is the named agent at its usage wall right now? Any read failure
+/** Live: is the named agent at its usage wall right now, by its numbers or by its screen? Any read failure
  *  returns false (fail-open: never skip a candidate on an unreadable snapshot). */
 export function isAgentQuotaBlocked(agentName: string, now: number = Date.now()): boolean {
   try {
-    return snapshotSaysBlocked(readRateLimitSnapshot(agentName), now)
+    return snapshotSaysBlocked(readRateLimitSnapshot(agentName), now) || isAgentHeldByLimitScreen(agentName, now)
   } catch {
     return false
   }
