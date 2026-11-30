@@ -26,6 +26,8 @@ export interface AgentAvailability {
   resetsAt: number | null
   /** Epoch ms of this measurement. */
   measuredAt: number
+  /** #1034: "quota" read off the session's own screen, not computed from the numbers. */
+  fromScreen?: boolean
 }
 
 export interface AvailabilityWindow {
