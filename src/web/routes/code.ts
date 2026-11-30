@@ -28,6 +28,7 @@ import {
   CODE_BOT_TOKEN, CODE_BOT_ALLOWED_CHAT_IDS, CODE_BRIDGE_EXCLUDE,
 } from '../../config.js'
 import { codeBridgeEnabled } from '../code-bridge-switch.js'
+import { probeThisMachine, canInstallHere, installState, startVsCodeInstall, VSCODE_DOWNLOAD_URL, CLAUDE_EXTENSION_URL } from '../../vscode-setup.js'
 import {
   listCodeSessions, getCodeSession, upsertCodeSession, deleteCodeSession,
   setCodeProjectPaused, dismissCodeWorkspace, undismissCodeWorkspace, isDismissedWorkspace,
@@ -55,7 +56,7 @@ import {
 import { readCodeConversation, statCodeConversation, locateLocalTranscript } from '../code-conversation.js'
 import { displayName } from '../code-folder-browse.js'
 import { readFileSync, existsSync, mkdirSync, unlinkSync, writeFileSync, copyFileSync, readdirSync, statSync, rmSync } from 'node:fs'
-import { join, extname } from 'node:path'
+import { join, extname, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { getEffectiveSettingValue, setOverride } from '../../settings-store.js'
 import { notifyCodeTaskFinished, notifyCodeTaskPartial, notifyCodeTaskDeferred } from '../code-bridge-notify.js'
@@ -132,6 +133,7 @@ export function detectHostKind(): 'wsl' | 'windows' | 'unix' {
 // sajat holmija ide kerul. Friss telepitesen ez a mappa NINCS meg: minden
 // olvaso ag ugy van megirva, hogy a hianya = "meg nincs beallitva", nem hiba.
 const CODE_BRIDGE_DIR = join(PROJECT_ROOT, 'store', 'code-bridge')
+const VSCODE_OFFER_FILE = join(PROJECT_ROOT, 'store', 'vscode-offer.json')
 const AVATAR_EXTS = ['.png', '.jpg', '.jpeg', '.webp']
 
 function avatarCandidates(): string[] {
@@ -322,6 +324,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
   // ki, mintha az ugynok identitasa is elveszett volna.
   const alwaysOn = path === '/api/code/health' || path === '/api/code/config'
     || path === '/api/code/worker-script' || path === '/api/code/avatar'
+    // #1040: setting up the external programmer starts BEFORE the bridge is on.
+    || path === '/api/code/vscode' || path === '/api/code/vscode/install' || path === '/api/code/vscode/offer'
     // #923: the project cards stay on the Team page when the whole bridge is switched off (they show as stopped),
     // so the read-only project list answers too. Moving a task stays behind the gate.
     || (path === '/api/code/projects' && method === 'GET')
@@ -335,6 +339,37 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
   }
 
   // ---- projects / session map -------------------------------------------
+
+  // ---- #1040: is VS Code here, and installing it from the page -----------
+  if (path === '/api/code/vscode' && method === 'GET') {
+    const probe = await probeThisMachine()
+    json(res, {
+      ...probe,
+      canInstall: canInstallHere(probe.host),
+      install: installState(),
+      downloadUrl: VSCODE_DOWNLOAD_URL,
+      extensionUrl: CLAUDE_EXTENSION_URL,
+      // The one-time question on a new install: never answered, and no programmer yet.
+      offer: !existsSync(VSCODE_OFFER_FILE) && listCodeSessions().length === 0,
+    })
+    return true
+  }
+  if (path === '/api/code/vscode/offer' && method === 'POST') {
+    const body = await parseJsonBody<{ answer?: string }>(ctx)
+    const answer = body?.answer === 'yes' ? 'yes' : 'later'
+    mkdirSync(dirname(VSCODE_OFFER_FILE), { recursive: true })
+    atomicWriteFileSync(VSCODE_OFFER_FILE, JSON.stringify({ answer, at: new Date().toISOString() }))
+    json(res, { saved: answer })
+    return true
+  }
+  // Only the owner's own click on the page starts an installation.
+  if (path === '/api/code/vscode/install' && method === 'POST') {
+    const probe = await probeThisMachine()
+    const started = startVsCodeInstall(probe.host)
+    if (!started.ok) { json(res, { error: 'cannot install from here on this system', errorKey: 'vsc.err.not_supported' }, 409); return true }
+    json(res, { ...started, install: installState() })
+    return true
+  }
 
   // ---- health / config / installer --------------------------------------
   //

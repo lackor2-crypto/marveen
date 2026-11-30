@@ -27,6 +27,8 @@ import { wizardValues, vaultConfigured } from '../setup-wizard-values.js'
 import { getSecret, setSecret, vaultFileState } from '../vault.js'
 import { checkBuffer, checkCloudinary, checkOpenRouter, normalizeCloudinaryInput, normalizePlainKey, type CheckResult } from '../../video-requirements.js'
 import { isVoiceInstalled } from './voice.js'
+import { codeBridgeEnabled } from '../code-bridge-switch.js'
+import { listCodeSessions } from '../code-bridge-store.js'
 import { claudeAuthPresent, channelConfigured, paired } from './onboarding.js'
 import { connectedGoogleAccountCount } from '../google-auth-runner.js'
 import { existsSync } from 'node:fs'
@@ -72,6 +74,8 @@ function externalState(): Record<string, boolean> {
     'wsl-memory': measureWslMemory().state === 'ok',
     // The voice toolkit (speech recognition + local voice) that automatic subtitles and voiceover use.
     'voice-toolkit': isVoiceInstalled(),
+    // #1040: set up = the bridge is on and at least one programmer exists (VS Code alone does nothing in Marveen).
+    'vscode-programmer': codeBridgeEnabled() && listCodeSessions().length > 0,
   }
 }
 

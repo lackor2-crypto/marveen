@@ -52,6 +52,7 @@ export function appShellVersion(webDir: string): string {
     assetVersion(webDir, 'workbench.js'),
     assetVersion(webDir, 'workbench.css'),
     assetVersion(webDir, 'backup.js'),
+    assetVersion(webDir, 'vscode-setup.js'),
   ].join('-')
 }
 
@@ -96,7 +97,7 @@ function serveIndexHtml(ctx: RouteContext, webDir: string): void {
     // ETag (same scheme as serveFile) so a cache never hands a gzipped body to
     // a client that did not ask for one.
     const wantGzip = acceptsGzip(req)
-    const baseTag = `${s.mtimeMs}-${s.size}-${assetVersion(webDir, 'app.js')}-${assetVersion(webDir, 'style.css')}-${assetVersion(webDir, 'lang/hu.js')}-${assetVersion(webDir, 'lang/en.js')}-${assetVersion(webDir, 'custom.css')}-${assetVersion(webDir, 'custom.js')}-${assetVersion(webDir, 'workbench.js')}-${assetVersion(webDir, 'workbench.css')}-${assetVersion(webDir, 'backup.js')}`
+    const baseTag = `${s.mtimeMs}-${s.size}-${assetVersion(webDir, 'app.js')}-${assetVersion(webDir, 'style.css')}-${assetVersion(webDir, 'lang/hu.js')}-${assetVersion(webDir, 'lang/en.js')}-${assetVersion(webDir, 'custom.css')}-${assetVersion(webDir, 'custom.js')}-${assetVersion(webDir, 'workbench.js')}-${assetVersion(webDir, 'workbench.css')}-${assetVersion(webDir, 'backup.js')}-${assetVersion(webDir, 'vscode-setup.js')}`
     const etag = wantGzip ? `"${baseTag}-gz"` : `"${baseTag}"`
     if (etagMatches(req.headers['if-none-match'], etag)) {
       res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' })
@@ -135,6 +136,10 @@ function serveIndexHtml(ctx: RouteContext, webDir: string): void {
       .replace(
         /(<script\s+src=")\/backup\.js(")/,
         `$1/backup.js?v=${assetVersion(webDir, 'backup.js')}$2`,
+      )
+      .replace(
+        /(<script\s+src=")\/vscode-setup\.js(")/,
+        `$1/vscode-setup.js?v=${assetVersion(webDir, 'vscode-setup.js')}$2`,
       )
       .replace(
         /(<link\s+rel="stylesheet"\s+href=")\/workbench\.css(")/,
@@ -215,6 +220,7 @@ export async function tryHandleStatic(ctx: RouteContext, webDir: string): Promis
   // az onellenorzes "mentes kulcsa" sora is egy ures oldalra vitt (Boss, TG
   // 6550, 2026-09-26).
   if (path === '/backup.js') { serveFile(req, res, join(webDir, 'backup.js'), { cacheSeconds: 86400 }); return true }
+  if (path === '/vscode-setup.js') { serveFile(req, res, join(webDir, 'vscode-setup.js'), { cacheSeconds: 86400 }); return true }
   // Felülíró réteg (kártya #67): gitignore-olt, opcionális fájlok. Csak akkor
   // kerülnek 200-at adva kiszolgálásra, ha ténylegesen léteznek -- fresh
   // installon (nincs custom.css/js) ez a két ág 404-et ad, de az index.html
