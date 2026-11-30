@@ -17908,6 +17908,10 @@
     var secs = []
     var els = []
     var cur = null
+    // #1036: one index of the stored blocks per save -- looking each paragraph up by walking all of them made a save grow
+    // with the square of the document's size.
+    var stored = new Map()
+    dpSections().forEach(function (s) { (s.blocks || []).forEach(function (x) { stored.set(x.id, x) }) })
     var begin = function (id, title, el) {
       var tf = el ? dpFmtOf(el) : null
       cur = { id: id || '', title: title || t('workbench.sh.seed.section'), align: el ? (el.getAttribute('data-wb-align') || '') : '', rich: tf && tf.rich && tf.plain === title ? tf.rich : '', blocks: [] }
@@ -17936,7 +17940,7 @@
           var ient = { id: iid }
           // #992: a table whose cells were typed in sends its new lines (its size and place stay as stored).
           var typed = n.getAttribute('data-wb-tbl-text')
-          var itb = typed === null ? null : findBlock(iid)
+          var itb = typed === null ? null : stored.get(iid)
           if (itb) {
             var itp = dpTableParts(itb.text)
             if (typed !== itp.text) ient.text = dpTableText(typed.trim() ? typed : DP_BLANK, itp.width, itp.align, itp.x, itp.y, itp.over)
@@ -17946,7 +17950,7 @@
         continue
       }
       var bid = n.getAttribute('data-wb-block') || ''
-      var b = bid ? findBlock(bid) : null
+      var b = bid ? stored.get(bid) || null : null
       var text = dpText(n)
       var entry = {}
       if (n.getAttribute('data-wb-split') === '1' && text && !(b && b.kind === 'table')) {
