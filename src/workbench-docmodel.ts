@@ -119,8 +119,6 @@ export function tableBlockParts(text: string): { text: string; width: number | n
 export const SOURCE_KINDS = ['document', 'owner', 'official', 'inference'] as const
 export type SourceKind = typeof SOURCE_KINDS[number]
 
-/** Egy blokk szovegenek felso hatara (egy bekezdes, nem egy konyv). */
-export const BLOCK_TEXT_MAX = 20_000
 export const SECTION_TITLE_MAX = 200
 
 /**
@@ -146,8 +144,9 @@ export const PLACEHOLDER_SECTION_TITLES: readonly string[] = ['Új fejezet', 'Ne
 export function isPlaceholderSectionTitle(title: unknown): boolean {
   return PLACEHOLDER_SECTION_TITLES.includes(String(title ?? ''))
 }
-export const SECTIONS_MAX = 200
-export const BLOCKS_MAX = 2000
+// #1030 (Boss 2026-11-29: "whatever size it is, it must be handled"): a document has NO size limit -- not in blocks,
+// not in sections, not in the length of a paragraph. What keeps a huge document usable is that every writer here does
+// work proportional to the size, never to its square (a page save used to renumber all blocks once per block).
 
 /**
  * A hiany-jelolesek (K-1.10). Az agent es a tulajdonos is ezt irja a
@@ -306,10 +305,22 @@ export function listSections(itemId: string): SectionRow[] {
   return getDb().prepare('SELECT * FROM wb_doc_sections WHERE work_item_id = ? ORDER BY position, created_at').all(itemId) as SectionRow[]
 }
 
+/** The last block list read. One page response asks for it a dozen times (check, finals, annexes, mail draft), and in a
+ *  book-sized document each read costs tens of milliseconds of the main thread. */
+let lastBlocks: { db: object; item: string; stamp: string; rows: BlockRow[] } | null = null
+
 export function listBlocks(itemId: string): BlockRow[] {
   ensureDocModelTables()
-  return getDb().prepare(`SELECT b.* FROM wb_doc_blocks b JOIN wb_doc_sections s ON s.id = b.section_id
+  const db = getDb()
+  const read = () => db.prepare(`SELECT b.* FROM wb_doc_blocks b JOIN wb_doc_sections s ON s.id = b.section_id
     WHERE b.work_item_id = ? ORDER BY s.position, s.created_at, b.position, b.created_at`).all(itemId) as BlockRow[]
+  // Never inside a transaction: a rollback does not take the change counter back, so a list read there could survive it.
+  if (db.inTransaction) return read()
+  // total_changes: writes of this connection; data_version: commits of any other one.
+  const stamp = `${(db.prepare('SELECT total_changes() AS n').get() as { n: number }).n}.${String(db.pragma('data_version', { simple: true }))}`
+  if (!lastBlocks || lastBlocks.db !== db || lastBlocks.item !== itemId || lastBlocks.stamp !== stamp) lastBlocks = { db, item: itemId, stamp, rows: read() }
+  // copies: a caller may change what it gets
+  return lastBlocks.rows.map((r) => ({ ...r }))
 }
 
 export function hasDocModel(itemId: string): boolean {
@@ -318,25 +329,30 @@ export function hasDocModel(itemId: string): boolean {
 }
 
 function reorder(table: 'wb_doc_sections' | 'wb_doc_blocks', where: string, arg: string): void {
-  const rows = getDb().prepare(`SELECT id FROM ${table} WHERE ${where} = ? ORDER BY position, created_at`).all(arg) as { id: string }[]
+  const rows = getDb().prepare(`SELECT id, position FROM ${table} WHERE ${where} = ? ORDER BY position, created_at`).all(arg) as { id: string; position: number }[]
   const upd = getDb().prepare(`UPDATE ${table} SET position = ? WHERE id = ?`)
-  rows.forEach((r, i) => upd.run(i, r.id))
+  rows.forEach((r, i) => { if (r.position !== i) upd.run(i, r.id) })
 }
 
-export function addSection(itemId: string, rawTitle: unknown, opts: { position?: number; status?: unknown } = {}): ModelResult<{ section: SectionRow }> {
+/** A page save puts every row it lists straight to its final place; the rows it does not list are pushed behind them
+ *  first (keeping their own order), and one reorder() per list closes the gaps afterwards. */
+const PARKED = 1_000_000_000
+
+export function addSection(itemId: string, rawTitle: unknown, opts: { position?: number; status?: unknown; placed?: boolean } = {}): ModelResult<{ section: SectionRow }> {
   ensureDocModelTables()
   const title = String(rawTitle ?? '').trim()
   if (!title || title.length > SECTION_TITLE_MAX) return { ok: false, code: 'bad_input', detail: `the title must be 1 to ${SECTION_TITLE_MAX} characters` }
-  const existing = listSections(itemId)
-  if (existing.length >= SECTIONS_MAX) return { ok: false, code: 'too_many', detail: `a document has at most ${SECTIONS_MAX} sections` }
   const status = SECTION_STATUSES.includes(opts.status as SectionStatus) ? opts.status as SectionStatus : 'todo'
-  const pos = opts.position !== undefined && Number.isFinite(opts.position) ? Math.max(0, Math.min(existing.length, Math.floor(opts.position))) : existing.length
   const db = getDb()
-  db.prepare('UPDATE wb_doc_sections SET position = position + 1 WHERE work_item_id = ? AND position >= ?').run(itemId, pos)
+  const count = (db.prepare('SELECT COUNT(*) AS n FROM wb_doc_sections WHERE work_item_id = ?').get(itemId) as { n: number }).n
+  // `placed`: the caller (a page save) gives the final position itself and renumbers once at the end.
+  const pos = opts.placed ? Number(opts.position)
+    : opts.position !== undefined && Number.isFinite(opts.position) ? Math.max(0, Math.min(count, Math.floor(opts.position))) : count
+  if (!opts.placed) db.prepare('UPDATE wb_doc_sections SET position = position + 1 WHERE work_item_id = ? AND position >= ?').run(itemId, pos)
   const id = newId()
   db.prepare('INSERT INTO wb_doc_sections (id, work_item_id, position, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(id, itemId, pos, title, status, now(), now())
-  reorder('wb_doc_sections', 'work_item_id', itemId)
+  if (!opts.placed) reorder('wb_doc_sections', 'work_item_id', itemId)
   return { ok: true, section: getDb().prepare('SELECT * FROM wb_doc_sections WHERE id = ?').get(id) as SectionRow }
 }
 
@@ -404,7 +420,7 @@ function dropBlockRows(blockId: string): void {
   db.prepare('DELETE FROM wb_doc_blocks WHERE id = ?').run(blockId)
 }
 
-export function addBlock(itemId: string, sectionId: string, input: { kind?: unknown; text?: unknown; rich?: unknown; align?: unknown; pfmt?: unknown; position?: unknown; author: 'agent' | 'owner' }): ModelResult<{ block: BlockRow }> {
+export function addBlock(itemId: string, sectionId: string, input: { kind?: unknown; text?: unknown; rich?: unknown; align?: unknown; pfmt?: unknown; position?: unknown; author: 'agent' | 'owner'; placed?: boolean }): ModelResult<{ block: BlockRow }> {
   ensureDocModelTables()
   const s = getSection(itemId, String(sectionId || ''))
   if (!s) return { ok: false, code: 'not_found', detail: 'no section with this id in this work item' }
@@ -416,25 +432,57 @@ export function addBlock(itemId: string, sectionId: string, input: { kind?: unkn
   let text = blockText(rich ? richToPlain(rich) : input.text)
   // Recipient window (Boss TG 4597): an agent's recipient paragraph always carries its blank lines above (plain newlines are trimmed away).
   if (kind === 'paragraph' && input.author === 'agent') text = enforceRecipientWindow(text)
-  if (!text || text.length > BLOCK_TEXT_MAX) return { ok: false, code: 'bad_input', detail: `the text must be 1 to ${BLOCK_TEXT_MAX} characters` }
+  if (!text) return { ok: false, code: 'bad_input', detail: 'the text must not be empty' }
   if (kind === 'image' && !imageBlockPathOk(text)) return { ok: false, code: 'bad_input', detail: `an image block's text is the picture's path under the Marveen folder (${[...DOC_IMAGE_EXT].join(', ')})` }
   if (rich && !richMatches(rich, text)) rich = ''
   if (input.align !== undefined && input.align !== null && input.align !== '' && !isBlockAlign(input.align)) return { ok: false, code: 'bad_input', detail: 'align must be one of l, c, r, j' }
   const align = isBlockAlign(input.align) ? input.align : null
   const pfmt = pfmtToStored(sanitizePfmt(input.pfmt))
   const db = getDb()
-  const count = (db.prepare('SELECT COUNT(*) AS n FROM wb_doc_blocks WHERE work_item_id = ?').get(itemId) as { n: number }).n
-  if (count >= BLOCKS_MAX) return { ok: false, code: 'too_many', detail: `a document has at most ${BLOCKS_MAX} blocks` }
-  const inSection = (db.prepare('SELECT COUNT(*) AS n FROM wb_doc_blocks WHERE section_id = ?').get(s.id) as { n: number }).n
-  const want = Number(input.position)
-  const pos = input.position !== undefined && input.position !== null && Number.isFinite(want) ? Math.max(0, Math.min(inSection, Math.floor(want))) : inSection
-  db.prepare('UPDATE wb_doc_blocks SET position = position + 1 WHERE section_id = ? AND position >= ?').run(s.id, pos)
+  // `placed`: the caller (a page save, a bulk insert) gives the final position itself and renumbers once at the end.
+  let pos = Number(input.position)
+  let inSection = 0
+  if (!input.placed) {
+    inSection = (db.prepare('SELECT COUNT(*) AS n FROM wb_doc_blocks WHERE section_id = ?').get(s.id) as { n: number }).n
+    const want = pos
+    pos = input.position !== undefined && input.position !== null && Number.isFinite(want) ? Math.max(0, Math.min(inSection, Math.floor(want))) : inSection
+    db.prepare('UPDATE wb_doc_blocks SET position = position + 1 WHERE section_id = ? AND position >= ?').run(s.id, pos)
+  }
   const id = newId()
   db.prepare(`INSERT INTO wb_doc_blocks (id, work_item_id, section_id, position, kind, text, rich, align, pfmt, author, owner_edited_at, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, itemId, s.id, pos, kind, text, rich || null, align, pfmt, input.author, input.author === 'owner' ? now() : null, now(), now())
-  reorder('wb_doc_blocks', 'section_id', s.id)
+  // Renumber only when the numbers really have a gap: appending to a long document must not walk all of it twice.
+  if (!input.placed && (db.prepare('SELECT MAX(position) AS m FROM wb_doc_blocks WHERE section_id = ?').get(s.id) as { m: number }).m !== inSection) {
+    reorder('wb_doc_blocks', 'section_id', s.id)
+  }
   return { ok: true, block: getBlock(itemId, id) as BlockRow }
+}
+
+/**
+ * Many blocks at once (a whole file built into the page), one after the other from `position` (default: the end of the
+ * section). One transaction, one shift and one renumbering, however long the file is. Stops at the first bad block;
+ * the ones before it stay.
+ */
+export function addBlocks(itemId: string, sectionId: string, inputs: { kind?: unknown; text?: unknown }[], opts: { position?: number; author: 'agent' | 'owner' }): { added: number; failed: { ok: false; code: ModelError; detail: string } | null } {
+  ensureDocModelTables()
+  const s = getSection(itemId, String(sectionId || ''))
+  if (!s) return { added: 0, failed: { ok: false, code: 'not_found', detail: 'no section with this id in this work item' } }
+  const db = getDb()
+  let added = 0
+  let failed: { ok: false; code: ModelError; detail: string } | null = null
+  db.transaction(() => {
+    const count = (db.prepare('SELECT COUNT(*) AS n FROM wb_doc_blocks WHERE section_id = ?').get(s.id) as { n: number }).n
+    const start = opts.position !== undefined && Number.isFinite(opts.position) ? Math.max(0, Math.min(count, Math.floor(opts.position))) : count
+    db.prepare('UPDATE wb_doc_blocks SET position = position + ? WHERE section_id = ? AND position >= ?').run(inputs.length, s.id, start)
+    for (const input of inputs) {
+      const r = addBlock(itemId, s.id, { kind: input.kind, text: input.text, position: start + added, author: opts.author, placed: true })
+      if (!r.ok) { failed = r; break }
+      added++
+    }
+    reorder('wb_doc_blocks', 'section_id', s.id)
+  })()
+  return { added, failed }
 }
 
 /**
@@ -454,11 +502,11 @@ export function updateBlock(itemId: string, id: string, input: { text?: unknown;
   if (richGiven && sanitizeRich(input.rich)) {
     rich = sanitizeRich(input.rich)
     text = blockText(richToPlain(rich))
-    if (!text || text.length > BLOCK_TEXT_MAX) return { ok: false, code: 'bad_input', detail: `the text must be 1 to ${BLOCK_TEXT_MAX} characters` }
+    if (!text) return { ok: false, code: 'bad_input', detail: 'the text must not be empty' }
   } else if (input.text !== undefined && input.text !== null) {
     text = blockText(input.text)
     if (input.author === 'agent' && (b.kind === 'paragraph' || input.kind === 'paragraph')) text = enforceRecipientWindow(text)
-    if (!text || text.length > BLOCK_TEXT_MAX) return { ok: false, code: 'bad_input', detail: `the text must be 1 to ${BLOCK_TEXT_MAX} characters` }
+    if (!text) return { ok: false, code: 'bad_input', detail: 'the text must not be empty' }
     // Plain text without formatting (an agent's edit, a cleared `rich`): no formatting is kept for it.
     if (text !== b.text || richGiven) rich = null
   } else if (richGiven) rich = null
@@ -540,13 +588,9 @@ class PageError extends Error {
 export function replacePage(itemId: string, rawSections: unknown, rawKnown: unknown, author: 'agent' | 'owner'): ModelResult<{ ids: PageIds }> {
   ensureDocModelTables()
   if (!Array.isArray(rawSections)) return { ok: false, code: 'bad_input', detail: 'sections must be a list' }
-  if (rawSections.length > SECTIONS_MAX) return { ok: false, code: 'too_many', detail: `a document has at most ${SECTIONS_MAX} sections` }
-  let blockTotal = 0
   for (const s of rawSections as PageSectionIn[]) {
     if (!s || typeof s !== 'object' || !Array.isArray(s.blocks)) return { ok: false, code: 'bad_input', detail: 'every section needs a blocks list' }
-    blockTotal += s.blocks.length
   }
-  if (blockTotal > BLOCKS_MAX) return { ok: false, code: 'too_many', detail: `a document has at most ${BLOCKS_MAX} blocks` }
   const known = new Set<string>(Array.isArray(rawKnown) ? (rawKnown as unknown[]).filter((x): x is string => typeof x === 'string') : [])
   const db = getDb()
   const ids: PageIds = { sections: [] }
@@ -554,20 +598,26 @@ export function replacePage(itemId: string, rawSections: unknown, rawKnown: unkn
   try {
     db.transaction(() => {
       const have = new Set(listSections(itemId).map((s) => s.id))
-      const blockHome = new Map<string, string>()
-      for (const r of db.prepare('SELECT id, section_id FROM wb_doc_blocks WHERE work_item_id = ?').all(itemId) as { id: string; section_id: string }[]) blockHome.set(r.id, r.section_id)
+      // all stored blocks in one read: asking for them one by one costs a query per paragraph on every save
+      const stored = new Map<string, BlockRow>()
+      for (const r of db.prepare('SELECT * FROM wb_doc_blocks WHERE work_item_id = ?').all(itemId) as BlockRow[]) stored.set(r.id, r)
       const sectionIds: string[] = []
       const usedSections = new Set<string>()
+      db.prepare('UPDATE wb_doc_sections SET position = position + ? WHERE work_item_id = ?').run(PARKED, itemId)
+      db.prepare('UPDATE wb_doc_blocks SET position = position + ? WHERE work_item_id = ?').run(PARKED, itemId)
+      const putSection = db.prepare('UPDATE wb_doc_sections SET position = ?, updated_at = ? WHERE id = ?')
+      const putBlock = db.prepare('UPDATE wb_doc_blocks SET section_id = ?, position = ?, updated_at = ? WHERE id = ?')
       // 1. the sections, in the page's order
       ;(rawSections as PageSectionIn[]).forEach((sIn, i) => {
         const wantId = typeof sIn.id === 'string' && have.has(sIn.id) && !usedSections.has(sIn.id) ? sIn.id : ''
         if (wantId) {
           usedSections.add(wantId)
-          const r = updateSection(itemId, wantId, { title: String(sIn.title ?? '').trim() ? sIn.title : undefined, position: i, align: sIn.align === undefined ? undefined : (sIn.align ?? ''), rich: sIn.rich === undefined ? undefined : (sIn.rich ?? '') })
+          putSection.run(i, now(), wantId)
+          const r = updateSection(itemId, wantId, { title: String(sIn.title ?? '').trim() ? sIn.title : undefined, align: sIn.align === undefined ? undefined : (sIn.align ?? ''), rich: sIn.rich === undefined ? undefined : (sIn.rich ?? '') })
           if (!r.ok) fail(r.code, r.detail)
           sectionIds.push(wantId)
         } else {
-          const r = addSection(itemId, sIn.title, { position: i })
+          const r = addSection(itemId, sIn.title, { position: i, placed: true })
           if (!r.ok) return fail(r.code, r.detail)
           if (isBlockAlign(sIn.align)) getDb().prepare('UPDATE wb_doc_sections SET align = ? WHERE id = ?').run(sIn.align, r.section.id)
           const newRich = typeof sIn.rich === 'string' ? sanitizeRich(sIn.rich) : ''
@@ -582,22 +632,25 @@ export function replacePage(itemId: string, rawSections: unknown, rawKnown: unkn
         const sid = sectionIds[i]
         const outIds: string[] = []
         ;(sIn.blocks as PageBlockIn[]).forEach((bIn, j) => {
-          const bid = bIn && typeof bIn.id === 'string' && blockHome.has(bIn.id) && !listed.has(bIn.id) ? bIn.id : ''
+          const bid = bIn && typeof bIn.id === 'string' && stored.has(bIn.id) && !listed.has(bIn.id) ? bIn.id : ''
           const content: Record<string, unknown> = {}
           for (const k of ['kind', 'text', 'rich', 'align', 'pfmt'] as const) if (bIn && (bIn as Record<string, unknown>)[k] !== undefined) content[k] = (bIn as Record<string, unknown>)[k]
           if (bid) {
             listed.add(bid)
-            const cur = getBlock(itemId, bid) as BlockRow
+            const cur = stored.get(bid) as BlockRow
             const same = (!('text' in content) || String(content.text) === cur.text)
               && (!('rich' in content) || (String(content.rich || '') === (cur.rich || '')))
               && (!('align' in content) || String(content.align || '') === (cur.align || ''))
               && (!('pfmt' in content) || pfmtToStored(sanitizePfmt(content.pfmt)) === pfmtToStored(parsePfmt(cur.pfmt ?? null)))
               && (!('kind' in content) || String(content.kind || cur.kind) === cur.kind)
-            const r = updateBlock(itemId, bid, same ? { section: sid, position: j, author } : { ...content, section: sid, position: j, author })
-            if (!r.ok) return fail(r.code, r.detail)
+            if (!same) {
+              const r = updateBlock(itemId, bid, { ...content, author })
+              if (!r.ok) return fail(r.code, r.detail)
+            }
+            putBlock.run(sid, j, now(), bid)
             outIds.push(bid)
           } else {
-            const r = addBlock(itemId, sid, { ...content, position: j, author })
+            const r = addBlock(itemId, sid, { ...content, position: j, author, placed: true })
             if (!r.ok) return fail(r.code, r.detail)
             listed.add(r.block.id)
             outIds.push(r.block.id)
@@ -615,7 +668,8 @@ export function replacePage(itemId: string, rawSections: unknown, rawKnown: unkn
         if (!left) db.prepare('DELETE FROM wb_doc_sections WHERE id = ?').run(sid)
       }
       reorder('wb_doc_sections', 'work_item_id', itemId)
-      for (const sid of sectionIds) reorder('wb_doc_blocks', 'section_id', sid)
+      // every section, not only the listed ones: a kept block may sit in a section the page does not list
+      for (const sec of listSections(itemId)) reorder('wb_doc_blocks', 'section_id', sec.id)
     })()
   } catch (e) {
     if (e instanceof PageError) return { ok: false, code: e.code, detail: e.detail }
@@ -933,7 +987,7 @@ export function proposeRewrite(itemId: string, blockId: string, input: { text?: 
   if (!b) return { ok: false, code: 'not_found', detail: 'no block with this id in this work item' }
   if (!REWRITABLE_KINDS.includes(b.kind)) return { ok: false, code: 'bad_input', detail: `only ${REWRITABLE_KINDS.join(', ')} blocks can be rewritten this way; edit a ${b.kind} with doc.updateBlock` }
   const text = blockText(input.text)
-  if (!text || text.length > BLOCK_TEXT_MAX) return { ok: false, code: 'bad_input', detail: `the text must be 1 to ${BLOCK_TEXT_MAX} characters` }
+  if (!text) return { ok: false, code: 'bad_input', detail: 'the text must not be empty' }
   if (text === b.text) return { ok: false, code: 'bad_input', detail: 'the proposal is the same as the current text' }
   const style = REWRITE_STYLES.includes(input.style as RewriteStyle) ? input.style as RewriteStyle : 'other'
   getDb().prepare(`INSERT INTO wb_doc_rewrites (block_id, work_item_id, style, text, base_text, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -981,15 +1035,28 @@ export function missingMarks(text: string): string[] {
   return (text.match(MISSING_MARK_RE) || []).map((m) => m.trim())
 }
 
+function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>()
+  for (const r of rows) {
+    const list = out.get(key(r))
+    if (list) list.push(r)
+    else out.set(key(r), [r])
+  }
+  return out
+}
+
 export function documentOutline(itemId: string): { sections: SectionView[] } {
   ensureDocModelTables()
   const claims = listClaims(itemId)
   const blocks = listBlocks(itemId)
   const rewrites = new Map((getDb().prepare('SELECT * FROM wb_doc_rewrites WHERE work_item_id = ?').all(itemId) as RewriteRow[]).map((r) => [r.block_id, r]))
+  // grouped once: filtering the whole list for every section / block grows with the square of the document
+  const bySection = groupBy(blocks, (b) => b.section_id)
+  const byBlock = groupBy(claims, (c) => c.block_id)
   const sections = listSections(itemId).map((s) => {
-    const bs = blocks.filter((b) => b.section_id === s.id).map((b) => {
+    const bs = (bySection.get(s.id) ?? []).map((b) => {
       const rw = rewrites.get(b.id)
-      return { ...b, rich: richMatches(b.rich, b.text) ? b.rich : null, align: isBlockAlign(b.align) ? b.align : null, pfmt: parsePfmt(b.pfmt ?? null) as ParaFmt | null, claims: claims.filter((c) => c.block_id === b.id), missing: missingMarks(b.text), rewrite: rw ? rewriteView(rw, b.text) : null }
+      return { ...b, rich: richMatches(b.rich, b.text) ? b.rich : null, align: isBlockAlign(b.align) ? b.align : null, pfmt: parsePfmt(b.pfmt ?? null) as ParaFmt | null, claims: byBlock.get(b.id) ?? [], missing: missingMarks(b.text), rewrite: rw ? rewriteView(rw, b.text) : null }
     })
     const problems = bs.reduce((n, b) => n + b.missing.length, 0)
     return { ...s, align: isBlockAlign(s.align) ? s.align : null, rich: richMatches(s.rich, s.title) ? s.rich : null, blocks: bs, problems, untitled: isPlaceholderSectionTitle(s.title) }

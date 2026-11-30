@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { initDatabase } from '../db.js'
 import { createProject } from '../projects.js'
-import { createWorkItem, addWorkItemPart, listWorkItemParts, convertWorkItemToDocument, setWorkItemDeleted } from '../workbench.js'
+import { createWorkItem, addWorkItemPart, updateWorkItemPart, listWorkItemParts, convertWorkItemToDocument, setWorkItemDeleted } from '../workbench.js'
 import { listBlocks, listSections } from '../workbench-docmodel.js'
 import { getDb } from '../db.js'
 
@@ -39,6 +39,17 @@ describe('a mixed or note work item can become a document', () => {
     if (!r.ok) throw new Error(r.code)
     expect(listBlocks(item.id).map((x) => x.text)).toEqual(['Elso bekezdes', 'Masodik bekezdes'])
     expect(listWorkItemParts(item.id)).toHaveLength(2)
+  })
+  it('a very long text comes over as one uncut paragraph (#1030)', () => {
+    initDatabase(':memory:')
+    const item = make('note', 'Hosszu szoveg')
+    const long = 'szo '.repeat(10_000).trim()
+    const a = addWorkItemPart({ work_item_id: item.id, kind: 'text', text: long })
+    if (!a.ok) throw new Error('part ' + a.code)
+    // editing a long text part is not capped either
+    expect(updateWorkItemPart(a.part.id, { text: `${long} vege` }).ok).toBe(true)
+    expect(convertWorkItemToDocument(item.id).ok).toBe(true)
+    expect(listBlocks(item.id).map((x) => x.text)).toEqual([`${long} vege`])
   })
   it('refuses what it would hide or what is closed, and changes nothing then', () => {
     initDatabase(':memory:')

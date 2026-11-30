@@ -10,7 +10,7 @@ import { getProject, type ProjectRow } from './projects.js'
 import { debateFolderFor, DEBATE_FOLDER_NAMES, DEBATE_REPORT_SUB_NAMES, DEBATE_FOLDER_OLD_NAMES, FINISHED_FOLDER_NAMES, FINISHED_FOLDER_OLD_NAMES, AGENT_REFS_FOLDER_NAMES, AGENT_REFS_FOLDER_OLD_NAMES, folderWasMade, noteFolderMade, projectFileTarget } from './project-files.js'
 import { logger } from './logger.js'
 import { createWorkItem, getWorkItem, setWorkItemDeleted, type WorkItemRow } from './workbench.js'
-import { replacePage, BLOCK_TEXT_MAX } from './workbench-docmodel.js'
+import { replacePage } from './workbench-docmodel.js'
 import { scheduleOutlineMirror } from './workbench-docmirror.js'
 import { assignWorkItemFolder, ensureWorkItemFolder, findWorkItemsBox, makeWorkFolder, moveWorkItemToFolder } from './workbench-assets.js'
 import { reportTitle, type DebateReport } from './debate-export.js'
@@ -21,8 +21,11 @@ export type ReportDocResult =
   | { ok: true; item: WorkItemRow }
   | { ok: false; code: 'project_not_found' | 'project_archived' | 'create_failed' | 'page_failed'; detail?: string }
 
-/** A paragraph longer than the block limit is cut at a line or sentence end, never in the middle of a word. */
-export function splitLong(text: string, max: number = BLOCK_TEXT_MAX): string[] {
+/** How long one paragraph of a debate report gets before it is broken in two (a reading aid; nothing is left out). */
+const REPORT_PARAGRAPH_CHARS = 20_000
+
+/** A very long answer is broken at a line or sentence end, never in the middle of a word. */
+export function splitLong(text: string, max: number = REPORT_PARAGRAPH_CHARS): string[] {
   const out: string[] = []
   let rest = text.trim()
   while (rest.length > max) {

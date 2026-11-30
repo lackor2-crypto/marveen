@@ -16,7 +16,7 @@ import { APP_LANG } from './config.js'
 import { resolveLifePath } from './life-explorer.js'
 import { getProject } from './projects.js'
 import {
-  BLANK_LINE, BLOCK_TEXT_MAX, PLACEHOLDER_SECTION_TITLES, SECTION_TITLE_MAX, addSection, documentOutline, hasDocModel, listSections, replacePage,
+  BLANK_LINE, PLACEHOLDER_SECTION_TITLES, SECTION_TITLE_MAX, addSection, documentOutline, hasDocModel, listSections, replacePage,
   type PageSectionIn,
 } from './workbench-docmodel.js'
 import { sectionHash, translateSection, variantOf, listVariants, ensureDocLangTables } from './workbench-doclang.js'
@@ -42,20 +42,6 @@ function placeholderTitle(): string {
   return APP_LANG === 'en' ? PLACEHOLDER_SECTION_TITLES[1] : PLACEHOLDER_SECTION_TITLES[0]
 }
 
-/** Splits an over-long paragraph at line ends (then at the limit): the model keeps a block at BLOCK_TEXT_MAX characters. */
-function chunk(text: string): string[] {
-  if (text.length <= BLOCK_TEXT_MAX) return [text]
-  const out: string[] = []
-  let cur = ''
-  for (const line of text.split('\n')) {
-    if (cur && cur.length + line.length + 1 > BLOCK_TEXT_MAX) { out.push(cur); cur = '' }
-    cur = cur ? `${cur}\n${line}` : line
-    while (cur.length > BLOCK_TEXT_MAX) { out.push(cur.slice(0, BLOCK_TEXT_MAX)); cur = cur.slice(BLOCK_TEXT_MAX) }
-  }
-  if (cur) out.push(cur)
-  return out
-}
-
 /**
  * The Markdown / plain text as the page's sections. A heading line (any level) starts a section; paragraphs are blocks, a run
  * of list lines is one list block; the `# title` line the mirror writes first is the item's own title and is not a section.
@@ -76,10 +62,10 @@ export function parseTextToPage(rawText: string, title: string): PageSectionIn[]
     // "1." markers, the page shows them as a numbered list), so both round-trip through the file.
     const ls = text.split('\n')
     if (ls.every((l) => NUMBERED_LINE_RE.test(l))) {
-      for (const c of chunk(text)) cur.blocks.push({ kind: 'list', text: c })
+      cur.blocks.push({ kind: 'list', text })
     } else if (ls.every((l) => BULLET_LINE_RE.test(l))) {
-      for (const c of chunk(ls.map((l) => l.replace(BULLET_LINE_RE, '')).join('\n'))) cur.blocks.push({ kind: 'list', text: c })
-    } else for (const c of chunk(text)) cur.blocks.push({ kind: 'paragraph', text: c })
+      cur.blocks.push({ kind: 'list', text: ls.map((l) => l.replace(BULLET_LINE_RE, '')).join('\n') })
+    } else cur.blocks.push({ kind: 'paragraph', text })
   }
   for (const line of lines) {
     const h = HEADING_RE.exec(line)

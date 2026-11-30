@@ -137,6 +137,8 @@ function withoutDeadRefs(text: string): string {
  * "Anlage K1 bis K3") a kozbulsoket is jelenti.
  */
 export function annexRefs(raw: string, s: Pick<DocSettings, 'annex_scheme' | 'annex_prefix'>): number[] {
+  // Every reference holds this fixed piece: a paragraph without it needs no pattern run (this is asked for every paragraph).
+  if (!String(raw || '').includes(s.annex_scheme === 'exhibit' ? 'Exhibit ' : s.annex_prefix)) return []
   const text = withoutDeadRefs(raw)
   const out = new Set<number>()
   const re = new RegExp(refPattern(s), 'gu')

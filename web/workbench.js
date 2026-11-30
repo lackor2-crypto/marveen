@@ -25244,7 +25244,6 @@
       if (WB.selectedId === id && WB.detail) WB.detail.outline = r.data.outline
       if (mode === 'annex') window.showToast(t('workbench.dp.drop_annexed', { name: baseOf(rel) }))
       else if (r.data.empty_table) window.showToast(t('workbench.dp.drop_empty_table'))
-      else if (r.data.truncated) window.showToast(t('workbench.dp.drop_truncated'))
       render()
     })
   }

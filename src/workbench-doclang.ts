@@ -26,7 +26,7 @@ import { mirrorRecipientWindow, forceSenderLabel } from './workbench-letterhead.
 import { getDb } from './db.js'
 import {
   addBlock, addSection, ensureDocModelTables, isBlankLine, listBlocks, listSections, removeBlock, updateSection,
-  BLOCK_KINDS, BLOCK_TEXT_MAX, SECTION_TITLE_MAX,
+  BLOCK_KINDS, SECTION_TITLE_MAX,
   type BlockKind, type CheckItem, type ModelResult, type SectionRow, type SourceRow,
 } from './workbench-docmodel.js'
 import { SIGNATURE_TERMS } from './workbench-signatures.js'
@@ -508,7 +508,7 @@ export function translateSection(variantId: string, input: { source_section?: un
     const kind = (b.kind === undefined || b.kind === null || b.kind === '') ? 'paragraph' : String(b.kind)
     if (!BLOCK_KINDS.includes(kind as BlockKind)) return { ok: false, code: 'bad_input', detail: `kind must be one of ${BLOCK_KINDS.join(', ')}` }
     const text = blockText(b.text)
-    if (!text || text.length > BLOCK_TEXT_MAX) return { ok: false, code: 'bad_input', detail: `each block text must be 1 to ${BLOCK_TEXT_MAX} characters` }
+    if (!text) return { ok: false, code: 'bad_input', detail: 'each block needs a text' }
     const cl = (Array.isArray(b.claims) ? b.claims as { source_claim?: unknown; text?: unknown }[] : [])
       .map((c) => ({ source_claim: String(c.source_claim ?? ''), text: String(c.text ?? '').trim() }))
     blocks.push({ kind: kind as BlockKind, text, claims: cl, own: { rich: b.rich, align: b.align, pfmt: b.pfmt } })
@@ -518,7 +518,7 @@ export function translateSection(variantId: string, input: { source_section?: un
     WHERE b.section_id = ? ORDER BY c.created_at`).all(src.id) as { id: string; text: string; created_by: string | null }[]
   const srcClaimIds = new Set(srcClaims.map((c) => c.id))
 
-  const box: { out: TranslateOutcome | null; failed: { code: 'not_found' | 'bad_input' | 'too_many'; detail: string } | null } = { out: null, failed: null }
+  const box: { out: TranslateOutcome | null; failed: { code: 'not_found' | 'bad_input'; detail: string } | null } = { out: null, failed: null }
   const run = db.transaction(() => {
     syncSections(variantId, v.source_item_id)
     const link = db.prepare('SELECT * FROM wb_doc_section_links WHERE work_item_id = ? AND source_section_id = ?').get(variantId, src.id) as LinkRow | undefined
@@ -545,7 +545,7 @@ export function translateSection(variantId: string, input: { source_section?: un
       const look = lookOfBlock(sb, b.own, b.text)
       if (sb && lostFormat(sb, look.rich)) formatLost++
       const nb = addBlock(variantId, secId, { kind: b.kind, text: b.text, ...look, author: 'agent' })
-      if (!nb.ok) { box.failed = { code: nb.code === 'too_many' ? 'too_many' : 'bad_input', detail: nb.detail }; throw new Error('rollback') }
+      if (!nb.ok) { box.failed = { code: 'bad_input', detail: nb.detail }; throw new Error('rollback') }
       const norm = normalizeForMatch(b.text)
       for (const c of b.claims) {
         const orig = srcClaims.find((x) => x.id === c.source_claim)
@@ -612,7 +612,7 @@ export function setBackTranslation(variantId: string, sectionId: string, rawText
   const own = getDb().prepare('SELECT 1 FROM wb_doc_section_links WHERE section_id = ? AND work_item_id = ?').get(String(sectionId || ''), variantId)
   if (!own) return { ok: false, code: 'not_found', detail: 'section must be a section id of this language version' }
   const text = String(rawText ?? '').replace(/\r\n/g, '\n').trim()
-  if (!text || text.length > BLOCK_TEXT_MAX * 5) return { ok: false, code: 'bad_input', detail: 'the back-translation text is required' }
+  if (!text) return { ok: false, code: 'bad_input', detail: 'the back-translation text is required' }
   getDb().prepare(`INSERT INTO wb_doc_backchecks (section_id, work_item_id, text, base_hash, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(section_id) DO UPDATE SET text = excluded.text, base_hash = excluded.base_hash, created_at = excluded.created_at, created_by = excluded.created_by`)
     .run(sectionId, variantId, text, sectionHash(sectionId), now(), by)

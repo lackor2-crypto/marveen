@@ -307,7 +307,7 @@ describe('#720 front end (source guard)', () => {
   })
   it('every new text is in both languages', () => {
     const keys = ['reading', 'warn_lead', 'warn_original', 'warn_ok', 'warn.header_footer', 'warn.text_box', 'warn.columns',
-      'warn.footnotes', 'warn.images_skipped', 'warn.nested_tables', 'warn.too_long']
+      'warn.footnotes', 'warn.images_skipped', 'warn.nested_tables']
     for (const k of keys) {
       expect(src('lang/hu.js')).toContain(`"workbench.worddoc.${k}"`)
       expect(src('lang/en.js')).toContain(`"workbench.worddoc.${k}"`)

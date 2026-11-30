@@ -59,13 +59,13 @@ import {
   ensureWorkbenchTables, createWorkItem, getWorkItem, getWorkItemVersion, listWorkItems, setWorkItemPinned, setWorkItemInternal, convertWorkItemToDocument, listDeletedWorkItems, setWorkItemDeleted, setWorkItemTypePresentation, purgeWorkItem,
   listWorkItemParts, addWorkItemPart, updateWorkItemPart, moveWorkItemPart, removeWorkItemPart,
   createWorkItemVersion, setWorkItemVersionMeta, restoreWorkItemVersion, deleteWorkItemVersion, listWorkItemVersionsView,
-  WORK_ITEM_TYPES, WORK_ITEM_STATUSES, WORK_ITEM_PART_KINDS, TITLE_MAX, PART_TEXT_MAX, PART_CAPTION_MAX,
+  WORK_ITEM_TYPES, WORK_ITEM_STATUSES, WORK_ITEM_PART_KINDS, TITLE_MAX, PART_CAPTION_MAX,
   type WorkItemRow,
 } from '../../workbench.js'
 import { writeProjectFile, writeProjectNote, projectFileTarget, makeProjectFolder, safeFileName, freeFileName, ensureProjectHasFolder, TRIGGER_FOLDER_NAMES } from '../../project-files.js'
 import { uploadExceeds, uploadLimitBytes, uploadLimitMbForMessage, streamBodyToStage, UploadDiskError, BUFFERED_UPLOAD_CAP_BYTES, type StagedUpload } from '../../upload-stream.js'
 import {
-  hasDocModel, documentOutline, documentCheck, replacePage, addSection, updateSection, removeSection, addBlock, updateBlock, removeBlock,
+  hasDocModel, documentOutline, documentCheck, replacePage, addSection, updateSection, removeSection, addBlock, addBlocks, updateBlock, removeBlock,
   confirmOwnerClaim, recheckPendingSources, acceptRewrite, dismissRewrite,
 } from '../../workbench-docmodel.js'
 import { beginDocStep, docHistoryState, docStepLabel, redoDocStep, undoDocStep } from '../../workbench-dochistory.js'
@@ -875,10 +875,6 @@ const MESSAGES: Record<string, { hu: string; en: string }> = {
   text_required: {
     hu: 'Írj valamit a szöveges részbe (üresen nem tudom hozzáadni).',
     en: 'Write something into the text part (an empty one cannot be added).',
-  },
-  text_too_long: {
-    hu: `Ez a szöveg túl hosszú (legfeljebb ${PART_TEXT_MAX} karakter). Bontsd több szöveges részre.`,
-    en: `This text is too long (${PART_TEXT_MAX} characters at most). Split it into several text parts.`,
   },
   asset_required: {
     hu: 'Nincs megadva, melyik kép kerüljön a munkadarabba.',
@@ -1763,12 +1759,12 @@ const MESSAGES: Record<string, { hu: string; en: string }> = {
     en: 'This section or block no longer exists.',
   },
   outline_bad_input: {
-    hu: 'Hibás adat: a cím vagy a szöveg nem lehet üres, és nem lehet túl hosszú sem (egy bekezdés legfeljebb 20 000 karakter). A részletek megmondják, melyik a baj.',
-    en: 'Invalid input: the title or the text cannot be empty, and cannot be too long either (a paragraph is 20,000 characters at most). The details say which one it is.',
+    hu: 'Hibás adat: a cím vagy a szöveg nem lehet üres, és egy fejezetcím legfeljebb 200 karakter lehet. A részletek megmondják, melyik a baj.',
+    en: 'Invalid input: the title or the text cannot be empty, and a section title is 200 characters at most. The details say which one it is.',
   },
   outline_too_many: {
-    hu: 'Ez a dokumentum már túl nagy. Oszd több munkadarabra.',
-    en: 'This document is already too large. Split it into several work items.',
+    hu: 'Egy dokumentumhoz legfeljebb 200 melléklet tehető, és ez már megvan. Vegyél le egy régit, mielőtt újat adsz hozzá.',
+    en: 'A document can have at most 200 annexes, and it already has them. Remove an old one before adding a new one.',
   },
   outline_claim_not_in_text: {
     hu: 'Az állítás nem szerepel szó szerint a bekezdésben.',
@@ -2639,9 +2635,9 @@ function docEditFail(res: RouteContext['res'], r: { code: string; detail: string
   return failDetail(res, status, 'docedit_' + r.code, lang, r.detail)
 }
 
-async function readJson(req: RouteContext['req']): Promise<Record<string, unknown> | null> {
+async function readJson(req: RouteContext['req'], opts: { maxBytes?: number } = {}): Promise<Record<string, unknown> | null> {
   try {
-    const raw = (await readBody(req)).toString('utf-8').trim()
+    const raw = (await readBody(req, opts)).toString('utf-8').trim()
     if (!raw) return {}
     const v = JSON.parse(raw)
     return v && typeof v === 'object' ? v as Record<string, unknown> : null
@@ -4605,7 +4601,8 @@ export async function tryHandleWorkbench(ctx: RouteContext): Promise<boolean> {
       json(res, { ok: true, label: r.label, outline: outlineOrEmpty(item.id) })
       return true
     }
-    const body = method === 'DELETE' ? {} : await readJson(req)
+    // A page save carries the whole document, and a document has no size limit: no byte cap on this one request.
+    const body = method === 'DELETE' ? {} : await readJson(req, segs[2] === 'page' ? { maxBytes: Number.POSITIVE_INFINITY } : {})
     if (!body) return fail(res, 400, 'bad_json', lang)
     const done = (r: { ok: true } | { ok: false; code: string; detail: string }, created = false): true => {
       if (!r.ok) return failDetail(res, r.code === 'not_found' ? 404 : 400, 'outline_' + r.code, lang, r.detail)
@@ -4689,7 +4686,7 @@ export async function tryHandleWorkbench(ctx: RouteContext): Promise<boolean> {
       const kind = embedKind(rel)
       if (!kind) return fail(res, 400, 'drop_embed_unsupported', lang)
       const section = String(body['section'] ?? '')
-      let pos = typeof body['position'] === 'number' ? body['position'] : undefined
+      const pos = typeof body['position'] === 'number' ? body['position'] : undefined
       // #562: a picture put on the page starts small, on the left, with the text running beside it.
       if (kind === 'image') return done(addBlock(item.id, section, { kind: 'image', text: `${rel}#w=40&a=l`, position: pos, author: 'owner' }), true)
       let buf: Buffer
@@ -4699,15 +4696,10 @@ export async function tryHandleWorkbench(ctx: RouteContext): Promise<boolean> {
       } catch { return fail(res, 404, 'drop_missing', lang) }
       const conv = fileToBlocks(buf, rel, { sheetTitle: (n) => n })
       if (!conv.ok) return fail(res, 422, conv.code === 'embed_empty' ? 'drop_embed_empty' : 'drop_embed_unreadable', lang)
-      let added = 0
-      for (const b of conv.blocks) {
-        const r = addBlock(item.id, section, { kind: b.kind, text: b.text, position: pos, author: 'owner' })
-        if (!r.ok) { if (!added) return done(r); break }
-        added++
-        if (typeof pos === 'number') pos++
-      }
+      const { added, failed } = addBlocks(item.id, section, conv.blocks, { position: pos, author: 'owner' })
+      if (!added && failed) return done(failed)
       scheduleOutlineMirror(item.id)
-      json(res, { ok: true, added, truncated: conv.truncated, empty_table: conv.emptyTable === true, outline: outlineOrEmpty(item.id) }, 201)
+      json(res, { ok: true, added, empty_table: conv.emptyTable === true, outline: outlineOrEmpty(item.id) }, 201)
       return true
     }
     if (sub === 'blocks' && segs.length === 4 && method === 'PATCH') return done(updateBlock(item.id, id, { text: body['text'], rich: body['rich'], align: body['align'], pfmt: body['pfmt'], kind: body['kind'], section: body['section'], position: body['position'], author: 'owner' }))
