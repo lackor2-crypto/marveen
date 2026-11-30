@@ -21,6 +21,7 @@ const TOOL_LABELS: Record<string, { hu: string; en: string }> = {
   'context.send': { hu: 'a levél küldési adatainak (címzett, tárgy, e-mail szöveg) beírása a kontextus-fájl tetejére', en: 'fill in the sending details (recipient, subject, e-mail text) at the top of the context file' },
   'context.rewrite': { hu: 'a munkadarab kontextus-fájljának átrendezése', en: 'tidy the work item context file' },
   'workItem.addPart': { hu: 'rész hozzáadása a munkadarabhoz', en: 'add a part to the work item' },
+  'workItem.toDocument': { hu: 'munkadarab átalakítása dokumentummá', en: 'turn a work item into a document' },
   'workItem.createVersion': { hu: 'új verzió mentése', en: 'save a new version' },
   'workItem.restoreVersion': { hu: 'korábbi verzió visszaállítása', en: 'restore an earlier version' },
   'document.toPdf': { hu: 'PDF készítése', en: 'make a PDF' },

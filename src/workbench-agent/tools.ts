@@ -113,6 +113,12 @@ export const TOOLS: ToolDef[] = [
     destructive: false, reversible: true, external_effect: false, autonomyCategory: 'marveen_selfdev',
   },
   {
+    name: 'workItem.toDocument',
+    description: 'Turn a mixed (composite) or note work item into a document, only when the owner asks for it. Its texts and pictures are copied onto the document page; the parts stay. Items with their own file, finalized items and other types are refused.',
+    input: 'id: the work item id (optional, defaults to the open one)',
+    destructive: false, reversible: true, external_effect: false, autonomyCategory: 'marveen_selfdev',
+  },
+  {
     name: 'workItem.listParts',
     description: 'List the parts of a work item (text blocks and images, in order). A work item may mix both, for example a social post with a photo and a caption.',
     input: 'id: the work item id (optional, defaults to the open one)',

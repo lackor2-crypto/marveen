@@ -1873,7 +1873,7 @@
   function itemMenuHtml(it) {
     var c = WB.ctx
     if (!c || c.id !== it.id || archived()) return ''
-    var w = 210, h = 190
+    var w = 210, h = 230
     var left = Math.max(4, Math.min(c.x, (window.innerWidth || 1280) - w - 4))
     var top = Math.max(4, Math.min(c.y, (window.innerHeight || 800) - h - 4))
     return '<div class="wb-ctx-menu" role="menu" style="left:' + Math.round(left) + 'px;top:' + Math.round(top) + 'px">'
@@ -1882,6 +1882,7 @@
       + (WB.trashBusy ? ' disabled' : '') + ' title="' + escA(t('workbench.trash.delete_hint')) + '">' + esc(t('workbench.trash.delete')) + '</button>'
       + (it.type === 'internal' ? '' : '<button type="button" role="menuitem" data-wb-act="item-internal" data-wb-id="' + escA(it.id) + '" data-wb-on="' + (isInternalItem(it) ? '0' : '1') + '">'
         + esc(t(isInternalItem(it) ? 'workbench.internal.menu_off' : 'workbench.internal.menu_on')) + '</button>')
+      + (canBecomeDocument(it) ? '<button type="button" role="menuitem" data-wb-act="item-to-document" data-wb-id="' + escA(it.id) + '">' + esc(t('workbench.todoc.menu')) + '</button>' : '')
       + moveSelectHtml(it)
       + '</div>'
   }
@@ -19854,6 +19855,36 @@
       + esc(WB.canvasBusy ? t('workbench.canvas.starting') : t('workbench.post.tocanvas_go')) + '</button></p></section>'
   }
 
+  /** A mixed or note item without its own file can become a document (the server enforces the same rule). */
+  function canBecomeDocument(it) {
+    return !!it && (it.type === 'composite' || it.type === 'note') && !it.source_path && it.status !== 'done' && !archived()
+  }
+
+  function toDocumentOfferHtml(it) {
+    if (!canBecomeDocument(it) || (WB.canvas && WB.canvas.exists)) return ''
+    return '<section class="wb-post-tocanvas wb-todoc"><h3>' + esc(t('workbench.todoc.title')) + '</h3>'
+      + '<p class="wb-hint">' + esc(t('workbench.todoc.hint')) + '</p>'
+      + '<p><button type="button" class="btn-primary" data-wb-act="item-to-document" data-wb-id="' + escA(it.id) + '"' + (WB.toDocBusy ? ' disabled' : '') + '>'
+      + esc(t('workbench.todoc.go')) + '</button></p></section>'
+  }
+
+  function toDocument(id) {
+    if (!id || WB.toDocBusy || archived()) return
+    var pid = WB.projectId
+    WB.toDocBusy = true
+    WB.ctx = null
+    render()
+    api('POST', '/api/workbench/items/' + encodeURIComponent(id) + '/to-document', {}).then(function (r) {
+      WB.toDocBusy = false
+      if (WB.projectId !== pid) return
+      if (!r.ok) { window.showToast(r.message); render(); return }
+      if (r.data && Array.isArray(r.data.items)) WB.items = r.data.items
+      window.showToast(t('workbench.todoc.done'))
+      if (WB.selectedId === id) loadDetail(id)
+      render()
+    })
+  }
+
   /** The canvas document for a post: the first picture on top (cover), the first text as a headline, the rest as body text. */
   function postCanvasDoc(parts, pf) {
     var W = pf.w, H = pf.h
@@ -21191,7 +21222,7 @@
           + '<p><button type="button" class="btn-primary" data-wb-act="canvas-start"' + (WB.canvasBusy || archived() ? ' disabled' : '') + '>'
           + esc(WB.canvasBusy ? t('workbench.canvas.starting') : t('workbench.canvas.start')) + '</button></p></div>'
       }
-    } else scrolling = postToCanvasOfferHtml(it) + simpleResultHtml()
+    } else scrolling = toDocumentOfferHtml(it) + postToCanvasOfferHtml(it) + simpleResultHtml()
     var zoom = Math.min(100, Math.max(30, WB.frZoom || 100)) / 100
     var isVid = !!it && frIsVideo(it) && !isDeckItem()
     var main = tbl ? tbl : isVid ? '<div class="wb-fr-vid">' + frVideoPageHtml() + '</div>' : page
@@ -22626,6 +22657,7 @@
     else if (a === 'cap-save') saveCapSetting(act.getAttribute('data-wb-cap'))
     else if (a === 'canvas-start') { if (!archived()) startCanvas() }
     else if (a === 'post-to-canvas') postToCanvas()
+    else if (a === 'item-to-document') toDocument(act.getAttribute('data-wb-id'))
     else if (a === 'canvas-refresh') loadCanvas(WB.selectedId)
     else if (a === 'deck-refresh') loadDeck(WB.selectedId)
     else if (a === 'deck-pick') deckSelectSlide(act.getAttribute('data-wb-id'))
