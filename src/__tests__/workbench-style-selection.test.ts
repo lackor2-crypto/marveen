@@ -1,7 +1,7 @@
 // #564 (Boss TG 8950 / 8952 / 8958): the Style box (Heading 1 / 2 / 3, Normal) reaches EVERY selected paragraph and every
-// chapter title inside the selection, a long paragraph made Heading 1 loses nothing, and the two spacing lists name what
+// chapter title inside the selection, a long paragraph made Heading 1 loses nothing (#1032: and is not split any more), and the two spacing lists name what
 // they set. The selection itself needs a real browser (measured in Chromium, undo / redo included); this runs the pure
-// title split and pins the wiring so the one-paragraph behaviour cannot silently come back.
+// title function and pins the wiring so the one-paragraph behaviour cannot silently come back.
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,37 +13,22 @@ const hu = readFileSync(join(root, 'lang', 'hu.js'), 'utf8')
 const en = readFileSync(join(root, 'lang', 'en.js'), 'utf8')
 
 describe('Style on the whole selection (#564)', () => {
-  const split = (text: string) => workbenchHarness().win.MarvinWorkbench._dp.splitTitle(text) as { title: string; rest: string }
+  const titleOf = (text: string) => workbenchHarness().win.MarvinWorkbench._dp.titleText(text) as string
 
-  it('a short paragraph becomes the whole title, nothing is left over', () => {
-    expect(split('  Rövid bekezdés  ')).toEqual({ title: 'Rövid bekezdés', rest: '' })
+  it('a short paragraph becomes the whole title', () => {
+    expect(titleOf('  Rövid bekezdés  ')).toBe('Rövid bekezdés')
   })
 
-  it('a paragraph of exactly 200 characters is not split', () => {
-    const t = 'a'.repeat(200)
-    expect(split(t)).toEqual({ title: t, rest: '' })
-  })
-
-  it('a 342-character paragraph: the title ends at a whole word, the rest is kept, no character is lost', () => {
-    const words = Array.from({ length: 60 }, (_, i) => 'szo' + i)
-    const text = words.join(' ').slice(0, 342)
-    const r = split(text)
-    expect(r.title.length).toBeLessThanOrEqual(200)
-    expect(r.rest.length).toBeGreaterThan(0)
-    expect(text.startsWith(r.title)).toBe(true)
-    expect(text.endsWith(r.rest)).toBe(true)
-    expect(r.title + ' ' + r.rest).toBe(text)
-  })
-
-  it('one endless word is cut at 200 and the remainder is still kept', () => {
-    const t = 'x'.repeat(342)
-    const r = split(t)
-    expect(r.title.length).toBe(200)
-    expect(r.title + r.rest).toBe(t)
+  it('#1032: a long paragraph becomes the title as a whole, nothing is moved off or cut', () => {
+    const text = Array.from({ length: 80 }, (_, i) => 'szo' + i).join(' ')
+    expect(text.length).toBeGreaterThan(342)
+    expect(titleOf(text)).toBe(text)
+    const word = 'x'.repeat(5000)
+    expect(titleOf(word)).toBe(word)
   })
 
   it('line breaks inside the paragraph become spaces in the title', () => {
-    expect(split('első\nmásodik').title).toBe('első második')
+    expect(titleOf('első\nmásodik')).toBe('első második')
   })
 
   it('the Style box goes through every selected paragraph and title, not only the one the selection started in', () => {
@@ -53,8 +38,8 @@ describe('Style on the whole selection (#564)', () => {
     expect(src).toMatch(/curTitle\.getAttribute\('data-wb-dp'\) === 'sec' && !\(WB\.dpRange && WB\.dpRange\.multi && dpHeadingEls\(curTitle\)\.length > 1\)/)
   })
 
-  it('the title split is used by the Heading 1 conversion', () => {
-    expect(src).toContain('var hSplit = dpSplitTitle(text)')
+  it('the whole text is used by the Heading 1 conversion', () => {
+    expect(src).toContain("begin('', dpTitleText(text), n)")
     expect(src).not.toMatch(/\.slice\(0, 200\), n\)/)
   })
 

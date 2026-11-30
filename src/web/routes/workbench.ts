@@ -1759,12 +1759,8 @@ const MESSAGES: Record<string, { hu: string; en: string }> = {
     en: 'This section or block no longer exists.',
   },
   outline_bad_input: {
-    hu: 'Hibás adat: a cím vagy a szöveg nem lehet üres, és egy fejezetcím legfeljebb 200 karakter lehet. A részletek megmondják, melyik a baj.',
-    en: 'Invalid input: the title or the text cannot be empty, and a section title is 200 characters at most. The details say which one it is.',
-  },
-  outline_too_many: {
-    hu: 'Egy dokumentumhoz legfeljebb 200 melléklet tehető, és ez már megvan. Vegyél le egy régit, mielőtt újat adsz hozzá.',
-    en: 'A document can have at most 200 annexes, and it already has them. Remove an old one before adding a new one.',
+    hu: 'Hibás adat: a cím vagy a szöveg nem lehet üres. A részletek megmondják, melyik a baj.',
+    en: 'Invalid input: the title or the text cannot be empty. The details say which one it is.',
   },
   outline_claim_not_in_text: {
     hu: 'Az állítás nem szerepel szó szerint a bekezdésben.',

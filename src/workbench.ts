@@ -23,7 +23,7 @@
  * oket -- kulon migracios lepes nem kell.
  */
 import { withChatKeys } from './workbench-chat-case.js'
-import { addBlock, addSection, hasDocModel, imageBlockPathOk, SECTION_TITLE_MAX } from './workbench-docmodel.js'
+import { addBlock, addSection, hasDocModel, imageBlockPathOk } from './workbench-docmodel.js'
 import { randomUUID } from 'node:crypto'
 import { basename as basenamePath } from 'node:path'
 import { getDb } from './db.js'
@@ -389,7 +389,7 @@ export function convertWorkItemToDocument(id: string): ConvertToDocumentResult {
     db.prepare("UPDATE work_items SET type = 'document', editor_type = ?, updated_at = ? WHERE id = ?")
       .run(EDITOR_BY_TYPE.document, nowSec(), item.id)
     if (hadPage) return
-    const made = addSection(item.id, item.title.slice(0, SECTION_TITLE_MAX))
+    const made = addSection(item.id, item.title)
     if (!made.ok) throw new Error(made.detail)
     const add = (kind: 'paragraph' | 'image', text: string): void => {
       const r = addBlock(item.id, made.section.id, { kind, text, author: 'owner' })

@@ -26,7 +26,7 @@ import { mirrorRecipientWindow, forceSenderLabel } from './workbench-letterhead.
 import { getDb } from './db.js'
 import {
   addBlock, addSection, ensureDocModelTables, isBlankLine, listBlocks, listSections, removeBlock, updateSection,
-  BLOCK_KINDS, SECTION_TITLE_MAX,
+  BLOCK_KINDS,
   type BlockKind, type CheckItem, type ModelResult, type SectionRow, type SourceRow,
 } from './workbench-docmodel.js'
 import { SIGNATURE_TERMS } from './workbench-signatures.js'
@@ -497,7 +497,7 @@ export function translateSection(variantId: string, input: { source_section?: un
   const src = getDb().prepare('SELECT * FROM wb_doc_sections WHERE id = ? AND work_item_id = ?').get(String(input.source_section ?? ''), v.source_item_id) as SectionRow | undefined
   if (!src) return { ok: false, code: 'not_found', detail: 'source_section must be a section id of the ORIGINAL document (see doc.outline with id = the original)' }
   const title = String(input.title ?? '').trim()
-  if (!title || title.length > SECTION_TITLE_MAX) return { ok: false, code: 'bad_input', detail: `the translated title must be 1 to ${SECTION_TITLE_MAX} characters` }
+  if (!title) return { ok: false, code: 'bad_input', detail: 'the translated title cannot be empty' }
   const raw = Array.isArray(input.blocks) ? input.blocks as TranslatedBlockInput[] : []
   // Egy csak cimbol allo eredeti fejezet forditasa maga a cim: blokk nelkul is mentheto.
   const srcBlocks = (getDb().prepare('SELECT COUNT(*) AS n FROM wb_doc_blocks WHERE section_id = ?').get(src.id) as { n: number }).n

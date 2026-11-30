@@ -17943,13 +17943,8 @@
       if (n.getAttribute('data-wb-split') === '1' && text && !(b && b.kind === 'table')) {
         // A paragraph turned into Heading 1: it is the title of a new chapter; what follows it on the page belongs there.
         structural = true
-        // #564 (Boss TG 8952): a title holds 200 characters. A longer paragraph made Heading 1 used to be CUT there and the
-        // rest was lost; now the title ends at the last whole word that fits and the rest stays, as the first paragraph under it.
-        var hSplit = dpSplitTitle(text)
-        var hRest = hSplit.rest
-        begin('', hSplit.title, n)
+        begin('', dpTitleText(text), n)
         focusSi = secs.length - 1
-        if (hRest) { cur.blocks.push({ text: hRest, rich: '', align: '', pfmt: {}, kind: 'paragraph' }); els.push({ el: null, si: secs.length - 1, bi: cur.blocks.length - 1 }) }
         continue
       }
       if (b && b.kind === 'table') {
@@ -24372,17 +24367,9 @@
     return out
   }
 
-  /** A paragraph made Heading 1: the title (at most 200 characters, ending at the last whole word that fits) and the rest. */
-  function dpSplitTitle(text) {
-    var full = String(text || '').replace(/\s*\n\s*/g, ' ').trim()
-    var rest = ''
-    if (full.length > 200) {
-      var cut = full.lastIndexOf(' ', 200)
-      if (cut < 80) cut = 200
-      rest = full.slice(cut).trim()
-      full = full.slice(0, cut).trim()
-    }
-    return { title: full, rest: rest }
+  /** A paragraph made Heading 1: the whole of it is the title, on one line (#1032: a title has no length limit). */
+  function dpTitleText(text) {
+    return String(text || '').replace(/\s*\n\s*/g, ' ').trim()
   }
 
   /** What the Style box applies to: the selected paragraphs AND the chapter titles inside the selection (else `el`). */
@@ -25698,6 +25685,6 @@
     // A kepszerkeszto tiszta (DOM nelkuli) lepesei -- a tesztek ezeket merik.
     _img: { floodKey: imgFloodKey, clampCrop: imgClampCrop, aspectCrop: imgAspectCrop, outSize: imgOutSize, rotSize: imgRotSize },
     _post: { crop: postCrop, maxBytes: POST_MAX_BYTES },
-    _dp: { splitTitle: dpSplitTitle },
+    _dp: { titleText: dpTitleText },
   }
 })()

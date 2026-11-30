@@ -33,7 +33,7 @@ import { docEditExt, docToEditableHtml } from './workbench-docedit.js'
 import { fileStem, renderDocx } from './workbench-docfinal.js'
 import { seedMirrorRow, scheduleOutlineMirror } from './workbench-docmirror.js'
 import {
-  BLANK_LINE, OVER_Y_MAX, PLACEHOLDER_SECTION_TITLES, SECTION_TITLE_MAX, addSection, documentOutline,
+  BLANK_LINE, OVER_Y_MAX, PLACEHOLDER_SECTION_TITLES, addSection, documentOutline,
   hasDocModel, replacePage, type PageSectionIn,
 } from './workbench-docmodel.js'
 import { blockText } from './workbench-blanklines.js'
@@ -244,7 +244,7 @@ export function parseWordHtml(html: string): ParsedWord {
     // #912: an empty line is a line. A paragraph's own line breaks above / below its text (Shift+Enter in Word) stay.
     const para = plain ? (blockText(lined) || plain) : ''
     if (c.kind === 'h') {
-      if (plain) { cur = { title: plain.replace(/\s*\n\s*/g, ' ').slice(0, SECTION_TITLE_MAX), blocks: [] }; sections.push(cur) }
+      if (plain) { cur = { title: plain.replace(/\s*\n\s*/g, ' '), blocks: [] }; sections.push(cur) }
     } else if (c.kind === 'li') {
       const l = lists[lists.length - 1]
       if (l && plain) {
