@@ -135,9 +135,9 @@ const LOCKS: { commit: string; what: string; file: string; line: string }[] = [
  },
  {
   "commit": "0030077d",
-  "what": "#462 outline input error also says too long (since #1030 only a section title has a length limit)",
+  "what": "#462 outline input error points at the details for the cause (since #1032 there is no length limit to mention)",
   "file": "src/web/routes/workbench.ts",
-  "line": "egy fejezetcím legfeljebb 200 karakter lehet"
+  "line": "a cím vagy a szöveg nem lehet üres. A részletek megmondják, melyik a baj."
  },
  {
   "commit": "fbeeb599",
