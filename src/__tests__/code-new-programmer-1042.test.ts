@@ -8,7 +8,8 @@ import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { initDatabase } from '../db.js'
-import { resetCodeBridgeTablesForTests, getCodeSession, enqueueCodeTask, claimNextCodeTask, pruneUnreportedCodeSessions, recordCodeCandidates } from '../web/code-bridge-store.js'
+import { resetCodeBridgeTablesForTests, getCodeSession, enqueueCodeTask, claimNextCodeTask, pruneUnreportedCodeSessions, recordCodeCandidates, listCodeSessions } from '../web/code-bridge-store.js'
+import { defaultProjectForPlainText } from '../web/code-bridge-telegram.js'
 import { tryHandleCode } from '../web/routes/code.js'
 import { makeWorkFolder, badFolderName } from '../web/code-new-folder.js'
 import { PROJECT_ROOT } from '../config.js'
@@ -32,13 +33,24 @@ describe('a new programmer needs no earlier conversation', () => {
     const r = await create('weboldal', 'F:\\Munka\\Weboldal')
     expect(r.status).toBe(200)
     const row = getCodeSession('weboldal')!
-    expect(row.pinned).toBe(true)
     expect(row.sessionId).toMatch(/^[0-9a-f-]{36}$/)
     pruneUnreportedCodeSessions(row.host ?? 'windows', [])
     expect(getCodeSession('weboldal')).toBeTruthy() // a report without the folder does not remove it
     enqueueCodeTask({ project: 'weboldal', prompt: 'hi', origin: 'dashboard' })
     const task = claimNextCodeTask('PC')!
     expect(task).toMatchObject({ project: 'weboldal', startFresh: true })
+  })
+  it('does not take the owner\'s plain Telegram sentence from the pinned programmer (#1043)', async () => {
+    await call('/api/code/projects', 'POST', { project: 'fo', workspacePath: 'C:\\Fo', sessionId: 'aaaaaaaa-0000-4000-8000-000000000009' })
+    await create('uj', 'F:\\Uj')
+    expect(getCodeSession('uj')!.pinned).toBe(false)
+    expect(defaultProjectForPlainText(listCodeSessions())).toEqual({ project: 'fo' })
+    pruneUnreportedCodeSessions('windows', [])
+    expect(getCodeSession('uj')).toBeTruthy()
+  })
+  it('a single new programmer gets the plain sentence', async () => {
+    await create('egyetlen', 'F:\\Egy')
+    expect(defaultProjectForPlainText(listCodeSessions())).toEqual({ project: 'egyetlen' })
   })
   it('without the flag the old refusal stays', async () => {
     const r = await call('/api/code/projects', 'POST', { project: 'x', workspacePath: 'F:\\X' })

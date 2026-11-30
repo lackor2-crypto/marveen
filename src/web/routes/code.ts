@@ -39,6 +39,7 @@ import {
   recordCodeTaskEndedSession, recordCodeTaskDispatchWorkspace,
   clearFinishedCodeTasks,
   pruneUnreportedCodeSessions,
+  keepCodeSessionForOwner,
   recordCodeCandidates,
   lastAgentRunSession,
   listCodeCandidates,
@@ -1091,8 +1092,11 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
         workspacePath,
         sessionId,
         title: body.title ?? null,
-        pinned: body.pinned ?? true,
+        // #1043: a NEW programmer is not pinned. The pin says who gets the owner's plain Telegram sentence; with a
+        // second pin the bot asked "which one?" and the programmer the owner had been writing to stopped getting it.
+        pinned: body.newProgrammer ? false : body.pinned ?? true,
       })
+      if (body.newProgrammer) keepCodeSessionForOwner(session.project)
       json(res, session)
     } catch (err) {
       json(res, { error: err instanceof Error ? err.message : String(err), errorKey: 'cb.err.project_map_failed', errorParams: { detail: err instanceof Error ? err.message : String(err) } }, 400)

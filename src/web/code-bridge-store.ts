@@ -889,6 +889,12 @@ export function listBusyCodeTaskWorkspaces(nameFor: (cardRef: string | null, tas
  *   * a project with a QUEUED or RUNNING task -- one dropped report (a locked
  *     transcript, a half-written file) would otherwise orphan live work.
  */
+/** #1043: a row the owner made: discovery's cleanup never removes it, without pinning it. */
+export function keepCodeSessionForOwner(project: string): void {
+  ensureTables()
+  getDb().prepare('UPDATE code_sessions SET owner_kept = 1 WHERE project = ?').run(normalizeAlias(project))
+}
+
 export function pruneUnreportedCodeSessions(
   host: string,
   reportedProjects: string[],
