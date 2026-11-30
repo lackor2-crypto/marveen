@@ -33,7 +33,7 @@ import { docEditExt, docToEditableHtml } from './workbench-docedit.js'
 import { fileStem, renderDocx } from './workbench-docfinal.js'
 import { seedMirrorRow, scheduleOutlineMirror } from './workbench-docmirror.js'
 import {
-  BLANK_LINE, BLOCK_TEXT_MAX, BLOCKS_MAX, OVER_Y_MAX, PLACEHOLDER_SECTION_TITLES, SECTION_TITLE_MAX, addSection, documentOutline,
+  BLANK_LINE, OVER_Y_MAX, PLACEHOLDER_SECTION_TITLES, SECTION_TITLE_MAX, addSection, documentOutline,
   hasDocModel, replacePage, type PageSectionIn,
 } from './workbench-docmodel.js'
 import { blockText } from './workbench-blanklines.js'
@@ -44,7 +44,7 @@ import { createWorkItemVersion, deleteWorkItemVersion, getWorkItem, getWorkItemV
 export type WordDocCode = 'worddoc_not_word' | 'worddoc_unreadable' | 'worddoc_convert_failed' | 'worddoc_project_gone' | 'worddoc_save_failed' | 'worddoc_import_failed'
 
 /** What did not come over from the file (the page lists them; the original file stays in the version history). */
-export const WORD_WARNINGS = ['header_footer', 'text_box', 'columns', 'footnotes', 'images_skipped', 'nested_tables', 'too_long'] as const
+export const WORD_WARNINGS = ['header_footer', 'text_box', 'columns', 'footnotes', 'images_skipped', 'nested_tables'] as const
 export type WordWarning = typeof WORD_WARNINGS[number]
 
 export type WordImportOutcome =
@@ -259,13 +259,10 @@ export function parseWordHtml(html: string): ParsedWord {
       }
     } else if (para) {
       const rich = sanitizeRich(buf)
-      const pieces = para.length > BLOCK_TEXT_MAX ? chunk(para) : [para]
-      for (const piece of pieces) {
-        const b: ParsedBlock = { kind: 'paragraph', text: piece }
-        if (pieces.length === 1 && rich && richMatches(rich, piece)) b.rich = rich
-        if (c.align) b.align = c.align
-        section().blocks.push(b)
-      }
+      const b: ParsedBlock = { kind: 'paragraph', text: para }
+      if (rich && richMatches(rich, para)) b.rich = rich
+      if (c.align) b.align = c.align
+      section().blocks.push(b)
     } else if (!c.pics.length && c.kind === 'p') section().blocks.push({ kind: 'paragraph', text: BLANK_LINE })
     for (const pic of c.pics) section().blocks.push({ kind: 'image', text: '', picture: pic })
   }
@@ -341,11 +338,10 @@ export function parseWordHtml(html: string): ParsedWord {
           if (parent) parent.items.push(...lines.map((x) => ({ text: `  ${x.text}`, rich: x.rich ? `  ${x.rich}` : '', nested: true })))
           else {
             const t = lines.map((x) => x.text).join('\n')
-            const pieces = chunk(t)
             const rich = lines.some((x) => x.rich) ? sanitizeRich(lines.map((x) => x.rich || x.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')).join('<br>')) : ''
-            for (const piece of pieces) {
-              const b: ParsedBlock = { kind: 'list', text: piece }
-              if (pieces.length === 1 && rich && richMatches(rich, piece)) b.rich = rich
+            if (t) {
+              const b: ParsedBlock = { kind: 'list', text: t }
+              if (rich && richMatches(rich, t)) b.rich = rich
               section().blocks.push(b)
             }
           }
@@ -369,7 +365,7 @@ export function parseWordHtml(html: string): ParsedWord {
         flush()
         const rows = table.rows.filter((r) => r.some((c) => c.trim()))
         table = null
-        if (rows.length) section().blocks.push({ kind: 'table', text: rows.map((r) => r.join(' | ')).join('\n').slice(0, BLOCK_TEXT_MAX) })
+        if (rows.length) section().blocks.push({ kind: 'table', text: rows.map((r) => r.join(' | ')).join('\n') })
       }
       continue
     }
@@ -400,19 +396,7 @@ export function parseWordHtml(html: string): ParsedWord {
   // an empty line the owner left under a chapter's last paragraph is a line and stays.
   const lastSec = sections[sections.length - 1]
   if (lastSec) while (lastSec.blocks.length && lastSec.blocks[lastSec.blocks.length - 1]?.text === BLANK_LINE) lastSec.blocks.pop()
-  let total = 0
-  for (const s of sections) {
-    if (total + s.blocks.length > BLOCKS_MAX) { s.blocks.length = Math.max(0, BLOCKS_MAX - total); warnings.add('too_long') }
-    total += s.blocks.length
-  }
   return { sections, warnings: [...warnings] }
-}
-
-function chunk(text: string): string[] {
-  if (text.length <= BLOCK_TEXT_MAX) return [text]
-  const out: string[] = []
-  for (let i = 0; i < text.length; i += BLOCK_TEXT_MAX) out.push(text.slice(i, i + BLOCK_TEXT_MAX))
-  return out
 }
 
 // ---- pictures -----------------------------------------------------------------------------------

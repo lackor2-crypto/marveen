@@ -63,7 +63,7 @@ describe('fileToBlocks', () => {
   })
   it('an empty Excel file is still a table: a blank grid to fill in (TG 2970)', () => {
     const r = fileToBlocks(blankXlsx('Munka1'), 'New Microsoft Excel-munkalap.xlsx')
-    expect(r).toMatchObject({ ok: true, emptyTable: true, truncated: false })
+    expect(r).toMatchObject({ ok: true, emptyTable: true })
     expect(r.ok && r.blocks).toEqual([{ kind: 'table', text: BLANK_TABLE_TEXT }])
     expect(BLANK_TABLE_TEXT.split('\n')).toHaveLength(3)
     expect(fileToBlocks(Buffer.from(''), 'ures.csv')).toMatchObject({ ok: true, emptyTable: true })
@@ -75,9 +75,9 @@ describe('fileToBlocks', () => {
     const t = fileToBlocks(Buffer.from('elso bekezdes\nfolytatas\n\n\nmasodik'), 'j.txt')
     expect(t.ok && t.blocks).toEqual([{ kind: 'paragraph', text: 'elso bekezdes\nfolytatas' }, { kind: 'paragraph', text: 'masodik' }])
   })
-  it('a long table is cut and says so; a broken file is unreadable, not a crash', () => {
+  it('a long table comes over whole; a broken file is unreadable, not a crash', () => {
     const rows = Array.from({ length: 250 }, (_, i) => [String(i)])
-    expect(gridToTableText(rows).truncated).toBe(true)
+    expect(gridToTableText(rows).text.split('\n')).toHaveLength(250)
     expect(fileToBlocks(Buffer.from('not a zip'), 'x.docx')).toMatchObject({ ok: false, code: 'embed_unreadable' })
     expect(fileToBlocks(Buffer.from(''), 'v.mp4')).toMatchObject({ ok: false, code: 'embed_unsupported' })
   })
