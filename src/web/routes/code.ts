@@ -29,6 +29,7 @@ import {
 } from '../../config.js'
 import { codeBridgeEnabled } from '../code-bridge-switch.js'
 import { executorJob, executorInstallScript, executorPlan } from '../../windows-programs-install.js'
+import { makeWorkFolder } from '../code-new-folder.js'
 import { probeThisMachine, canInstallHere, installState, startVsCodeInstall, VSCODE_DOWNLOAD_URL, CLAUDE_EXTENSION_URL } from '../../vscode-setup.js'
 import {
   listCodeSessions, getCodeSession, upsertCodeSession, deleteCodeSession,
@@ -58,6 +59,7 @@ import { readCodeConversation, statCodeConversation, locateLocalTranscript } fro
 import { displayName } from '../code-folder-browse.js'
 import { readFileSync, existsSync, mkdirSync, unlinkSync, writeFileSync, copyFileSync, readdirSync, statSync, rmSync } from 'node:fs'
 import { join, extname, dirname } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { getEffectiveSettingValue, setOverride } from '../../settings-store.js'
 import { notifyCodeTaskFinished, notifyCodeTaskPartial, notifyCodeTaskDeferred } from '../code-bridge-notify.js'
@@ -283,6 +285,13 @@ export function isRepoWorktreePath(localPath: string): boolean {
   return key === root || key.startsWith(root + '/')
 }
 
+/** #1042: a folder the owner did not make: a temporary one, or a work tree of this install. */
+export function isOwnWorkFolder(workspacePath: string): boolean {
+  if (isTempWorkspacePath(workspacePath)) return true
+  const local = toLocalWorkspacePath(workspacePath)
+  return !!local && isRepoWorktreePath(local)
+}
+
 // A KIADOTT MUNKA modellje ELOBOL, nem a boot-ideju `CODE_MODEL` konstansbol.
 // Boss, 2026-09-13: a Marvin VS Code kulso programozo REJTETT sessionokben
 // dolgozik, amiket a VS Code-ban nem lat/nem tud atallitani -- a modellt CSAK a
@@ -437,6 +446,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     let candDismissed = 0
     for (const c of listCodeCandidates()) {
       if (knownWorkspaces.some((k) => sameWorkspace(k.workspacePath, c.workspacePath))) continue
+      if (isOwnWorkFolder(c.workspacePath)) continue
       if (isDismissedWorkspace(c.workspacePath)) candDismissed++
       else if (isExcludedProject(normalizeAlias(aliasFromWorkspacePath(c.workspacePath)))) candExcluded++
       else candFree++
@@ -736,7 +746,10 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // legfrissebbre (`primary`) kell szurni -- kulonben ugyanaz a mappa
     // haromszor allna a listaban, haromszor felajanlott "Felvetel" gombbal.
     // A tobbi ful a `/api/code/tabs`-on erheto el.
-    const candidates = all.filter((c) => c.primary).map((c) => {
+    const candidates = all.filter((c) => c.primary
+      // #1042: Marveen's own work folders (and temporary ones) are never offered as the owner's folders -- 140 of the
+      // 142 listed rows were such folders, and the owner's own could not be found among them.
+      && (known.some((k) => sameWorkspace(k.workspacePath, c.workspacePath)) || !isOwnWorkFolder(c.workspacePath))).map((c) => {
       const registered = known.find((k) => sameWorkspace(k.workspacePath, c.workspacePath))
       const alias = normalizeAlias(aliasFromWorkspacePath(c.workspacePath))
       return {
@@ -1025,8 +1038,18 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
   }
 
   if (path === '/api/code/projects' && method === 'POST') {
-    const body = await parseJsonBody<{ project?: string; workspacePath?: string; sessionId?: string; title?: string; pinned?: boolean }>(ctx)
+    const body = await parseJsonBody<{ project?: string; workspacePath?: string; sessionId?: string; title?: string; pinned?: boolean; newProgrammer?: boolean }>(ctx)
     if (!body) { json(res, { error: 'invalid JSON', errorKey: 'cb.err.invalid_json' }, 400); return true }
+    // #1042: "create a new programmer" never takes over an existing one: a used name or an already connected folder
+    // stops with a sentence. (Without the flag this route stays the map editor: it may move a name on purpose.)
+    if (body.newProgrammer) {
+      const alias = normalizeAlias(String(body.project ?? ''))
+      if (!alias) { json(res, { error: 'a name is required', errorKey: 'cb.err.new_name_required' }, 400); return true }
+      if (getCodeSession(alias)) { json(res, { error: `a programmer named "${alias}" exists`, errorKey: 'cb.err.new_name_taken', errorParams: { project: alias } }, 409); return true }
+      const same = listCodeSessions().find((k) => sameWorkspace(k.workspacePath, String(body.workspacePath ?? '').trim()))
+      if (same) { json(res, { error: `this folder already has the programmer "${same.project}"`, errorKey: 'cb.err.new_folder_taken', errorParams: { project: same.project } }, 409); return true }
+      if (isOwnWorkFolder(String(body.workspacePath ?? '').trim())) { json(res, { error: 'a temporary or work-tree folder cannot be a programmer', errorKey: 'cb.err.new_folder_temp' }, 400); return true }
+    }
     // A session-azonositot a worker MAR ISMERI: ha erre a mappara jelentett
     // sessiont, akkor senkinek nem kell UUID-t begepelnie -- sem a feluleten,
     // sem a REST-en at. Ezt kerdezte a Boss: "es mit irjak a UUID hez?
@@ -1037,7 +1060,9 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     const sessionId =
       (body.sessionId ?? '').trim() ||
       listCodeCandidates().find((c) => sameWorkspace(c.workspacePath, workspacePath))?.sessionId ||
-      ''
+      // #1042: a new programmer needs no earlier conversation -- its first task starts a new one (a task without a
+      // chosen tab and without a topic to continue always does), so the id here only fills the row until then.
+      (body.newProgrammer && workspacePath ? randomUUID() : '')
     if (!body.project || !workspacePath || !sessionId) {
       json(res, {
         error: !sessionId && body.project && workspacePath
@@ -1359,6 +1384,16 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
   // jelentesevel megy at, ezert itt csak az AZONOSITOT adjuk vissza, amin a
   // felulet erdeklodhet. Igy a felhasznalo "varakozik" allapotot lat, nem egy
   // hazug ures listat.
+  // #1042: "a new folder here" in the folder chooser. The server makes it where it reaches that drive; an existing
+  // name stops with a sentence (nothing is reused or overwritten silently).
+  if (path === '/api/code/browse/new-folder' && method === 'POST') {
+    const body = await parseJsonBody<{ parent?: string; name?: string }>(ctx)
+    const made = await makeWorkFolder(String(body?.parent ?? ''), String(body?.name ?? ''))
+    if (!made.ok) { json(res, { error: made.errorKey, errorKey: made.errorKey, errorParams: made.errorParams }, made.status); return true }
+    json(res, { path: made.path })
+    return true
+  }
+
   if (path === '/api/code/browse' && method === 'POST') {
     const body = await parseJsonBody<{ path?: string }>(ctx)
     if (!body) { json(res, { error: 'invalid JSON', errorKey: 'cb.err.invalid_json' }, 400); return true }

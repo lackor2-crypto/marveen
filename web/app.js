@@ -48219,6 +48219,10 @@ async function _intezoCfgSave() {
       }).join('')
     }
     sel.innerHTML = opts
+    // #1042: the button says WHICH programmer gets the message -- the owner typed to "the new one" and the
+    // pre-selected existing programmer got it.
+    const send = document.getElementById('cbTaskSendBtn')
+    if (send) send.textContent = wanted ? t('cb.send.to', { project: wanted }) : t('cb.html.send_btn')
     // A valasztas TULELI a masodpercenkenti frissitest, kulonben gepeles kozben
     // visszaugrana az alapertelmezesre.
     if (prev && sel.querySelector('option[value="' + (window.CSS && CSS.escape ? CSS.escape(prev) : prev) + '"]')) {

@@ -13327,3 +13327,10 @@ body.sidebar-collapsed .sidebar-collapse-btn { left: 0; }
 .vsc-err { color: var(--danger); }
 .vsc-run { font-weight: 600; }
 .vsc-log { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 160px; overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
+/* #1042: the folder chooser of "create a new programmer". */
+.vsc-folders { max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
+.vsc-folders .cb-browse-item { width: 100%; text-align: left; }
+.vsc-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.vsc-path code { overflow-wrap: anywhere; }
+.vsc-body input.input { min-width: 240px; max-width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; background: var(--bg); color: inherit; }
+.vsc-body .vsc-actions { margin-top: 10px; }
