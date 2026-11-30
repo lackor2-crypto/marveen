@@ -13,11 +13,14 @@
  */
 import type http from 'node:http'
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { performance, PerformanceObserver } from 'node:perf_hooks'
 import { PROJECT_ROOT, STORE_DIR } from '../config.js'
 import { logger } from '../logger.js'
+import { classifyGap } from '../wake-detect.js'
+import { collectStallCause, describeCause, startDiskReadings, type StallCause } from './stall-cause.js'
 import { ol } from '../owner-lang.js'
 import { busyReasons, currentPressure, describePressure, measurePressure, noteStallForPressure, startPressureWatch, type PressureSnapshot } from '../machine-pressure.js'
 
@@ -30,7 +33,13 @@ export const SEVERE_STALL_MS = 3000
 export const SEVERE_ALERT_COOLDOWN_MS = 30 * 60 * 1000
 let lastSevereAlertAt = 0
 
-export type Stall = { at: number; lagMs: number; inflight: string[]; pressure?: PressureSnapshot | null; busy?: string[]; gcMs?: number }
+export type Stall = {
+  at: number; lagMs: number; inflight: string[]; pressure?: PressureSnapshot | null; busy?: string[]; gcMs?: number
+  /** #1031: the watcher thread stood still as well -- the whole process did not run, not one step of the program. */
+  wholeProcess?: boolean
+  /** #1031: what the logs and the disk counters said about this stall (long stalls only). */
+  cause?: StallCause
+}
 
 /** How often the watcher thread looks at the main thread's heartbeat. */
 export const SAMPLER_POLL_MS = 250
@@ -271,11 +280,22 @@ export function trackRequest(req: http.IncomingMessage, res: http.ServerResponse
   res.once('close', done)
 }
 
+/**
+ * #1031: did the watcher thread stand still too during a long gap? It is the same reading wake-detect.ts takes
+ * (classifyGap): it counts on while only the main thread is blocked, and stops when the whole process stops.
+ * Unknown (no watcher, or one that has not counted yet) is false: "not measured" is not "the machine stalled".
+ */
+export function wholeProcessStood(lagMs: number, pollsBefore: number | null, pollsNow: number | null, pollMs = SAMPLER_POLL_MS): boolean {
+  if (lagMs < SEVERE_STALL_MS || !pollsBefore || pollsNow === null) return false
+  return classifyGap(lagMs, pollsNow - pollsBefore, pollMs) === 'sleep'
+}
+
 /** Record one late tick; exported for the test (the timer calls it with the measured lag). */
 export function noteLag(
   lagMs: number,
   now = Date.now(),
   measure: () => Promise<PressureSnapshot> = () => measurePressure(),
+  wholeProcess = false,
 ): Stall | null {
   if (lagMs < STALL_MS) return null
   // #897: what the MACHINE was doing. A freeze on a calm machine is our code; a freeze while tasks were queuing for
@@ -285,7 +305,7 @@ export function noteLag(
   const cached = currentPressure(now)
   const pressure = cached && cached.at >= now - Math.round(lagMs) ? cached : null
   const gcMs = longestGcSince(now - Math.round(lagMs) - 1000)
-  const s: Stall = { at: now, lagMs: Math.round(lagMs), inflight: [...new Set(inflight.values())].slice(0, 10), pressure, busy: busyReasons(pressure), gcMs }
+  const s: Stall = { at: now, lagMs: Math.round(lagMs), inflight: [...new Set(inflight.values())].slice(0, 10), pressure, busy: busyReasons(pressure), gcMs, ...(wholeProcess ? { wholeProcess } : {}) }
   noteStallForPressure(lagMs, now)
   stalls.push(s)
   stalls.sort((a, b) => b.lagMs - a.lagMs)
@@ -302,7 +322,17 @@ async function reportStall(s: Stall, measure: () => Promise<PressureSnapshot>): 
       s.busy = busyReasons(s.pressure)
     } catch { /* stays "not measured" */ }
   }
-  logger.warn({ lagMs: s.lagMs, inflight: s.inflight, pressure: s.pressure, busy: s.busy, gcMs: s.gcMs }, 'event loop stalled (#490): these requests were running')
+  logger.warn({ lagMs: s.lagMs, inflight: s.inflight, pressure: s.pressure, busy: s.busy, gcMs: s.gcMs, wholeProcess: s.wholeProcess }, 'event loop stalled (#490): these requests were running')
+  if (s.lagMs >= SEVERE_STALL_MS) {
+    try {
+      s.cause = await collectStallCause(s, samples)
+      logger.warn({ lagMs: s.lagMs, cause: s.cause }, 'event loop stalled (#1031): what the machine recorded about it')
+      // Kept on disk as well: the warning is throttled and the in-memory list is lost at a restart.
+      await appendFile(join(STORE_DIR, STALL_SAMPLE_FILE), JSON.stringify({ kind: 'cause', at: s.at, pid: process.pid, stuckMs: s.lagMs, cause: s.cause }) + '\n')
+    } catch (e) {
+      logger.warn({ err: String(e) }, 'event loop stall: the cause could not be collected')
+    }
+  }
   await alertSevereStall(s)
 }
 
@@ -329,9 +359,19 @@ export async function alertSevereStall(
       : `The machine, measured as the freeze ended: ${describePressure(s.pressure ?? null, 'en')}.`
     const gcHu = s.gcMs && s.gcMs >= 200 ? ` Ebből memória-takarítás: ${(s.gcMs / 1000).toFixed(1)} mp.` : ''
     const gcEn = s.gcMs && s.gcMs >= 200 ? ` Of this, memory clean-up: ${(s.gcMs / 1000).toFixed(1)} s.` : ''
+    const whyHu = s.cause ? ` Amit az okáról látni: ${describeCause(s.cause, 'hu')}` : ''
+    const whyEn = s.cause ? ` What can be seen about the cause: ${describeCause(s.cause, 'en')}` : ''
+    if (s.wholeProcess) {
+      // #1031: naming "what was running" here would point at the program for a stop that was not one of its steps.
+      await send(ol(
+        `Figyelmeztetés: a Marveen ${secs} mp-re megállt. A program lépéseitől külön futó figyelő része is állt, vagyis az egész folyamat nem futott. Ez arra utal, hogy a gép (a virtuális gép vagy a lemeze) akadt meg, nem a felület egyik művelete. A gép a megállás végén mérve: ${describePressure(s.pressure ?? null, 'hu')}.${whyHu}`,
+        `Warning: Marveen stood still for ${secs} s. The watcher that runs apart from the program's own steps stood still too, so the whole process did not run. This points to the machine (the virtual machine or its disk) stalling, not to one operation of the dashboard. The machine, measured as the stop ended: ${describePressure(s.pressure ?? null, 'en')}.${whyEn}`,
+      ))
+      return true
+    }
     await send(ol(
-      `Figyelmeztetés: a dashboard ${secs} mp-re lefagyott. Ami futott: ${what}. ${machineHu}${gcHu} Részletek: GET /api/perf/stalls.`,
-      `Warning: the dashboard froze for ${secs} s. What was running: ${what}. ${machineEn}${gcEn} Details: GET /api/perf/stalls.`,
+      `Figyelmeztetés: a dashboard ${secs} mp-re lefagyott. Ami futott: ${what}. ${machineHu}${gcHu}${whyHu}`,
+      `Warning: the dashboard froze for ${secs} s. What was running: ${what}. ${machineEn}${gcEn}${whyEn}`,
     ))
     return true
   } catch (e) {
@@ -432,14 +472,19 @@ export function startEventLoopWatch(): void {
   startStallSampler()
   startPressureWatch()
   startGcWatch()
+  startDiskReadings()
   // The lag is the gap on the MONOTONIC clock. The wall clock (Date.now) can be stepped forward by the system: on this
   // WSL machine it jumped ~2.1 s every ~34.5 s while the monotonic clock ran on, which was counted as a 2.1 s freeze
   // (and told to the owner) with nothing blocked (#865). Date.now() stays only as the timestamp of the record.
   let expected = performance.now() + TICK_MS
+  let pollsAtTick = watcherPolls()
   timer = setInterval(() => {
     const mono = performance.now()
     if (beat) Atomics.add(beat, 0, 1)
-    noteLag(mono - expected, Date.now())
+    const lag = mono - expected
+    const polls = watcherPolls()
+    noteLag(lag, Date.now(), undefined, wholeProcessStood(lag, pollsAtTick, polls))
+    pollsAtTick = polls
     expected = mono + TICK_MS
   }, TICK_MS)
   timer.unref()
