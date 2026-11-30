@@ -2369,6 +2369,8 @@ export interface CodeWorker {
  *  silence is far outside normal jitter -- a restart or a slow network round
  *  cannot reach it, only an actually stopped worker can. */
 export const WORKER_STALE_MS = 5 * 60 * 1000
+/** #1031: how old the stored sign of life may get before an unchanged one is written again. Far below WORKER_STALE_MS. */
+export const WORKER_SEEN_WRITE_MS = 30 * 1000
 
 /** Stamped by every worker-authenticated call (discovery, claim, heartbeat,
  *  result). Presence is a side effect of doing the job, never a separate
@@ -2395,6 +2397,19 @@ export function recordCodeWorkerSeen(
   const id = (host || 'windows').trim().slice(0, 120) || 'windows'
   const own = typeof project === 'string' && project.trim() ? normalizeAlias(project) || null : null
   const ver = typeof version === 'string' && version.trim() ? version.trim().slice(0, 40) : null
+  // #1031: an idle worker claims every 3 s. Writing each unchanged sign of life kept the main thread at the disk
+  // all day, and a synchronous write made while the disk stalls freezes the whole dashboard (measured 2026-11-30:
+  // 8.4 s in state D, do_get_write_access). A claim/heartbeat that changes nothing is only a read until the
+  // stored stamp is WORKER_SEEN_WRITE_MS old.
+  if (action === 'claim' || action === 'heartbeat') {
+    const prev = getDb().prepare('SELECT last_seen_at, last_action, sessions_reported, worker_version, project FROM code_workers WHERE host = ?')
+      .get(id) as { last_seen_at: number; last_action: string | null; sessions_reported: number | null; worker_version: string | null; project: string | null } | undefined
+    if (prev && prev.last_action === action
+      && now >= prev.last_seen_at && now - prev.last_seen_at < WORKER_SEEN_WRITE_MS
+      && (sessionsReported === undefined || sessionsReported === prev.sessions_reported)
+      && (ver === null || ver === prev.worker_version)
+      && (own === null || own === prev.project)) return
+  }
   getDb().prepare(
     `INSERT INTO code_workers (host, last_seen_at, last_action, sessions_reported, worker_version, project)
      VALUES (@host, @now, @action, @reported, @version, @project)
