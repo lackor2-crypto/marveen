@@ -246,6 +246,8 @@ function ensureTables(): void {
   try { db.exec('ALTER TABLE code_sessions ADD COLUMN marvin_owned INTEGER NOT NULL DEFAULT 0') } catch { /* mar letezik */ }
   // #923: a per-project pause (this project's queued tasks wait; every other project keeps running).
   try { db.exec('ALTER TABLE code_sessions ADD COLUMN paused INTEGER NOT NULL DEFAULT 0') } catch { /* already there */ }
+  // #1037: set once the owner has stopped or started this programmer; discovery silence no longer removes it.
+  try { db.exec('ALTER TABLE code_sessions ADD COLUMN owner_kept INTEGER NOT NULL DEFAULT 0') } catch { /* already there */ }
   try { db.exec('ALTER TABLE code_tasks ADD COLUMN start_fresh INTEGER NOT NULL DEFAULT 0') } catch { /* mar letezik */ }
   // Kartya 15e9476a (#276): a futas KOZBENI beszelgetes, a worker heartbeatjebol.
   try { db.exec('ALTER TABLE code_tasks ADD COLUMN run_session_id TEXT') } catch { /* mar letezik */ }
@@ -496,7 +498,7 @@ export function codeTaskHeldByPause(taskId: string): boolean {
 /** #923: pause / resume ONE project. Returns false when the project does not exist. */
 export function setCodeProjectPaused(project: string, paused: boolean): boolean {
   ensureTables()
-  const r = getDb().prepare(`UPDATE code_sessions SET paused = ? WHERE project = ?`).run(paused ? 1 : 0, normalizeAlias(project))
+  const r = getDb().prepare(`UPDATE code_sessions SET paused = ?, owner_kept = 1 WHERE project = ?`).run(paused ? 1 : 0, normalizeAlias(project))
   return r.changes > 0
 }
 
@@ -871,7 +873,15 @@ export function listBusyCodeTaskWorkspaces(nameFor: (cardRef: string | null, tas
  * simply never acted on that silence. Measured 2026-08-22: three deleted test
  * workspaces stayed in the project list after their folders were gone.
  *
- * Three things are deliberately NOT pruned:
+ * A programmer the owner has STOPPED (or started), or one that has ever been given work, is
+ * not pruned either (#1037, 2026-11-29): the machine's transcripts of the stock
+ * project disappeared, discovery fell silent, and the stopped card vanished
+ * together with its Stop -- nothing left to switch back on. Such a card goes
+ * only through the owner's Remove button; a new task to it starts a fresh
+ * conversation. `disposable` names folders whose history does not count
+ * (temporary ones).
+ *
+ * Also deliberately NOT pruned:
  *   * a PINNED row -- that is the owner's own map, not a discovery guess;
  *   * a row belonging to a DIFFERENT host -- one worker knows nothing about
  *     another machine's folders, and pruning on its behalf would empty the map
@@ -879,18 +889,25 @@ export function listBusyCodeTaskWorkspaces(nameFor: (cardRef: string | null, tas
  *   * a project with a QUEUED or RUNNING task -- one dropped report (a locked
  *     transcript, a half-written file) would otherwise orphan live work.
  */
-export function pruneUnreportedCodeSessions(host: string, reportedProjects: string[]): string[] {
+export function pruneUnreportedCodeSessions(
+  host: string,
+  reportedProjects: string[],
+  disposable: (workspacePath: string) => boolean = () => false,
+): string[] {
   ensureTables()
   const keep = new Set(reportedProjects.map((p) => normalizeAlias(p)))
   const busy = getDb().prepare(
     `SELECT 1 FROM code_tasks WHERE project = ? AND status IN ('queued', 'running') LIMIT 1`,
   )
+  const used = getDb().prepare(`SELECT 1 FROM code_tasks WHERE project = ? LIMIT 1`)
+  const ownerKept = getDb().prepare(`SELECT 1 FROM code_sessions WHERE project = ? AND (paused = 1 OR owner_kept = 1)`)
   const removed: string[] = []
   for (const session of listCodeSessions()) {
-    if (session.pinned) continue
+    if (session.pinned || ownerKept.get(session.project)) continue
     if (!session.host || session.host !== host) continue
     if (keep.has(session.project)) continue
     if (busy.get(session.project)) continue
+    if (used.get(session.project) && !disposable(session.workspacePath)) continue
     if (deleteCodeSession(session.project)) removed.push(session.project)
   }
   return removed

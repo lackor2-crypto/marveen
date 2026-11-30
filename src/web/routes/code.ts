@@ -1272,7 +1272,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       )
     }
     // A project worker sees one folder, so its silence says nothing about the others.
-    const pruned = workerProject ? [] : pruneUnreportedCodeSessions(body.host ?? 'windows', registered)
+    const pruned = workerProject ? [] : pruneUnreportedCodeSessions(body.host ?? 'windows', registered, isTempWorkspacePath)
     if (pruned.length > 0) logger.info({ host: body.host, pruned }, 'code-bridge: dropped sessions no longer reported')
     // A valasz VISZI a bezaras-kereseket: a worker nem tud bejovo hivast
     // fogadni (nincs nyitott portja), a jelentes viszont percenkent megy.
