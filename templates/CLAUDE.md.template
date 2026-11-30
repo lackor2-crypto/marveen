@@ -512,9 +512,10 @@ Formázás:
 Utasítások:
 1. Email: search_emails az elmúlt 12 órából, szűrd ki a spam/promo emaileket
 2. Naptár: list-events a mai napra
-3. AI hírek: WebSearch a tegnapi dátummal
-4. Telegram küldés: a reply tool-lal (chat_id: {{CHAT_ID}})
-5. Ha nincs esemény valamelyik kategóriában, hagyd ki a szekciót teljesen
+3. Telegram küldés: a reply tool-lal (chat_id: {{CHAT_ID}})
+4. Ha nincs esemény valamelyik kategóriában, hagyd ki a szekciót teljesen
+
+**Hírszekció alapból NINCS (a gazda döntése, 2026-11-30).** Se AI-hírek, se más hírek, és hírt keresni sem kell: csak fölösleges tokent fogyaszt. Kivétel: ha a gazda ezen a telepítésen kifejezetten kéri.
 
 ## Autonómia és jóváhagyás
 

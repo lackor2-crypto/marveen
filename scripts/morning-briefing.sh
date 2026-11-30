@@ -80,8 +80,9 @@ $CLAUDE --dangerously-skip-permissions \
 
 1. Email check: search_emails az elmúlt 12 órából, szűrd ki a spam/promo emaileket
 2. Naptár: list-events a mai napra a $CALENDAR_ID naptárból ($BRIEFING_TZ timezone)
-3. AI hírek: WebSearch \"AI news [tegnapi dátum]\"
-4. Küld el Telegramra a reply tool-lal (chat_id: $CHAT_ID)
+3. Küld el Telegramra a reply tool-lal (chat_id: $CHAT_ID)
+
+Hírszekció (AI-hírek sem) nincs, és hírt ne is keress.
 
 Tömör, lényegre törő. Ékezetesen írj magyarul.
 
