@@ -353,6 +353,12 @@ export function normalizeAlias(raw: string): string {
     .slice(0, ALIAS_MAX)
 }
 
+/** What the pre-2026-08-23 rule made of a folder name: accented letters were thrown away with the rest. */
+function legacyAliasFromWorkspacePath(workspacePath: string): string {
+  const last = workspacePath.replace(/[/\\]+$/, '').split(/[/\\]/).pop() ?? ''
+  return last.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '').slice(0, ALIAS_MAX)
+}
+
 /** Egyszeri atnevezes a REGI (ekezetet eldobo) aliasokrol az ujakra.
  *
  *  Enelkul a `fejleszts` sor bent maradna, a felderites melle regisztralna a
@@ -371,6 +377,9 @@ export function migrateLegacyAliases(renameRole?: (from: string, to: string) => 
     if (!row) continue
     const want = aliasFromWorkspacePath(row.workspacePath)
     if (!want || want === row.project) continue
+    // #1043: ONLY the row that carries the old rule's own mistake. A name the owner gave is not the folder's name
+    // and is not touched -- this step runs at every start and renamed the owner's "probaprogramozo" to "f".
+    if (row.project !== legacyAliasFromWorkspacePath(row.workspacePath)) continue
     if (getCodeSession(want)) continue // a helyes nev mar letezik: nem irunk felul semmit
     db.prepare(`UPDATE code_sessions SET project = ? WHERE project = ?`).run(want, row.project)
     db.prepare(`UPDATE code_tasks SET project = ? WHERE project = ?`).run(want, row.project)
@@ -890,6 +899,20 @@ export function listBusyCodeTaskWorkspaces(nameFor: (cardRef: string | null, tas
  *     transcript, a half-written file) would otherwise orphan live work.
  */
 /** #1043: a row the owner made: discovery's cleanup never removes it, without pinning it. */
+export function isPrefaceTitle(title: string | null | undefined): boolean {
+  return /^\s*\[(KOD-HID ELOHANG|CODE BRIDGE PREFACE)/i.test(title ?? '')
+}
+
+/** The first line of the newest task that ran in this conversation. */
+export function taskTitleForConversation(sessionId: string): string | null {
+  ensureTables()
+  const row = getDb().prepare(
+    `SELECT prompt FROM code_tasks WHERE run_session_id = ? OR session_id = ? ORDER BY created_at DESC LIMIT 1`,
+  ).get(sessionId, sessionId) as { prompt?: string } | undefined
+  const line = (row?.prompt ?? '').split('\n').find((l) => l.trim())?.trim() ?? ''
+  return line ? line.slice(0, 80) : null
+}
+
 export function keepCodeSessionForOwner(project: string): void {
   ensureTables()
   getDb().prepare('UPDATE code_sessions SET owner_kept = 1 WHERE project = ?').run(normalizeAlias(project))
@@ -965,6 +988,28 @@ function rowToTask(row: Record<string, unknown>): CodeTask {
  *  Sorrend: a worker jelentese (`runSessionId`) nyer; folytatasnal a claim-kori
  *  ful maga a futas helye; egy friss futasnal jelentes nelkul `null` -- a nulla
  *  itt "nem latom a fulet", nem "nincs futas", ezert nem talalunk ki egyet. */
+/** How long a just-finished conversation is trusted although the executor has not listed it yet. */
+const COMPOSER_UNLISTED_MS = 10 * 60_000
+
+const isComposerTask = (t: { origin: string | null; requestedBy: string | null }): boolean => t.origin === 'dashboard' && t.requestedBy === 'dashboard'
+
+/** The conversation the previous composer message of this programmer ran in, if it can still be continued. */
+function composerConversation(task: CodeTask, workspacePath: string, now: number): string | null {
+  if (!isComposerTask(task) || task.cardRef || task.prompt.trim().startsWith('/')) return null
+  const row = getDb().prepare(
+    `SELECT * FROM code_tasks WHERE project = ? AND id != ? AND origin = 'dashboard' AND requested_by = 'dashboard'
+       AND target_session_id IS NULL AND prompt NOT LIKE '/%' AND status = 'done' AND COALESCE(workspace_path, '') != ''
+     ORDER BY finished_at DESC LIMIT 1`,
+  ).get(task.project, task.id) as Record<string, unknown> | undefined
+  if (!row) return null
+  const prev = getCodeTask(String(row['id']))
+  const id = prev ? effectiveRunSessionId(prev) : null
+  if (!id) return null
+  const listed = listCodeCandidates().some((c) => c.sessionId === id && sameWorkspace(c.workspacePath, workspacePath))
+  // Not listed and not recent: it may be gone, and resuming a missing conversation fails. A new one always works.
+  return listed || now - Number(row['finished_at'] ?? 0) < COMPOSER_UNLISTED_MS ? id : null
+}
+
 export function effectiveRunSessionId(task: Pick<CodeTask, 'sessionId' | 'runSessionId' | 'startFresh'>): string | null {
   if (task.runSessionId) return task.runSessionId
   if (task.startFresh) return null
@@ -1771,7 +1816,11 @@ export function claimNextCodeTask(host: string, now = Date.now(), lane?: CodeCla
       // A megcimzett ful ERŐSEBB mindennel: aki egy konkret fulet valasztott,
       // annak a feladata nem csuszhat at sem a tema-folytatasba, sem abba, ami
       // kozben a legfrissebb lett.
-      const runIn = task.targetSessionId ?? (topic && topic.kind === 'reuse' ? topic.sessionId : session.sessionId)
+      // #1043 (Boss TG 11304, "A"): the dashboard composer is a conversation. A message without a chosen tab, card topic
+      // or "new conversation" continues what the previous such message ran in -- only a conversation Marveen itself
+      // started, never a tab the owner opened by hand (#252).
+      const continued = !forcedFresh && !task.targetSessionId && !(topic && topic.kind === 'reuse') ? composerConversation(task, session.workspacePath, now) : null
+      const runIn = task.targetSessionId ?? continued ?? (topic && topic.kind === 'reuse' ? topic.sessionId : session.sessionId)
       // Kartya 032aa826 ota: cimzes NELKUL a projekt "aktualis" beszelgetese a
       // felderites altal legutobb latott ful -- ez lehet olyan is, amit a tulaj
       // EPP KEZZEL hasznal (pl. MetaTrader programozas), es a dispatch
@@ -1779,7 +1828,7 @@ export function claimNextCodeTask(host: string, now = Date.now(), lane?: CodeCla
       // ahhoz, hogy ne friss beszelgetes induljon, TEMA-egyezes kell (ugyanaz a
       // kartya, meg nem lezart, meg lathato szalban). Kulonben a worker friss,
       // ures beszelgetest indit (lasd marvin-code-worker.ps1 Invoke-CodeTask).
-      const startFresh = !task.targetSessionId && (forcedFresh || topic === null || topic.kind !== 'reuse')
+      const startFresh = !task.targetSessionId && !continued && (forcedFresh || topic === null || topic.kind !== 'reuse')
       if (!startFresh && runIn && conversationInUse(task.project, runIn)) continue
       db.prepare(
         `UPDATE code_tasks

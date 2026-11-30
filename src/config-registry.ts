@@ -904,6 +904,15 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     requiresRestart: false,
   },
   {
+    key: 'CODE_BOT_PROJECT',
+    type: 'string',
+    default: '',
+    description: 'Melyik VS Code programozóé a közös Telegram kód-bot. A bot csak ennek a programozónak ad át üzenetet, és csak ő ír rá. A többi programozó csak saját bottal ír Telegramra. Üresen: a kitűzött vagy az egyetlen programozó kapja. Azonnal érvényes.',
+    module: 'kodhid',
+    secret: false,
+    requiresRestart: false,
+  },
+  {
     key: 'CODE_PERMISSION_MODE',
     type: 'string',
     default: 'acceptEdits',

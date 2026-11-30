@@ -23,6 +23,7 @@ import { resolveOwnerChatId } from '../owner-chat.js'
 import { CODE_BOT_TOKEN, TELEGRAM_BOT_TOKEN, APP_LANG } from '../config.js'
 import { logger } from '../logger.js'
 import { listCodeBots, getCodeProjectSettings } from './code-bridge-project-settings.js'
+import { sharedBotProject } from './code-shared-bot.js'
 import { formatDuration, formatLimitReset, type CodeTask, type CodeBridgeLimit } from './code-bridge-store.js'
 import { getApproval, getKanbanCard, listApprovalVerifications, createAgentMessage } from '../db.js'
 import { ol } from '../owner-lang.js'
@@ -39,9 +40,9 @@ export function tokenForTask(task: CodeTask): string {
   return tokensForTask(task)[0] ?? ''
 }
 
-/** In order of preference. #1005: a Telegram request is answered by the bot that received it; anything else by
- *  the programmer's own bot, with the shared and main bot behind it (the owner may never have opened the new
- *  bot's chat, and Telegram refuses to message them there). */
+/** #1005: a Telegram request is answered by the bot that received it. #1043 (Boss TG 11300): anything else goes ONLY
+ *  to the bot attached to the programmer -- its own, or the shared one if that belongs to it. A programmer without a
+ *  bot sends nothing to Telegram; the dashboard shows its answer. */
 export function tokensForTask(task: CodeTask): string[] {
   const fallback = CODE_BOT_TOKEN || TELEGRAM_BOT_TOKEN
   let preferred = ''
@@ -55,8 +56,10 @@ export function tokensForTask(task: CodeTask): string[] {
     logger.warn({ err, task: task.id }, 'code-bridge: bot settings unreadable, using the shared bot')
   }
   if (task.origin === 'telegram') return [preferred || fallback].filter(Boolean)
-  if (!preferred) return [fallback].filter(Boolean)
-  return [...new Set([preferred, CODE_BOT_TOKEN, TELEGRAM_BOT_TOKEN].filter(Boolean))]
+  if (preferred) return [preferred]
+  if (task.project === sharedBotProject()) return [fallback].filter(Boolean)
+  // A Workbench chat answer whose conversation was not found must not be lost.
+  return task.origin === 'workbench' ? [TELEGRAM_BOT_TOKEN].filter(Boolean) : []
 }
 
 /** Sends every part with the first bot that accepts it. */

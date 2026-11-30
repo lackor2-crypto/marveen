@@ -40,6 +40,7 @@ import { classifyTopic, parseTopicAnswer, type TopicVerdict } from './code-topic
 import { shortId, chunkMessage } from './code-bridge-notify.js'
 import { transcribeWithBotToken } from './routes/voice.js'
 import { listCodeBots, getCodeProjectSettings, type CodeBot } from './code-bridge-project-settings.js'
+import { sharedBotProject } from './code-shared-bot.js'
 import { ol, uiString } from '../owner-lang.js'
 
 // Re-exported for callers/tests that historically imported it from here --
@@ -182,9 +183,11 @@ function writeOffset(file: string, offset: number): void {
 
 // ---- which projects a bot serves ----------------------------------------
 
-/** An own bot (#1005) serves the project(s) that name it; the shared bot (or no bot given) serves every one. */
+/** #1043: a bot serves only the programmer(s) it is attached to: an own bot (#1005) the ones that name it, the shared
+ *  bot the one chosen for it. Without a bot (a command read by Marvin's own bot) every programmer is reachable. */
 function botServes(bot: CodeBot | undefined, project: string): boolean {
-  return !bot || bot.shared || bot.projects.includes(project)
+  if (!bot) return true
+  return bot.shared ? project === sharedBotProject() : bot.projects.includes(project)
 }
 
 function sessionsFor(bot: CodeBot | undefined) {
@@ -192,10 +195,10 @@ function sessionsFor(bot: CodeBot | undefined) {
 }
 
 function otherBotReply(bot: CodeBot, project: string): string {
-  const mine = bot.projects.join(', ')
+  const mine = (bot.shared ? sharedBotProject() : bot.projects.join(', ')) || '-'
   return ol(
-    `Ez a bot csak ezt a programozot szolgalja ki: ${mine}. A(z) "${project}" projektnek a kozos kod-boton vagy a sajat botjan irj.`,
-    `This bot only serves: ${mine}. For the project "${project}" write to the shared code bot or to that project's own bot.`,
+    `Ez a bot csak ezt a programozot szolgalja ki: ${mine}. A(z) "${project}" programozot a sajat botjan vagy a vezerlopultrol ered el.`,
+    `This bot only serves: ${mine}. Reach the programmer "${project}" through its own bot or from the dashboard.`,
   )
 }
 
@@ -330,7 +333,7 @@ export function handleCodeCommand(cmd: ParsedCommand, chatId: string, from: stri
     // a rovid azonosito, amit Marvin (vagy a tulaj) atadhat a feladatnak.
     case 'tabs': {
       const all = listCodeTabs()
-      const view = { ...all, projects: all.projects.filter((p) => !bot || bot.shared || (!!p.project && bot.projects.includes(p.project))) }
+      const view = { ...all, projects: all.projects.filter((p) => !bot || (!!p.project && botServes(bot, p.project))) }
       const wanted = normalizeAlias(cmd.args.trim())
       const shown = wanted
         ? view.projects.filter(
@@ -603,6 +606,12 @@ export function plainTextTask(text: string, chatId: string, from: string, bot?: 
       return !own || own === bot.token
     })
     if (without.length > 0) candidates = without
+  }
+  if (bot?.shared && candidates.length === 0 && listCodeSessions().length > 0) {
+    return ol(
+      'Ez a bot most egyik programozohoz sincs kotve. A vezerlopulton: Kod-hid, Beallitasok, Telegram kod-bot -- valaszd ki, melyike legyen.',
+      'This bot is not attached to any programmer. On the dashboard: Code bridge, Settings, Telegram code bot -- choose whose it is.',
+    )
   }
   const pick = defaultProjectForPlainText(candidates)
   if ('project' in pick) return enqueueFromTelegram(pick.project, null, text, chatId, from, bot)

@@ -1,5 +1,6 @@
 // #1005: every external programmer has its own settings, may have its own Telegram code bot and its own Windows
 // executor. Before this the bridge had one of each for all of them.
+import { setOverride } from '../settings-store.js'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { Readable } from 'node:stream'
 import { readFileSync } from 'node:fs'
@@ -136,6 +137,7 @@ describe('own Telegram bot (#1005)', () => {
   })
 
   it('serves only its programmer; a plain sentence needs no project name', async () => {
+    setOverride('CODE_BOT_PROJECT', 'bravo') // #1043: the shared bot belongs to one programmer
     await settings('alpha', { botToken: OWN })
     const { shared, own } = bots()
     expect(replyForInbound('/projects', '1', 'o', true, own)).toContain('alpha')
@@ -148,12 +150,13 @@ describe('own Telegram bot (#1005)', () => {
     expect(queued.find((t) => t.project === 'alpha')?.botKey).toBe(own.key)
   })
 
-  it('the answer comes from the bot that was asked, else from the programmer own bot first', async () => {
+  it('the answer comes from the bot that was asked, else only from the bot attached to the programmer', async () => {
+    setOverride('CODE_BOT_PROJECT', 'bravo')
     await settings('alpha', { botToken: OWN })
     const { shared, own } = bots()
     expect(tokensForTask(task('alpha', { origin: 'telegram', chatId: '1', botKey: own.key }))).toEqual([OWN])
     expect(tokensForTask(task('alpha', { origin: 'telegram', chatId: '1', botKey: shared.key }))).toEqual([SHARED])
-    expect(tokensForTask(task('alpha'))).toEqual([OWN, SHARED])
+    expect(tokensForTask(task('alpha'))).toEqual([OWN]) // #1043: never through another programmer's bot
     expect(tokensForTask(task('bravo'))).toEqual([SHARED])
   })
 })
