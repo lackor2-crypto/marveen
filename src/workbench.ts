@@ -23,7 +23,7 @@
  * oket -- kulon migracios lepes nem kell.
  */
 import { withChatKeys } from './workbench-chat-case.js'
-import { addBlock, addSection, hasDocModel, imageBlockPathOk, BLOCK_TEXT_MAX, SECTION_TITLE_MAX } from './workbench-docmodel.js'
+import { addBlock, addSection, hasDocModel, imageBlockPathOk, SECTION_TITLE_MAX } from './workbench-docmodel.js'
 import { randomUUID } from 'node:crypto'
 import { basename as basenamePath } from 'node:path'
 import { getDb } from './db.js'
@@ -401,7 +401,7 @@ export function convertWorkItemToDocument(id: string): ConvertToDocumentResult {
         if (imageBlockPathOk(path)) add('image', path)
         if (p.caption?.trim()) add('paragraph', p.caption)
       } else if (p.text?.trim()) {
-        for (let at = 0; at < p.text.length; at += BLOCK_TEXT_MAX) add('paragraph', p.text.slice(at, at + BLOCK_TEXT_MAX))
+        add('paragraph', p.text)
       }
     }
   })()
@@ -612,8 +612,6 @@ export function countWorkItems(projectId: string): number {
 export const WORK_ITEM_PART_KINDS = ['text', 'image'] as const
 export type WorkItemPartKind = typeof WORK_ITEM_PART_KINDS[number]
 
-/** Egy szoveg-blokk felso hatara. Egy poszt, nem egy konyv. */
-export const PART_TEXT_MAX = 20_000
 /** A felirat egy sor. */
 export const PART_CAPTION_MAX = 500
 
@@ -700,7 +698,7 @@ export interface AddWorkItemPartInput {
 }
 
 export type PartErrorCode =
-  | 'bad_kind' | 'text_required' | 'text_too_long' | 'asset_required' | 'caption_too_long' | 'part_not_found'
+  | 'bad_kind' | 'text_required' | 'asset_required' | 'caption_too_long' | 'part_not_found'
 
 export type AddWorkItemPartResult =
   | { ok: true; part: WorkItemPartRow }
@@ -722,7 +720,6 @@ export function addWorkItemPart(input: AddWorkItemPartInput): AddWorkItemPartRes
   const assetPath = String(input.asset_path ?? '').trim()
   if (kind === 'text') {
     if (!text.trim()) return { ok: false, code: 'text_required' }
-    if (text.length > PART_TEXT_MAX) return { ok: false, code: 'text_too_long' }
   } else if (!assetPath) {
     return { ok: false, code: 'asset_required' }
   }
@@ -772,7 +769,6 @@ export function updateWorkItemPart(id: string, input: UpdateWorkItemPartInput, w
   if (input.text !== undefined) {
     const v = String(input.text ?? '')
     if (part.kind === 'text' && !v.trim()) return { ok: false, code: 'text_required' }
-    if (v.length > PART_TEXT_MAX) return { ok: false, code: 'text_too_long' }
     text = part.kind === 'text' ? v : (v.trim() || null)
   }
   let caption = part.caption

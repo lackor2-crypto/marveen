@@ -59,7 +59,7 @@ import {
   ensureWorkbenchTables, createWorkItem, getWorkItem, getWorkItemVersion, listWorkItems, setWorkItemPinned, setWorkItemInternal, convertWorkItemToDocument, listDeletedWorkItems, setWorkItemDeleted, setWorkItemTypePresentation, purgeWorkItem,
   listWorkItemParts, addWorkItemPart, updateWorkItemPart, moveWorkItemPart, removeWorkItemPart,
   createWorkItemVersion, setWorkItemVersionMeta, restoreWorkItemVersion, deleteWorkItemVersion, listWorkItemVersionsView,
-  WORK_ITEM_TYPES, WORK_ITEM_STATUSES, WORK_ITEM_PART_KINDS, TITLE_MAX, PART_TEXT_MAX, PART_CAPTION_MAX,
+  WORK_ITEM_TYPES, WORK_ITEM_STATUSES, WORK_ITEM_PART_KINDS, TITLE_MAX, PART_CAPTION_MAX,
   type WorkItemRow,
 } from '../../workbench.js'
 import { writeProjectFile, writeProjectNote, projectFileTarget, makeProjectFolder, safeFileName, freeFileName, ensureProjectHasFolder, TRIGGER_FOLDER_NAMES } from '../../project-files.js'
@@ -875,10 +875,6 @@ const MESSAGES: Record<string, { hu: string; en: string }> = {
   text_required: {
     hu: 'Írj valamit a szöveges részbe (üresen nem tudom hozzáadni).',
     en: 'Write something into the text part (an empty one cannot be added).',
-  },
-  text_too_long: {
-    hu: `Ez a szöveg túl hosszú (legfeljebb ${PART_TEXT_MAX} karakter). Bontsd több szöveges részre.`,
-    en: `This text is too long (${PART_TEXT_MAX} characters at most). Split it into several text parts.`,
   },
   asset_required: {
     hu: 'Nincs megadva, melyik kép kerüljön a munkadarabba.',
