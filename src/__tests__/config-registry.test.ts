@@ -26,7 +26,7 @@ describe('config-registry', () => {
     const src = readFileSync(join(process.cwd(), 'src/web/routes/settings.ts'), 'utf8')
     // GET: the whole ROW is dropped, not just the value -- a masked row would
     // still tell a reader the key exists and is set.
-    expect(src).toContain('SETTINGS_REGISTRY.filter((def) => !def.secret)')
+    expect(src).toContain('SETTINGS_REGISTRY.filter((def) => !def.secret && !def.internal)')
     // POST: refused outright, so a secret can never be written (or logged into
     // the change log) through the generic route.
     expect(src).toContain('Secret settings cannot be changed via this endpoint')

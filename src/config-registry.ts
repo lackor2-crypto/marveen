@@ -52,6 +52,9 @@ export interface SettingDefinition {
   description: string
   module: string
   secret: boolean
+  /** #1043: kept for the code that reads it, never offered on the Settings page: each VS Code programmer has these on
+   *  its own card. */
+  internal?: boolean
   requiresRestart: boolean
   /**
    * Required whenever requiresRestart is true (enforced by
@@ -896,6 +899,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   // Kod-hid page (which writes through setOverride, same validation).
   {
     key: 'CODE_BRIDGE_ENABLED',
+    internal: true,
     type: 'boolean',
     default: '1',
     description: 'A kod-hid fokapcsoloja. Kikapcsolva minden /api/code/* vegpont 503-at ad, a sor nem mozdul, es a Windows-oldali worker nem kap munkat. A mar felvett feladatok nem vesznek el, csak varnak. A valtas azonnal ervenyes, ujrainditas nem kell.',
@@ -905,6 +909,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'CODE_BOT_PROJECT',
+    internal: true,
     type: 'string',
     default: '',
     description: 'Melyik VS Code programozóé a közös Telegram kód-bot. A bot csak ennek a programozónak ad át üzenetet, és csak ő ír rá. A többi programozó csak saját bottal ír Telegramra. Üresen: a kitűzött vagy az egyetlen programozó kapja. Azonnal érvényes.',
@@ -914,6 +919,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'CODE_PERMISSION_MODE',
+    internal: true,
     type: 'string',
     default: 'acceptEdits',
     valueSet: ['acceptEdits', 'bypassPermissions', 'default', 'plan'],
@@ -925,6 +931,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'CODE_MODEL',
+    internal: true,
     type: 'string',
     default: '',
     valueSet: ['', ...CLAUDE_MODEL_IDS],
@@ -936,6 +943,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'CODE_BOT_TOKEN',
+    internal: true,
     type: 'string',
     default: '',
     description: 'A DEDIKALT Telegram kod-bot tokenje (BotFather -> /newbot). Azert kell sajat bot, mert egy tokent egyszerre egy getUpdates fogyaszto olvashat, es a fo bot slotjat Marvin csatorna-pluginje birtokolja (masodik olvaso = 409 Conflict). Uresen hagyva minden mas mukodik, csak Telegramrol nem lehet kozvetlenul feladni.',
@@ -946,19 +954,10 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'CODE_BOT_ALLOWED_CHAT_IDS',
+    internal: true,
     type: 'string',
     default: '',
     description: 'Vesszovel elvalasztott chat-azonositok, amelyek hasznalhatjak a kod-botot. Uresen hagyva csak a tulajdonos chatje. Ismeretlen chat uzenetere nincs valasz -- meg hibauzenet sem, ami elarulna, hogy a bot letezik.',
-    module: 'kodhid',
-    secret: false,
-    requiresRestart: true,
-    restartTarget: 'dashboard',
-  },
-  {
-    key: 'CODE_BRIDGE_EXCLUDE',
-    type: 'string',
-    default: '',
-    description: 'Vesszos alias-lista, amit a hid SOHA nem regisztral es nem fogad el. Ide az a workspace valo, amelyikben eppen beszelgetsz: kulonben a felderites ujra bejegyzi, es egy feladat a nyitott panel ala irna.',
     module: 'kodhid',
     secret: false,
     requiresRestart: true,

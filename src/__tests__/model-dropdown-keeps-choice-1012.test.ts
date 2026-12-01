@@ -76,6 +76,5 @@ describe('a refilled model dropdown keeps the choice (#1012)', () => {
 
   it('every refill of the model groups goes through the same guard', () => {
     for (const name of ['loadAvailableModels', 'loadOllamaModels']) expect(source(name)).toContain('rememberModelChoices()')
-    expect(APP).toContain("keepSelectValue(model, cfg.CODE_MODEL || '')")
   })
 })

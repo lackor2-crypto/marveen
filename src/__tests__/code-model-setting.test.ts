@@ -100,25 +100,6 @@ describe('a felulet: valaszthato, es kimondja, mi NEM ez', () => {
     expect(INDEX).not.toMatch(/id="cbModel"[\s\S]{0,800}?<option value="claude-/)
   })
 
-  it('az app betolti es menti', () => {
-    expect(APP).toContain("document.getElementById('cbModel')")
-    expect(APP).toMatch(/CODE_MODEL: model \? model\.value : ''/)
-  })
-
-  it('a sugoszoveg MEGKULONBOZTETI a beallitast a kartyan latszo merestol', () => {
-    // Ez a felreertes maga volt a kerdes kiindulopontja -- a szovegnek ki kell
-    // mondania, kulonben a tulaj ujra azt hiszi, a kartya erteket allitja.
-    const hu = /'cb\.ops\.model_help': '([^']*)'/.exec(HU)
-    expect(hu, 'nincs magyar sugo a modell-valasztohoz').not.toBeNull()
-    expect(hu![1]).toMatch(/mérés/)
-  })
-
-  it('minden uj kulcs megvan magyarul ES angolul', () => {
-    for (const key of ['cb.ops.model_label', 'cb.ops.model_default', 'cb.ops.model_help']) {
-      expect(HU.includes(`'${key}'`), `hianyzik a magyar ${key}`).toBe(true)
-      expect(EN.includes(`'${key}'`), `hianyzik az angol ${key}`).toBe(true)
-    }
-  })
 })
 
 // Kanban #281 (Boss #947): a kartya a BEALLITOTT kiadasi-modellt mutassa

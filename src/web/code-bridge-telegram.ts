@@ -33,7 +33,7 @@ import {
   enqueueCodeTask, listCodeSessions, listCodeTasks, latestCodeTaskForProject,
   getCodeTaskByPrefix, getCodeTask, cancelCodeTask, formatDuration, normalizeAlias,
   listCodeTabs, codeTaskQueueAhead, codeTaskHeldByPause,
-  isExcludedProject, resolveProject, openTopicCardForProject, previousChatForProject, markTopicPending, resolveTopicCheck, markTopicAsking, askingTaskForProject, answerTopicQuestion,
+  resolveProject, openTopicCardForProject, previousChatForProject, markTopicPending, resolveTopicCheck, markTopicAsking, askingTaskForProject, answerTopicQuestion,
   type OpenTopicCard,
 } from './code-bridge-store.js'
 import { classifyTopic, parseTopicAnswer, type TopicVerdict } from './code-topic-classifier.js'
@@ -41,6 +41,7 @@ import { shortId, chunkMessage } from './code-bridge-notify.js'
 import { transcribeWithBotToken } from './routes/voice.js'
 import { listCodeBots, getCodeProjectSettings, type CodeBot } from './code-bridge-project-settings.js'
 import { sharedBotProject } from './code-shared-bot.js'
+import { sharedBotToken } from './code-own-settings.js'
 import { ol, uiString } from '../owner-lang.js'
 
 // Re-exported for callers/tests that historically imported it from here --
@@ -598,7 +599,7 @@ export function defaultProjectForPlainText(
 
 /** A plain sentence (or a voice transcript) in the private chat -> a task. */
 export function plainTextTask(text: string, chatId: string, from: string, bot?: CodeBot): string {
-  let candidates = sessionsFor(bot).filter((x) => !isExcludedProject(x.project))
+  let candidates = sessionsFor(bot)
   // A sentence in the shared bot is meant for a programmer without a bot of their own, if there is one (#1005).
   if (bot?.shared) {
     const without = candidates.filter((x) => {
@@ -814,7 +815,7 @@ export function startCodeBotPoller(): boolean {
   let bots: CodeBot[]
   try {
     const sharedChats = CODE_BOT_ALLOWED_CHAT_IDS
-    bots = listCodeBots(CODE_BOT_TOKEN, sharedChats)
+    bots = listCodeBots(sharedBotToken(), sharedChats)
   } catch (err) {
     logger.warn({ err }, 'code-bot: bot list unreadable')
     return false

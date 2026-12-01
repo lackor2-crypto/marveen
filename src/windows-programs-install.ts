@@ -6,7 +6,14 @@ import { promisify } from 'node:util'
 import { PROJECT_ROOT, STORE_DIR, WEB_PORT } from './config.js'
 import { createInstallJob, psQuote } from './windows-install-job.js'
 
-export const executorJob = createInstallJob('code-worker')
+/** #1043: one install job per programmer ('' = the executor without a project), so one programmer's install neither
+ *  blocks another's nor shows up as its result. */
+const executorJobs = new Map<string, ReturnType<typeof createInstallJob>>()
+export function executorJobFor(project = ''): ReturnType<typeof createInstallJob> {
+  let job = executorJobs.get(project)
+  if (!job) { job = createInstallJob(project ? `code-worker-${project}` : 'code-worker'); executorJobs.set(project, job) }
+  return job
+}
 export const persistentWindowsJob = createInstallJob('persistent-windows')
 
 export const EXECUTOR_TASK_NAME = 'MarvinCodeWorker'
@@ -18,13 +25,24 @@ export interface ExecutorPlan {
   baseUrl: string
   /** The dashboard token file, as Windows sees it. The token itself is never put into the script. */
   tokenPath: string
+  /** #1043: one programmer's own executor (the worker's -Project mode): its own task, settings folder and log.
+   *  Empty / absent = the executor without a project. */
+  project?: string
 }
+
+/** The same folder-safe form the worker makes of a project name (marvin-code-worker.ps1, ProjectKey). */
+export const executorProjectKey = (project: string): string => project.replace(/[^A-Za-z0-9._-]/g, '_')
+
+export const executorTaskName = (project = ''): string => (project ? `${EXECUTOR_TASK_NAME}-${project}` : EXECUTOR_TASK_NAME)
 
 /**
  * Nothing of the owner's is overwritten: worker files that are already there stay (the worker updates itself), an existing
  * scheduled task stays, and a worker that is set up for ANOTHER Marveen stops the install instead of being re-pointed.
  */
 export function executorInstallScript(plan: ExecutorPlan): string {
+  const project = (plan.project ?? '').trim()
+  // A name goes onto a command line and into a path: only the shape a programmer's name can have.
+  if (project && !/^[a-z0-9_-]+$/.test(project)) throw new Error(`not a programmer name: ${project}`)
   return [
     "$ErrorActionPreference = 'Stop'",
     `$src = ${psQuote(plan.sourceDir)}`,
@@ -32,6 +50,7 @@ export function executorInstallScript(plan: ExecutorPlan): string {
     `$tokenPath = ${psQuote(plan.tokenPath)}`,
     "$dir = Join-Path $env:USERPROFILE 'marvin-code-worker'",
     "$state = Join-Path $env:LOCALAPPDATA 'marvin-code-worker'",
+    ...(project ? [`$state = Join-Path $state ${psQuote('p-' + executorProjectKey(project))}`] : []),
     "$bridge = Join-Path $state 'bridge.json'",
     'if (Test-Path -LiteralPath $bridge) {',
     '  $saved = Get-Content -Raw -Encoding UTF8 -LiteralPath $bridge | ConvertFrom-Json',
@@ -47,9 +66,9 @@ export function executorInstallScript(plan: ExecutorPlan): string {
     'if (-not (Test-Path -LiteralPath $bridge)) {',
     '  [System.IO.File]::WriteAllText($bridge, (@{ BaseUrl = $base; TokenPath = $tokenPath } | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))',
     '}',
-    `$task = ${psQuote(EXECUTOR_TASK_NAME)}`,
+    `$task = ${psQuote(executorTaskName(project))}`,
     'if (-not (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)) {',
-    "  $action = New-ScheduledTaskAction -Execute ('\"' + (Join-Path $dir 'marvin-code-worker.cmd') + '\"')",
+    "  $action = New-ScheduledTaskAction -Execute ('\"' + (Join-Path $dir 'marvin-code-worker.cmd') + '\"')" + (project ? ` -Argument ${psQuote('-Project ' + project)}` : ''),
     '  $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)',
     '  $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name',
     '  $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive',

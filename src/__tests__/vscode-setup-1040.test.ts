@@ -100,7 +100,7 @@ describe('a new user can find it', () => {
   })
   it('every text it shows exists in both languages', () => {
     const keys = new Set([...script.matchAll(/'(vsc\.[a-z_.]+[a-z_])'/g)].map((m) => m[1]!))
-    for (const id of ['vscode', 'extension', 'bridge', 'worker', 'project']) keys.add(`vsc.${id}.title`)
+    for (const id of ['vscode', 'extension', 'bridge', 'project']) keys.add(`vsc.${id}.title`)
     for (const f of ['no_winget', 'vscode_failed', 'extension_failed', 'did_not_start', 'timeout', 'other']) keys.add(`vsc.fail.${f}`)
     expect(keys.size).toBeGreaterThan(40)
     for (const lang of ['lang/hu.js', 'lang/en.js']) {
@@ -114,14 +114,14 @@ describe('a new user can find it', () => {
     expect(keys).toContain('vsc.err.not_supported')
     for (const lang of ['lang/hu.js', 'lang/en.js']) expect(keys.filter((k) => !read(lang).includes(`'${k}':`)), lang).toEqual([])
   })
-  it('the five steps follow what is measured', () => {
+  it('the four steps follow what is measured', () => {
     const win: { MarvinVsCode?: { _steps(v: unknown, h: unknown): { id: string; done: boolean }[] } } = {}
     new Function('window', 'document', script)(win, { getElementById: () => null })
     const done = (v: object, h: object) => win.MarvinVsCode!._steps(v, h).filter((s) => s.done).map((s) => s.id)
     expect(done({ host: 'wsl', vscode: 'no', extension: 'no' }, { enabled: false })).toEqual([])
     expect(done({ host: 'wsl', vscode: 'unknown', extension: 'unknown' }, {})).toEqual([])
-    expect(done({ host: 'wsl', vscode: 'yes', extension: 'yes' }, { enabled: true, workerOnline: true, sessions: 2 })).toEqual(['vscode', 'extension', 'bridge', 'worker', 'project'])
+    expect(done({ host: 'wsl', vscode: 'yes', extension: 'yes' }, { enabled: true, workerOnline: true, sessions: 2 })).toEqual(['vscode', 'extension', 'bridge', 'project'])
     // the executor of another machine: nothing is missing on this Linux box
-    expect(done({ host: 'linux', vscode: 'no', extension: 'no' }, { enabled: true, workerOnline: true })).toEqual(['vscode', 'extension', 'bridge', 'worker'])
+    expect(done({ host: 'linux', vscode: 'no', extension: 'no' }, { enabled: true, workerOnline: true })).toEqual(['vscode', 'extension', 'bridge'])
   })
 })

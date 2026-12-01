@@ -20,7 +20,8 @@
 
 import { sendTelegramMessage } from './telegram.js'
 import { resolveOwnerChatId } from '../owner-chat.js'
-import { CODE_BOT_TOKEN, TELEGRAM_BOT_TOKEN, APP_LANG } from '../config.js'
+import { TELEGRAM_BOT_TOKEN, APP_LANG } from '../config.js'
+import { sharedBotToken } from './code-own-settings.js'
 import { logger } from '../logger.js'
 import { listCodeBots, getCodeProjectSettings } from './code-bridge-project-settings.js'
 import { sharedBotProject } from './code-shared-bot.js'
@@ -44,11 +45,11 @@ export function tokenForTask(task: CodeTask): string {
  *  to the bot attached to the programmer -- its own, or the shared one if that belongs to it. A programmer without a
  *  bot sends nothing to Telegram; the dashboard shows its answer. */
 export function tokensForTask(task: CodeTask): string[] {
-  const fallback = CODE_BOT_TOKEN || TELEGRAM_BOT_TOKEN
+  const fallback = sharedBotToken() || TELEGRAM_BOT_TOKEN
   let preferred = ''
   try {
     if (task.origin === 'telegram') {
-      if (task.botKey) preferred = listCodeBots(CODE_BOT_TOKEN, []).find((b) => b.key === task.botKey)?.token ?? ''
+      if (task.botKey) preferred = listCodeBots(sharedBotToken(), []).find((b) => b.key === task.botKey)?.token ?? ''
     } else {
       preferred = getCodeProjectSettings(task.project).botToken
     }

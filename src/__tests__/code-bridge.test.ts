@@ -114,18 +114,6 @@ describe('session map', () => {
   })
 })
 
-describe('excluded projects', () => {
-  it('matches the fenced-off alias however the owner spelled it', () => {
-    expect(matchesExcluded('tozsde_telepitesi_mappa', ['Tozsde_Telepitesi_Mappa'])).toBe(true)
-    expect(matchesExcluded('TradingBot', [' tradingbot '])).toBe(true)
-    expect(matchesExcluded('tradingbot', ['marvin'])).toBe(false)
-    // An empty list must not fence off everything -- that would silently kill
-    // the whole bridge on a default install.
-    expect(matchesExcluded('tradingbot', [])).toBe(false)
-    expect(matchesExcluded('', ['tradingbot'])).toBe(false)
-  })
-})
-
 describe('dispatch routing', () => {
   it('a task claimed for one project carries THAT project session, never another', () => {
     seedThree()
@@ -1075,13 +1063,6 @@ describe('#289 repo-worktree windows never become project cards', () => {
     expect(listCodeSessions().some((s) => s.workspacePath === DEVWT)).toBe(false)
   })
 
-  it('end-to-end: a stuck worktree card is removed on the next report', async () => {
-    upsertCodeSession({ project: 'code-273', workspacePath: WT, sessionId: 'dddddddd-0000-4000-8000-000000000012' })
-    expect(getCodeSession('code-273')).toBeTruthy()
-    await report([{ workspacePath: WT, sessionId: 'dddddddd-0000-4000-8000-000000000012' }])
-    expect(getCodeSession('code-273')).toBeFalsy()
-  })
-
   it('end-to-end: even an IN-FLIGHT dispatch worktree is excluded (Boss: never 3+)', async () => {
     // egy epp futo dispatch a code_tasks-ben latszik, NEM duplikalt projekt-kartyakent
     upsertCodeSession(MARVIN)
@@ -1093,8 +1074,8 @@ describe('#289 repo-worktree windows never become project cards', () => {
     cancelCodeTask(task.id)
   })
 
-  it('end-to-end: the REAL live checkout still registers normally', async () => {
+  it('end-to-end: a report never creates a programmer, not even for the live checkout (#1043)', async () => {
     await report([{ workspacePath: PROJECT_ROOT, sessionId: 'dddddddd-0000-4000-8000-000000000014' }])
-    expect(listCodeSessions().some((s) => s.workspacePath === PROJECT_ROOT)).toBe(true)
+    expect(listCodeSessions().some((s) => s.workspacePath === PROJECT_ROOT)).toBe(false)
   })
 })

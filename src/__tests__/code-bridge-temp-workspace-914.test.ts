@@ -94,13 +94,6 @@ describe('discovery: a temporary folder', () => {
     expect(pickFallbackSession('wsl')?.project).toBe('marveen')
   })
 
-  it('removes a card that discovery made of it earlier', async () => {
-    upsertCodeSession({ project: 'teszt', workspacePath: SCRATCH_UNC, sessionId: 'cccccccc-0000-4000-8000-000000000003' }, { fromDiscovery: true })
-    expect(getCodeSession('teszt')).toBeTruthy()
-    await report([{ workspacePath: SCRATCH_UNC, sessionId: 'cccccccc-0000-4000-8000-000000000003' }])
-    expect(getCodeSession('teszt')).toBeFalsy()
-  })
-
   it('stays, when the OWNER connected it by hand (no hidden limit)', async () => {
     upsertCodeSession({ project: 'teszt', workspacePath: SCRATCH_UNC, sessionId: 'dddddddd-0000-4000-8000-000000000004', pinned: true })
     await report([{ workspacePath: SCRATCH_UNC, sessionId: 'dddddddd-0000-4000-8000-000000000004', mtime: 5 }])

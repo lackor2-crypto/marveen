@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { initDatabase } from '../db.js'
-import { resetCodeBridgeTablesForTests, getCodeSession, enqueueCodeTask, claimNextCodeTask, pruneUnreportedCodeSessions, recordCodeCandidates, listCodeSessions } from '../web/code-bridge-store.js'
+import { resetCodeBridgeTablesForTests, getCodeSession, enqueueCodeTask, claimNextCodeTask, recordCodeCandidates, listCodeSessions } from '../web/code-bridge-store.js'
 import { defaultProjectForPlainText } from '../web/code-bridge-telegram.js'
 import { tryHandleCode } from '../web/routes/code.js'
 import { makeWorkFolder, badFolderName } from '../web/code-new-folder.js'
@@ -34,7 +34,7 @@ describe('a new programmer needs no earlier conversation', () => {
     expect(r.status).toBe(200)
     const row = getCodeSession('weboldal')!
     expect(row.sessionId).toMatch(/^[0-9a-f-]{36}$/)
-    pruneUnreportedCodeSessions(row.host ?? 'windows', [])
+    await call('/api/code/sessions', 'POST', { host: 'PC', sessions: [] })
     expect(getCodeSession('weboldal')).toBeTruthy() // a report without the folder does not remove it
     enqueueCodeTask({ project: 'weboldal', prompt: 'hi', origin: 'dashboard' })
     const task = claimNextCodeTask('PC')!
@@ -45,7 +45,7 @@ describe('a new programmer needs no earlier conversation', () => {
     await create('uj', 'F:\\Uj')
     expect(getCodeSession('uj')!.pinned).toBe(false)
     expect(defaultProjectForPlainText(listCodeSessions())).toEqual({ project: 'fo' })
-    pruneUnreportedCodeSessions('windows', [])
+    await call('/api/code/sessions', 'POST', { host: 'windows', sessions: [] })
     expect(getCodeSession('uj')).toBeTruthy()
   })
   it('a single new programmer gets the plain sentence', async () => {

@@ -44,7 +44,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { locateLocalTranscript, readTranscriptTailMeta } from './code-conversation.js'
 import { getDb, getKanbanCard, listKanbanCards, moveKanbanCard, addKanbanComment, type KanbanCard } from '../db.js'
-import { CODE_BRIDGE_EXCLUDE, APP_TZ, MAIN_AGENT_ID } from '../config.js'
+import { APP_TZ, MAIN_AGENT_ID } from '../config.js'
 import { currentWakePhase, wakePhaseHoldsOrigin } from './wake-phase.js'
 import { ensureCodeProjectSettingsTable, listCodeProjectSettings, projectHasOwnWorker } from './code-bridge-project-settings.js'
 import { parseUsageLimitResetAt } from '../usage-limit-reset.js'
@@ -398,22 +398,6 @@ export function aliasFromWorkspacePath(workspacePath: string): string {
   return normalizeAlias(last)
 }
 
-/** Pure form of the exclusion check, so the matching itself is testable without
- *  touching process config. Both sides are normalized: the owner types the alias
- *  in .env the same way they type it on the phone. */
-export function matchesExcluded(project: string, excluded: string[]): boolean {
-  const alias = normalizeAlias(project)
-  if (!alias) return false
-  return excluded.some((e) => normalizeAlias(e) === alias)
-}
-
-/** Projects fenced off with CODE_BRIDGE_EXCLUDE are never registered by
- *  discovery and never accept a task -- see the config comment for the case that
- *  motivates it (the workspace the owner is chatting in right now). */
-export function isExcludedProject(project: string): boolean {
-  return matchesExcluded(project, CODE_BRIDGE_EXCLUDE)
-}
-
 function rowToSession(row: Record<string, unknown>): CodeSession {
   return {
     project: row['project'] as string,
@@ -573,7 +557,7 @@ export function resolveProject(raw: string): { session: CodeSession } | CodeBrid
  * (nem talalgat: a nulla itt "nem latok oda", nem "van hova kuldeni").
  */
 export function pickFallbackSession(side: CodeSessionSide = 'wsl'): CodeSession | null {
-  const usable = listCodeSessions().filter((s) => !isExcludedProject(s.project))
+  const usable = listCodeSessions()
   if (usable.length === 0) return null
   const recency = (s: CodeSession): number => s.transcriptMtime ?? s.updatedAt ?? 0
   // Boss, 2026-10-02: the session on the wanted side comes first (default: the Marvin / WSL side,
@@ -870,34 +854,6 @@ export function listBusyCodeTaskWorkspaces(nameFor: (cardRef: string | null, tas
   return out
 }
 
-/**
- * Discovery is the authority on what a given host currently has open, so a row
- * it stops reporting has to go.
- *
- * Without this a mapping outlives its workspace: delete or rename the folder
- * and the alias stays in the dropdown forever, selectable and dispatchable,
- * while every task addressed to it burns all 3 attempts before failing. The
- * worker already refuses to report a workspace that no longer exists (see
- * Test-DispatchableWorkspace in marvin-code-worker.ps1) -- until now the DB
- * simply never acted on that silence. Measured 2026-08-22: three deleted test
- * workspaces stayed in the project list after their folders were gone.
- *
- * A programmer the owner has STOPPED (or started), or one that has ever been given work, is
- * not pruned either (#1037, 2026-11-29): the machine's transcripts of the stock
- * project disappeared, discovery fell silent, and the stopped card vanished
- * together with its Stop -- nothing left to switch back on. Such a card goes
- * only through the owner's Remove button; a new task to it starts a fresh
- * conversation. `disposable` names folders whose history does not count
- * (temporary ones).
- *
- * Also deliberately NOT pruned:
- *   * a PINNED row -- that is the owner's own map, not a discovery guess;
- *   * a row belonging to a DIFFERENT host -- one worker knows nothing about
- *     another machine's folders, and pruning on its behalf would empty the map
- *     of every machine that is merely offline right now;
- *   * a project with a QUEUED or RUNNING task -- one dropped report (a locked
- *     transcript, a half-written file) would otherwise orphan live work.
- */
 /** #1043: a row the owner made: discovery's cleanup never removes it, without pinning it. */
 export function isPrefaceTitle(title: string | null | undefined): boolean {
   return /^\s*\[(KOD-HID ELOHANG|CODE BRIDGE PREFACE)/i.test(title ?? '')
@@ -916,30 +872,6 @@ export function taskTitleForConversation(sessionId: string): string | null {
 export function keepCodeSessionForOwner(project: string): void {
   ensureTables()
   getDb().prepare('UPDATE code_sessions SET owner_kept = 1 WHERE project = ?').run(normalizeAlias(project))
-}
-
-export function pruneUnreportedCodeSessions(
-  host: string,
-  reportedProjects: string[],
-  disposable: (workspacePath: string) => boolean = () => false,
-): string[] {
-  ensureTables()
-  const keep = new Set(reportedProjects.map((p) => normalizeAlias(p)))
-  const busy = getDb().prepare(
-    `SELECT 1 FROM code_tasks WHERE project = ? AND status IN ('queued', 'running') LIMIT 1`,
-  )
-  const used = getDb().prepare(`SELECT 1 FROM code_tasks WHERE project = ? LIMIT 1`)
-  const ownerKept = getDb().prepare(`SELECT 1 FROM code_sessions WHERE project = ? AND (paused = 1 OR owner_kept = 1)`)
-  const removed: string[] = []
-  for (const session of listCodeSessions()) {
-    if (session.pinned || ownerKept.get(session.project)) continue
-    if (!session.host || session.host !== host) continue
-    if (keep.has(session.project)) continue
-    if (busy.get(session.project)) continue
-    if (used.get(session.project) && !disposable(session.workspacePath)) continue
-    if (deleteCodeSession(session.project)) removed.push(session.project)
-  }
-  return removed
 }
 
 // ---- tasks --------------------------------------------------------------
@@ -1085,9 +1017,6 @@ export function enqueueCodeTask(input: EnqueueInput): { task: CodeTask; warning?
     if (other && sessionSide(other.workspacePath) === input.side) resolved = { session: other }
   }
   if ('error' in resolved) return resolved
-  if (isExcludedProject(resolved.session.project)) {
-    return { error: `project "${resolved.session.project}" is excluded from the code bridge (CODE_BRIDGE_EXCLUDE)`, errorKey: 'cb.err.project_excluded', errorParams: { project: resolved.session.project } }
-  }
 
   // Fulre cimzes. A `claude.exe --resume` egy nem letezo azonositora is elindul
   // es csak a CLI hibajaval bukik el -- HAROMSZOR, mert a runner ujraprobal.

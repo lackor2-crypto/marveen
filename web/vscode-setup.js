@@ -26,7 +26,8 @@
     return res.json()
   }
 
-  /** The five steps and what is measured about each. Pure, so the tests run it. */
+  /** The four steps and what is measured about each. Pure, so the tests run it. The executor program is no step of
+   *  its own (#1043): every programmer gets its own, installed with it. */
   function steps(vs, health) {
     // A connected executor works with VS Code on ITS machine, which may not be this one: then nothing is missing here.
     var remote = !!(health && health.workerOnline) && (vs.host === 'linux' || vs.host === 'mac')
@@ -37,7 +38,6 @@
       { id: 'vscode', state: vsc, done: vsc === 'yes' },
       { id: 'extension', state: ext, done: ext === 'yes' },
       { id: 'bridge', done: !!(health && health.enabled) },
-      { id: 'worker', done: !!(health && health.workerOnline) },
       { id: 'project', done: sessions > 0, count: sessions },
     ]
   }
@@ -51,12 +51,18 @@
   function p(key, params) { return '<p>' + h(t(key, params)) + '</p>' }
 
   /** What the install run says right now (or how the last one ended). */
+  /** These sentences point at the installer's own message under them. With no output there is nothing to point at. */
+  var QUOTES_OUTPUT = ['vsc.fail.other', 'vsc.fail.vscode_failed', 'vsc.fail.extension_failed', 'winst.fail.other', 'winst.fail.winget', 'winst.fail.other_bridge']
+  function failureNote(key, detail) {
+    var shown = !detail && QUOTES_OUTPUT.indexOf(key) >= 0 ? 'vsc.fail.silent' : key
+    return '<p class="vsc-err" role="alert">' + h(t(shown)) + '</p>' + (detail ? '<pre class="vsc-log">' + h(detail) + '</pre>' : '')
+  }
+
   function installNote(vs) {
     var i = vs.install || {}
     if (i.running) return '<p class="vsc-run" role="status">' + h(t(i.step === 'extension' ? 'vsc.run.extension' : 'vsc.run.vscode')) + '</p>'
     if (i.ok === false) {
-      return '<p class="vsc-err" role="alert">' + h(t('vsc.fail.' + (i.failure || 'other'))) + '</p>'
-        + (i.detail ? '<pre class="vsc-log">' + h(i.detail) + '</pre>' : '')
+      return failureNote('vsc.fail.' + (i.failure || 'other'), i.detail)
     }
     return ''
   }
@@ -67,8 +73,7 @@
     if (job.running) return '<p class="vsc-run" role="status">' + h(t('winst.running')) + '</p>'
     if (job.ok === true) return '<p class="vsc-run" role="status">' + h(t('winst.' + what + '.done')) + '</p>'
     if (job.ok === false) {
-      return '<p class="vsc-err" role="alert">' + h(t('winst.fail.' + (job.failure || 'other'))) + '</p>'
-        + (job.detail ? '<pre class="vsc-log">' + h(job.detail) + '</pre>' : '')
+      return failureNote('winst.fail.' + (job.failure || 'other'), job.detail)
     }
     return ''
   }
@@ -85,12 +90,6 @@
       return p('vsc.extension.todo') + (vs.canInstall && !running ? btn('install', 'vsc.extension.install', true) + ' ' : '') + link(vs.extensionUrl, 'vsc.extension.page') + ' ' + btn('refresh', 'vsc.recheck') + (vs.vscode === 'yes' ? installNote(vs) : '')
     }
     if (step.id === 'bridge') return p('vsc.bridge.todo') + btn('enable', 'vsc.bridge.enable', true)
-    if (step.id === 'worker') {
-      // #1041: where Marveen reaches Windows it installs the helper itself; the two downloads stay as the other way.
-      if (!vs.canInstall) return p('vsc.worker.todo') + (vs.host === 'wsl' || vs.host === 'windows' ? '' : p('vsc.worker.windows_only')) + btn('worker', 'vsc.worker.open', true)
-      var ex = vs.executorInstall || {}
-      return p('winst.executor.what') + (ex.running ? '' : btn('executor', 'winst.executor.btn', true) + ' ') + btn('worker', 'winst.executor.manual') + jobNote(ex, 'executor')
-    }
     return p('vsc.project.todo') + btn('create', 'vsc.create.title', true)
   }
 
@@ -114,9 +113,62 @@
       + (c.path ? '<div class="vsc-row"><input type="text" class="input" id="vscNewFolder" autocomplete="off" placeholder="' + a(t('vsc.create.new_folder_ph')) + '">' + btn('mkdir', 'vsc.create.new_folder') + '</div>' : '')
       + '<p><strong>' + h(t('vsc.create.step_name')) + '</strong></p>'
       + '<input type="text" class="input" id="vscName" autocomplete="off" placeholder="' + a(t('vsc.create.name_ph')) + '" value="' + a(c.name) + '">'
+      + '<div id="vscHelper">' + helperHtml(c) + '</div>'
       + (c.error ? '<p class="vsc-err" role="alert">' + h(c.error) + '</p>' : '')
       + '<div class="vsc-actions">' + btn('make', 'vsc.create.make', true) + ' ' + btn('back', 'vsc.create.back') + '</div>'
       + (c.path ? '<p>' + h(t('vsc.create.chosen', { path: c.path })) + '</p>' : '')
+  }
+
+  /* #1043: the folder chooser needs an executor to look at the Windows drives. On a new install there is none yet, so
+   * the programmer being made gets its own right here: first its name, then one click. */
+  function helperHtml(c) {
+    if (!c.needHelper) return ''
+    var vs = S.vs || {}
+    var out = '<div class="vsc-pick"><p>' + h(t('vsc.create.helper_why')) + '</p>'
+    if (!c.name) return out + '<p><strong>' + h(t('vsc.create.helper_name_first')) + '</strong></p></div>'
+    if (vs.canInstall) {
+      var job = c.job || {}
+      return out + (job.running ? '' : btn('helper', 'winst.executor.btn', true)) + jobNote(job.ok === true ? null : job, 'executor')
+        + (job.ok === true ? '<p class="vsc-run" role="status">' + h(t('vsc.create.helper_waiting')) + '</p>' : '') + '</div>'
+    }
+    var cmd = window.MarvinCbInstallCommand ? window.MarvinCbInstallCommand((S.health && S.health.installHint) || {}, programmerName(c.name)) : ''
+    return out + '<p>' + h(t('vsc.create.helper_manual')) + '</p>'
+      + '<div class="vsc-row"><button type="button" class="btn-secondary btn-compact" data-cb-dl="ps1">marvin-code-worker.ps1</button> '
+      + '<button type="button" class="btn-secondary btn-compact" data-cb-dl="cmd">marvin-code-worker.cmd</button></div>'
+      + '<code class="cb-own-cmd">' + h(cmd) + '</code>' + btn('retry', 'vsc.recheck') + '</div>'
+  }
+
+  /** The helper box depends on the name, so it follows the typing. Only that box is redrawn: redrawing the whole
+   *  form would take the cursor out of the name field. */
+  function nameTyped(value) {
+    S.create.name = value
+    S.create.nameTyped = true
+    var box = document.getElementById('vscHelper')
+    if (box) box.innerHTML = helperHtml(S.create)
+  }
+
+  /** The name as the server will keep it. */
+  function programmerName(raw) {
+    return String(raw || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '')
+  }
+
+  /** Install this programmer's executor, then look at the drives again until it answers. */
+  async function installHelper(c) {
+    var name = programmerName(c.name)
+    try {
+      var r = await send('/api/code/executor/install', { project: name })
+      c.job = r.install
+      draw()
+      while (S.create === c && isOpen() && c.job.running) {
+        await new Promise(function (ok) { setTimeout(ok, 3000) })
+        c.job = (await getJson('/api/code/executor/install?project=' + encodeURIComponent(name))).install
+        draw()
+      }
+      for (var i = 0; i < 20 && S.create === c && isOpen() && c.needHelper && c.job.ok === true; i++) {
+        await new Promise(function (ok) { setTimeout(ok, 5000) })
+        if (S.create === c) await browse(c.path)
+      }
+    } catch (e) { c.error = e.message; draw() }
   }
 
   var browseRun = 0
@@ -134,9 +186,10 @@
         var r = await getJson('/api/code/browse/' + encodeURIComponent(started.id))
         if (run !== browseRun || S.create !== c || !isOpen()) return
         if (r.status === 'pending') { await new Promise(function (ok) { setTimeout(ok, 1200) }); continue }
-        if (r.status === 'no_worker') return fail(t('cb.browse.no_worker'))
+        if (r.status === 'no_worker') { c.needHelper = true; return fail(t('vsc.create.no_helper')) }
         if (r.status === 'expired') return fail(t('cb.browse.expired'))
         if (r.status === 'error') return fail(t('cb.browse.error', { msg: r.error || '' }))
+        c.needHelper = false
         c.entries = r.entries || []; c.parent = r.parent || ''
         c.note = c.entries.length ? '' : t('vsc.create.no_subfolder')
         return draw()
@@ -156,6 +209,8 @@
   async function createAct(what, el) {
     var c = S.create
     if (what === 'back') { S.create = null; return draw() }
+    if (what === 'helper') return installHelper(c)
+    if (what === 'retry') return browse(c.path)
     if (what === 'into') return browse(el.getAttribute('data-path'))
     if (what === 'up') return browse(c.parent || '')
     c.error = ''
@@ -178,7 +233,9 @@
 
   function startCreate() {
     S.intro = false
-    S.create = { path: '', parent: '', entries: [], name: '', nameTyped: false, note: '', error: '' }
+    S.create = { path: '', parent: '', entries: [], name: '', nameTyped: false, note: '', error: '', needHelper: false, job: null }
+    // Whether Marveen can install here decides what the missing-executor box offers.
+    Promise.resolve(S.vs ? null : refresh()).then(function () { if (S.create) draw() })
     browse('')
   }
 
@@ -203,8 +260,8 @@
         + ' <span class="vsc-state">' + h(t(s.done ? 'vsc.state.done' : (isOpen ? 'vsc.state.now' : 'vsc.state.later'))) + '</span>' + body + '</div></li>'
     }).join('')
     // #1042: once the machine is ready (VS Code, extension, bridge, helper), creating is the main thing -- on top.
-    var ready = list.slice(0, 4).every(function (s) { return s.done })
-    var top = ready ? '<div class="vsc-pick"><strong>' + h(t('vsc.create.title')) + '</strong><p>' + h(t('vsc.create.lead', { n: list[4].count })) + '</p>' + btn('create', 'vsc.create.title', true) + '</div>' : ''
+    var ready = list.slice(0, 3).every(function (s) { return s.done })
+    var top = ready ? '<div class="vsc-pick"><strong>' + h(t('vsc.create.title')) + '</strong><p>' + h(t('vsc.create.lead', { n: list[3].count })) + '</p>' + btn('create', 'vsc.create.title', true) + '</div>' : ''
     return p('vsc.what') + top + '<ol class="vsc-steps">' + rows + '</ol>'
   }
 
@@ -229,7 +286,7 @@
   function poll() {
     clearTimeout(S.timer)
     if (!isOpen()) return
-    var busy = S.vs && ((S.vs.install && S.vs.install.running) || (S.vs.executorInstall && S.vs.executorInstall.running))
+    var busy = S.vs && S.vs.install && S.vs.install.running
     // The create form is not redrawn by the poll: it would take the cursor out of the field being typed in.
     S.timer = setTimeout(function () { (S.intro || S.create ? Promise.resolve() : refresh()).then(poll) }, busy ? 3000 : 6000)
   }
@@ -256,16 +313,10 @@
   function showInBridge(cardId) {
     close()
     switchPage('agents')
-    openCodeBridgeModal('', 'settings')
+    openCodeBridgeModal('', 'team')
     setTimeout(function () {
       var target = document.getElementById(cardId)
-      if (!target) return
-      var panel = target.closest('.tab-panel')
-      var tabs = { cbTabOverview: 'overview', cbTabSettings: 'settings', cbTabChannel: 'channel', cbTabSkills: 'skills', cbTabTeam: 'team' }
-      if (panel && tabs[panel.id]) window.cbSwitchTab(tabs[panel.id])
-      var details = target.closest('details')
-      if (details) details.open = true
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }, 600)
   }
 
@@ -273,7 +324,6 @@
     if (what === 'create') return startCreate()
     if (S.create) return createAct(what, el)
     if (what === 'refresh') return refresh()
-    if (what === 'worker') return showInBridge('cbWorkerCard')
     if (what === 'projects') return showInBridge('cbProjectsCard')
     if (what === 'yes' || what === 'later') {
       try { await post('/api/code/vscode/offer', { answer: what }) } catch (e) { showToast(t('vsc.save_failed'), 'error') }
@@ -285,7 +335,6 @@
     S.busy = true; draw()
     try {
       if (what === 'install') await post('/api/code/vscode/install')
-      if (what === 'executor') await post('/api/code/executor/install')
       if (what === 'enable') await post('/api/code/config', { CODE_BRIDGE_ENABLED: '1' })
     } catch (e) {
       showToast(t(what === 'install' ? 'vsc.fail.did_not_start' : 'vsc.save_failed'), 'error')
@@ -295,24 +344,25 @@
     poll()
   }
 
-  /* #1041: the same one-click executor install on the bridge window's worker card. */
-  var cardTimer = null
-  async function drawExecutorCard() {
-    var box = document.getElementById('cbExecInstallBox')
-    if (!box) return
-    clearTimeout(cardTimer)
+  /* #1041 / #1043: the one-click executor install in one programmer's card. */
+  var boxTimers = {}
+  async function executorBox(box, project, online) {
     var r
-    try { r = await getJson('/api/code/executor/install') } catch (e) { box.hidden = true; return }
-    box.hidden = !r.canInstall
-    if (!r.canInstall) return
-    box.innerHTML = '<p>' + h(t('winst.executor.what')) + '</p>'
-      + (r.install.running ? '' : '<button type="button" class="btn-primary btn-compact" id="cbExecInstallBtn">' + h(t('winst.executor.btn')) + '</button>')
+    try { r = await getJson('/api/code/executor/install?project=' + encodeURIComponent(project)) } catch (e) { box.hidden = true; return }
+    // The window may show another programmer by now.
+    if (window._cbModalProject !== project) return
+    box.hidden = !r.canInstall || (online && !r.install.running)
+    if (box.hidden) return
+    var next = (r.install.running ? '' : '<button type="button" class="btn-primary btn-compact" data-exec-install>' + h(t('winst.executor.btn')) + '</button>')
       + jobNote(r.install, 'executor')
-    document.getElementById('cbExecInstallBtn')?.addEventListener('click', async function () {
-      try { await post('/api/code/executor/install') } catch (e) { showToast(t('winst.fail.did_not_start'), 'error') }
-      drawExecutorCard()
-    })
-    if (r.install.running) cardTimer = setTimeout(drawExecutorCard, 3000)
+    if (box._html !== project + next) { box._html = project + next; box.innerHTML = next }
+    var go = box.querySelector('[data-exec-install]')
+    if (go) go.onclick = async function () {
+      try { await post('/api/code/executor/install', { project: project }) } catch (e) { showToast(t('winst.fail.did_not_start'), 'error') }
+      executorBox(box, project, online)
+    }
+    clearTimeout(boxTimers.own)
+    if (r.install.running) boxTimers.own = setTimeout(function () { executorBox(box, project, online) }, 3000)
   }
 
   /** A new install is asked once, after the first-run screens: "do you want the VS Code programmer too?" */
@@ -331,7 +381,7 @@
       if (b) act(b.getAttribute('data-vsc'), b)
     })
     o.addEventListener('input', function (e) {
-      if (S.create && e.target.id === 'vscName') { S.create.name = e.target.value; S.create.nameTyped = true }
+      if (S.create && e.target.id === 'vscName') nameTyped(e.target.value)
     })
     document.getElementById('cbNewProgrammerBtn')?.addEventListener('click', function () {
       var bw = document.getElementById('cbOverlay')
@@ -346,16 +396,5 @@
     })
   }
 
-  var bridge = typeof document !== 'undefined' ? document.getElementById('cbOverlay') : null
-  if (bridge && typeof MutationObserver !== 'undefined') {
-    var wasOpen = false
-    new MutationObserver(function () {
-      var now = bridge.classList.contains('active')
-      if (now && !wasOpen) drawExecutorCard()
-      if (!now) clearTimeout(cardTimer)
-      wasOpen = now
-    }).observe(bridge, { attributes: true, attributeFilter: ['class'] })
-  }
-
-  window.MarvinVsCode = { open: open, offer: offer, jobNote: jobNote, _steps: steps, _nameFromFolder: nameFromFolder }
+  window.MarvinVsCode = { open: open, offer: offer, jobNote: jobNote, _failureNote: failureNote, executorBox: executorBox, _steps: steps, _nameFromFolder: nameFromFolder }
 })()

@@ -7011,36 +7011,6 @@ function cbIdleCardEntry(off) {
       note: t('cb.idle.no_worker_note'),
     }
   }
-  // A vegrehajto MAR latja a mappat: ilyenkor nem uj projektet kell nyitni,
-  // hanem felvenni (vagy feloldani) azt, ami ott van a listaban.
-  const cand = codeBridgeCards.candidates || { free: 0, excluded: 0, dismissed: 0 }
-  // ELOSZOR a levett mappa: ez a leggyakoribb oka annak, hogy egy mukodo
-  // kartyarol "eltunt minden". Ha itt a "meg egyik sincs felveve" allna, a
-  // tulaj a felderitest hibaztatna egy sajat kattintas helyett.
-  if (cand.dismissed > 0) {
-    return {
-      title: 'VS Code Claude Code',
-      desc: t('cb.idle.dismissed', { n: cand.dismissed }),
-      online: false,
-      note: t('cb.idle.dismissed_note', { n: cand.dismissed }),
-    }
-  }
-  if (cand.free > 0) {
-    return {
-      title: 'VS Code Claude Code',
-      desc: t('cb.idle.free', { n: cand.free }),
-      online: false,
-      note: t('cb.idle.free_note', { n: cand.free }),
-    }
-  }
-  if (cand.excluded > 0) {
-    return {
-      title: 'VS Code Claude Code',
-      desc: t('cb.idle.excluded', { n: cand.excluded }),
-      online: false,
-      note: t('cb.idle.excluded_note', { n: cand.excluded }),
-    }
-  }
   return {
     title: 'VS Code Claude Code',
     desc: t('cb.idle.no_project'),
@@ -7966,12 +7936,6 @@ async function loadCodeBridgeCards() {
     // A MENTETT ki/be kapcsolas. Regi backend nem kuldi -> `null`, es akkor a
     // kartya nem allit semmit rola (a hallgatas jobb, mint egy kitalalt allapot).
     savedEnabled: typeof health.savedEnabled === 'boolean' ? health.savedEnabled : null,
-    // Regi backend nem kuldi -- olyankor a kartya a korabbi szoveget mondja.
-    candidates: {
-      free: Number(health.candidates && health.candidates.free) || 0,
-      excluded: Number(health.candidates && health.candidates.excluded) || 0,
-      dismissed: Number(health.candidates && health.candidates.dismissed) || 0,
-    },
     // A kartya NEVE a kod-bot Telegram-neve, mint minden mas ugynok-kartyan.
     // Regi backend nem kuldi -> null, es marad a projekt-alias.
     bot: health.codeBot || null,
@@ -47613,13 +47577,6 @@ async function _intezoCfgSave() {
   let _cbTimer = null
   let _cbLastHealth = null
   let _cbProjects = []
-  let _cbCandidates = []
-  // A MENTETT kizarasi lista (kisbetusen). `null` = meg nem kerdeztuk le.
-  // Ebbol latszik, hogy egy kizart mappa feloldasa MAR EL VAN MENTVE, csak a
-  // vezerlopult ujrainditasara var -- kulonben a "Kizaras feloldasa" gomb a
-  // kattintas utan is ott maradna, mintha nem tortent volna semmi.
-  let _cbSavedExclude = null
-
   window.__cbStopPollImpl = function () {
     if (_cbTimer) { clearInterval(_cbTimer); _cbTimer = null }
   }
@@ -47670,14 +47627,8 @@ async function _intezoCfgSave() {
     return t('cb.dur.ms_s', { m: m, s: s % 60 })
   }
 
-  // #995: the executor reports its last action as a code word, and the server writes two failure reasons
-  // in English on the task itself; both are shown in the selected language. Anything else stays as it came.
-  function cbWorkerAction(action) {
-    const key = 'cb.worker.action.' + action
-    const label = t(key)
-    return label === key ? action : label
-  }
-
+  // #995: the server writes two failure reasons in English on the task itself; they are shown in the selected
+  // language. Anything else stays as it came.
   function cbTaskErrorText(error) {
     const text = String(error || '')
     let m = /^project "(.*)" has no registered session any more$/.exec(text)
@@ -47698,13 +47649,10 @@ async function _intezoCfgSave() {
   function cbDropOtherLanguageTexts() {
     const lang = window._lang || 'hu'
     if (_cbTextLang !== null && _cbTextLang !== lang) {
-      ['cbTaskStatus', 'cbTaskCounter', 'cbOpsStatus', 'cbBotStatus', 'cbSkillStatus', 'cbAddStatus', 'cbBrowseStatus', 'cbOwnStatus', 'cbOwnBotStatus'].forEach(function (id) {
+      ['cbTaskStatus', 'cbTaskCounter', 'cbSkillStatus', 'cbOwnStatus', 'cbOwnBotStatus'].forEach(function (id) {
         const el = document.getElementById(id)
         if (el) el.textContent = ''
       })
-      cbBrowseStop()
-      const box = document.getElementById('cbBrowseBox')
-      if (box) box.hidden = true
     }
     _cbTextLang = lang
   }
@@ -47717,107 +47665,10 @@ async function _intezoCfgSave() {
 
   // ---- allapot ---------------------------------------------------------
 
-  // ---- beuzemeles (friss telepites) ------------------------------------
-  //
-  // Egy frissen letoltott Marveenben a kod-hid harom dolog nelkul semmit nem
-  // csinal, es egyik sem talalhato ki a lapot nezve: be kell kapcsolni, fel
-  // kell tenni a Windows-vegrehajtot, es kell legalabb egy VS Code Claude Code
-  // session. Ez a harom eddig szet volt szorva negy kartya kozott, sorrend
-  // nelkul -- vagyis pontosan az a "manualisan beallitani" allapot, amit egy
-  // friss telepites nem enged meg (Boss, 2026-08-22).
-  //
-  // A negyedik lepes (Telegram kod-bot) szandekosan NEM kotelezo: a felulet es
-  // a Marvin-atadas nelkule is megy. Ezert a doboz akkor tunik el, ha a harom
-  // KOTELEZO pont kesz -- egy mukodo hidon egy allando teendo-lista mar csak
-  // zaj lenne.
-  function cbSetupStepList(h) {
-    return [
-      {
-        done: Boolean(h.enabled),
-        title: t('cb.setup.enable_title'),
-        todo: t('cb.setup.enable_todo'),
-        target: 'cbOpsCard',
-        optional: false,
-      },
-      {
-        done: Boolean(h.workerOnline),
-        title: t('cb.setup.worker_title'),
-        todo: h.ownWorker ? t('cb.own.setup_worker_todo') : t('cb.setup.worker_todo'),
-        target: h.ownWorker ? 'cbOwnCard' : 'cbWorkerCard',
-        optional: false,
-      },
-      {
-        done: Number(h.sessions) > 0,
-        title: t('cb.setup.project_title'),
-        todo: t('cb.setup.project_todo'),
-        target: 'cbProjectsCard',
-        optional: false,
-      },
-      {
-        done: Boolean(h.botConfigured),
-        title: t('cb.setup.bot_title'),
-        todo: tHtml('cb.setup.bot_todo'),
-        target: 'cbBotCard',
-        optional: true,
-      },
-    ]
-  }
-
-  function cbRenderSetup(h) {
-    const card = document.getElementById('cbSetupCard')
-    if (!card) return
-    const steps = cbSetupStepList(h)
-    const required = steps.filter(function (s) { return !s.optional })
-    const doneCount = required.filter(function (s) { return s.done }).length
-    if (doneCount === required.length) { card.hidden = true; return }
-    card.hidden = false
-
-    const prog = document.getElementById('cbSetupProgress')
-    if (prog) prog.textContent = t('cb.setup.progress', { done: doneCount, total: required.length })
-
-    const box = document.getElementById('cbSetupSteps')
-    if (!box) return
-    box.innerHTML = ''
-    steps.forEach(function (s, i) {
-      const row = document.createElement('div')
-      row.className = 'cb-setup-step'
-      row.style.cssText = 'display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--border-color,#30363d)'
-      row.innerHTML =
-        '<span style="font-size:14px;line-height:1.6;min-width:16px;color:' + (s.done ? '#3fb950' : '#8b949e') + '">' +
-          (s.done ? '&#10003;' : (i + 1) + '.') + '</span>' +
-        '<div style="flex:1;min-width:0">' +
-          '<div style="font-size:14px">' + escapeHtml(s.title) +
-            (s.optional ? ' <span class="subtitle">' + escapeHtml(t('cb.setup.optional')) + '</span>' : '') + '</div>' +
-          (s.done ? '' : '<div class="subtitle" style="margin-top:3px">' + s.todo + '</div>') +
-        '</div>'
-      if (!s.done) {
-        const btn = document.createElement('button')
-        btn.className = 'btn-secondary btn-compact'
-        btn.textContent = t('cb.setup.jump')
-        btn.addEventListener('click', function () {
-          const target = document.getElementById(s.target)
-          if (!target) return
-          // #1014: a card that only the general window shows is opened there first.
-          if (target.hidden && window._cbModalProject) openCodeBridgeModal('', 'settings')
-          // The target usually sits on another tab; a hidden element cannot be scrolled to.
-          const panel = target.closest('.tab-panel')
-          const tab = panel && Object.keys(CB_TABS).find(function (k) { return CB_TABS[k] === panel.id })
-          if (tab) window.cbSwitchTab(tab)
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          // Rovid kiemeles: egy hosszu lapon kulonben nem latszik, hova ugrott.
-          target.style.transition = 'box-shadow .3s'
-          target.style.boxShadow = '0 0 0 2px #58a6ff'
-          setTimeout(function () { target.style.boxShadow = '' }, 1600)
-        })
-        row.appendChild(btn)
-      }
-      box.appendChild(row)
-    })
-  }
-
   // The install command with the REAL paths. The scheduled task comes first: the second command starts the
   // worker in this window and never returns, so anything after it would not run. `project` (#1005) gives that
   // programmer's own executor its own task; a project alias is [a-z0-9_-], so it needs no quoting.
+  window.MarvinCbInstallCommand = cbInstallCommand
   function cbInstallCommand(hint, project) {
     // How the worker gets the dashboard token. On the same machine there is a shared path (the token never
     // reaches the clipboard); on a separate machine -Token is the only way, and the note says where it is.
@@ -47877,60 +47728,12 @@ async function _intezoCfgSave() {
     }
     if (bits.length) lines.push(bits.join(' · '))
 
-    if (!h.botConfigured) {
+    if (mine && !h.botConfigured) {
       lines.push(tHtml('cb.health.no_bot'))
     }
     el.innerHTML = lines.map(function (l) { return '<p style="margin:4px 0">' + l + '</p>' }).join('')
     box.style.borderLeft = '4px solid ' + (tone === 'bad' ? '#e5534b' : tone === 'warn' ? '#d29922' : '#3fb950')
 
-    // A telepito parancs a VALODI utvonalakkal, nem sablonnal.
-    const hint = h.installHint || {}
-    const cmd = document.getElementById('cbInstallCmd')
-    // Hogyan jut a worker a dashboard-tokenhez. Ha Marveen es a worker UGYANAZON
-    // a gepen van (WSL vagy nativ Windows), van kozos utvonal -- akkor a
-    // -TokenPath a helyes, mert a token soha nem kerul a vagolapra, a
-    // parancssor-elozmenyekbe vagy egy kepernyokepre. Kulon gepen ilyen ut
-    // NINCS: ott a -Token az egyetlen jarhato mod, es a lap megmondja, melyik
-    // fajlbol kell kimasolni. Eddig a lap minden telepitesnek a sajat gepem
-    // \\wsl.localhost utjat kinalta, ami maskent telepitve nem letezik.
-    if (cmd) cmd.textContent = cbInstallCommand(hint, '')
-    const note = document.getElementById('cbInstallNote')
-    if (note) {
-      if (hint.tokenPath) {
-        note.hidden = true
-        note.textContent = ''
-      } else {
-        note.hidden = false
-        note.innerHTML = t('cb.worker.note', {
-          file: escapeHtml(hint.tokenFile || 'store/.dashboard-token'),
-          origin: escapeHtml(window.location.origin),
-        })
-      }
-    }
-    // A bevezeto mondat is telepites-fuggo: a "Marveen a WSL-ben fut" egyetlen
-    // topologiara igaz, es egy friss telepites allhat nativ Windowson vagy egy
-    // kulon Linux-gepen is.
-    const intro = document.getElementById('cbWorkerIntro')
-    if (intro) {
-      const introKey = hint.hostKind === 'wsl'
-        ? 'cb.worker.intro_wsl'
-        : hint.hostKind === 'windows' ? 'cb.worker.intro_windows' : 'cb.worker.intro_other'
-      intro.innerHTML = tHtml(introKey)
-    }
-    const seen = document.getElementById('cbWorkerSeen')
-    if (seen) {
-      // The shared card lists every executor, also in one programmer's window.
-      const all = h.allWorkers || h.workers
-      seen.innerHTML = all && all.length
-        ? all.map(function (w) {
-            return escapeHtml(w.host) + ' — ' + cbAgo(w.lastSeenAt) +
-              (w.lastAction ? ' (' + escapeHtml(cbWorkerAction(w.lastAction)) + ')' : '') +
-              (w.sessionsReported !== null && w.sessionsReported !== undefined ? ', ' + escapeHtml(t('cb.worker.sessions_seen', { n: w.sessionsReported })) : '')
-          }).join('<br>')
-        : t('cb.worker.none_seen')
-    }
-
-    cbRenderSetup(h)
   }
 
   // ---- one programmer's own settings (#1005) ----------------------------
@@ -47956,10 +47759,7 @@ async function _intezoCfgSave() {
 
   function cbOwnEl(id) { return document.getElementById(id) }
 
-  function cbOwnShowInstall() {
-    const box = cbOwnEl('cbOwnInstall')
-    const check = cbOwnEl('cbOwnWorker')
-    if (box && check) box.hidden = !check.checked
+  function cbOwnShowInstall(own) {
     const project = window._cbModalProject
     const cmd = cbOwnEl('cbOwnInstallCmd')
     if (cmd && project) cmd.textContent = cbInstallCommand(_cbOwnHint, project)
@@ -47971,6 +47771,9 @@ async function _intezoCfgSave() {
         origin: escapeHtml(window.location.origin),
       })
     }
+    // One click where Marveen reaches Windows (web/vscode-setup.js); not offered while it is running well.
+    const box = cbOwnEl('cbOwnExecBox')
+    if (box && project && window.MarvinVsCode) window.MarvinVsCode.executorBox(box, project, !!(own && own.worker && own.worker.online))
   }
 
   function cbOwnFillSelects(own) {
@@ -47978,7 +47781,7 @@ async function _intezoCfgSave() {
     const model = cbOwnEl('cbOwnModel')
     if (!perm || !model) return
     const sharedModels = document.getElementById('cbModel')
-    const signature = [window._cbWindowSeq, window._lang || 'hu', own.shared.permissionMode, own.shared.model].join('|')
+    const signature = [window._cbWindowSeq, window._lang || 'hu'].join('|')
     if (signature === _cbOwnOptions) return
     const refill = _cbOwnOptions.split('|')[0] === String(window._cbWindowSeq)
     const kept = { perm: refill ? perm.value : own.own.permissionMode, model: refill ? model.value : own.own.model }
@@ -47991,10 +47794,8 @@ async function _intezoCfgSave() {
     }
     const cliLabel = t('cb.own.model_cli')
     perm.innerHTML = ''
-    perm.appendChild(option('', t('cb.own.shared_value', { value: own.shared.permissionMode })))
     document.querySelectorAll('#cbPermMode option').forEach(function (o) { perm.appendChild(option(o.value, o.textContent.trim())) })
     model.innerHTML = ''
-    model.appendChild(option('', t('cb.own.shared_value', { value: own.shared.model || cliLabel })))
     model.appendChild(option('cli', cliLabel))
     if (sharedModels) sharedModels.querySelectorAll('optgroup').forEach(function (g) {
       if (!g.children.length) return
@@ -48005,8 +47806,9 @@ async function _intezoCfgSave() {
     })
     // A saved id this list does not offer stays selectable: saving must not silently change it.
     if (kept.model && !Array.from(model.options).some(function (o) { return o.value === kept.model })) model.appendChild(option(kept.model, kept.model))
-    perm.value = kept.perm || ''
-    model.value = kept.model || ''
+    // Every programmer has its own values (#1043); `permissionMode` is what applies if none was written yet.
+    perm.value = kept.perm || own.permissionMode
+    model.value = kept.model || 'cli'
   }
 
   async function cbRenderOwn(mine, own, health) {
@@ -48027,6 +47829,7 @@ async function _intezoCfgSave() {
       return
     }
     const opening = window._cbWindowSeq
+    // The model list must be there before a saved model can be selected.
     await ensureClaudeModelOptions()
     if (window._cbWindowSeq !== opening) return
     buttons.forEach(function (b) { if (b) b.disabled = false })
@@ -48035,22 +47838,22 @@ async function _intezoCfgSave() {
     const key = opening + '|' + mine.project
     if (_cbOwnFilled !== key) {
       _cbOwnFilled = key
-      cbOwnEl('cbOwnWorker').checked = !!own.ownWorker
       cbOwnEl('cbOwnChats').value = own.own.allowedChatIds || ''
-      cbOwnEl('cbOwnPerm').value = own.own.permissionMode || ''
-      cbOwnEl('cbOwnModel').value = own.own.model || ''
+      cbOwnEl('cbOwnPerm').value = own.own.permissionMode || own.permissionMode
+      cbOwnEl('cbOwnModel').value = own.own.model || 'cli'
     }
-    cbOwnShowInstall()
+    cbOwnShowInstall(own)
     const w = own.worker
     if (seen) {
-      seen.textContent = !own.ownWorker ? t('cb.own.worker_shared')
+      // Not switched over yet: its own executor has not checked in, so nothing is claimed about it but that.
+      seen.textContent = !own.ownWorker ? t('cb.own.worker_waiting')
         : w.online ? t('cb.own.worker_online', { host: w.host || t('cb.health.unknown_host'), ago: cbAgo(w.lastSeenAt) })
         : w.lastSeenAt ? t('cb.own.worker_offline', { ago: cbAgo(w.lastSeenAt), project: mine.project })
         : t('cb.own.worker_never')
     }
     if (botState) {
       let text
-      if (!own.botConfigured) text = t(!own.shared.botConfigured ? 'cb.own.bot_none' : (health && health.codeBotProject === mine.project) ? 'cb.own.bot_uses_shared' : 'cb.own.bot_silent')
+      if (!own.botConfigured) text = t('cb.own.bot_none')
       else if (own.bot && own.bot.reason === 'ok') text = t('cb.own.bot_ok', { name: own.bot.username || own.bot.name })
       else text = t('cb.own.bot_unverified', { msg: (own.bot && own.bot.error) || t('cb.card.bot_no_reason') })
       if (own.botConfigured && health && health.enabled === false) text += ' ' + t('cb.own.bot_bridge_off')
@@ -48258,215 +48061,6 @@ async function _intezoCfgSave() {
 
   // ---- felderitett mappak ("tallozas") ---------------------------------
   //
-  // Boss (2026-08-22): "miert nem lehet kitallozni a projekt mappat? ... miert
-  // kellene kezzel megadnom az eleresi utvonalat? hiszen en egy komuves
-  // vagyok! hulyebiztosra kell megcsinalni a szoftvert!"
-  //
-  // Igazi mappa-tallozo NEM lehetseges: a vezerlopult a WSL-ben fut es nem
-  // latja a Windows lemezt, a bongeszo pedig valodi eleresi utat sosem ad ki
-  // egy lapnak. De nincs is ra szukseg: a WORKER mar bejarta a gepet, es a
-  // jelenteseben ott van az eleresi ut ES a session-azonosito is -- eddig ez
-  // az adat egyszeruen sosem kerult a felhasznalo ele. A "tallozas" ezert ez
-  // a lista.
-  //
-  // Harom allapot, mert harom kulon teendo tartozik hozzajuk. A KIZART sor
-  // kulonosen fontos: a Boss egyetlen projektje pont ki volt zarva, ezert
-  // latszott ugy, mintha a felderites nem talalna semmit -- es ezert szorult
-  // ra a kezi urlapra.
-  function cbSamePath(a, b) {
-    const norm = function (x) {
-      return String(x == null ? '' : x).trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
-    }
-    return norm(a) !== '' && norm(a) === norm(b)
-  }
-
-  /* ============================ MAPPA-TALLOZO ============================
-   *
-   * Boss, 2026-09-12: "de valami kezzel kell beirni verzio van. az nem jo.
-   * tehat a gyokermappat kivalasztani kitallozva lehessen."
-   *
-   * A lista NEM a bongeszo gepert jarja be, es nem is a szerverert: a Marveen a
-   * WSL-ben fut, ahol a Windows-mappak nem olvashatok. A bejarast a vegrehajto
-   * vegzi a sajat gepen, ezert a valasz nem azonnali -- a kerest a vegrehajto
-   * kovetkezo jelentese viszi at.
-   *
-   * NEGY ALLAPOT, es egyiket sem mossuk ossze a masikkal: varakozunk /
-   * nem latunk oda (nem fut a vegrehajto) / megnezte es tenyleg ures /
-   * a gep hibat uzent. Az ures lista onmagaban SOHA nem uzenet. */
-  let _cbBrowsePath = ''
-  let _cbBrowseParent = ''   // as answered by the server; '' = the drive list
-  let _cbBrowseTimer = null
-  let _cbBrowseRun = 0   // goes up on every open/close; an answer of an earlier run is dropped
-
-  function cbBrowseEls() {
-    return {
-      box: document.getElementById('cbBrowseBox'),
-      list: document.getElementById('cbBrowseList'),
-      status: document.getElementById('cbBrowseStatus'),
-      pathEl: document.getElementById('cbBrowsePath'),
-      up: document.getElementById('cbBrowseUp'),
-      pick: document.getElementById('cbBrowsePick'),
-      input: document.getElementById('cbAddWorkspace'),
-    }
-  }
-
-  function cbBrowseStop() {
-    _cbBrowseRun++
-    if (_cbBrowseTimer) { clearTimeout(_cbBrowseTimer); _cbBrowseTimer = null }
-  }
-
-  /** Egy szint bejarasa. `path` ures = a vegrehajto gep meghajtoi. */
-  async function cbBrowseOpen(path) {
-    cbBrowseStop()
-    const run = _cbBrowseRun
-    const els = cbBrowseEls()
-    if (!els.box) return
-    els.box.hidden = false
-    _cbBrowsePath = String(path == null ? '' : path)
-    _cbBrowseParent = ''
-    if (els.pathEl) els.pathEl.textContent = _cbBrowsePath || t('cb.browse.drives')
-    if (els.list) els.list.innerHTML = ''
-    if (els.status) els.status.textContent = t('cb.browse.waiting')
-    if (els.up) els.up.disabled = _cbBrowsePath === ''
-    let id = ''
-    try {
-      const started = await cbPostJson('/api/code/browse', { path: _cbBrowsePath })
-      id = (started && started.id) || ''
-    } catch (err) {
-      if (run !== _cbBrowseRun) return
-      // A TENYLEGES hibat mondjuk el, nem tippet arrol, mi lehetett.
-      if (els.status) els.status.textContent = t('cb.browse.failed', { msg: String(err && err.message ? err.message : err) })
-      return
-    }
-    if (run !== _cbBrowseRun) return
-    if (!id) { if (els.status) els.status.textContent = t('cb.browse.failed', { msg: 'no id' }); return }
-    cbBrowsePoll(id)
-  }
-
-  function cbBrowsePoll(id) {
-    cbBrowseStop()
-    const run = _cbBrowseRun
-    const tick = async function () {
-      const els = cbBrowseEls()
-      if (!els.box || els.box.hidden) { cbBrowseStop(); return }
-      let r = null
-      try {
-        r = await cbFetch('/api/code/browse/' + encodeURIComponent(id))
-      } catch (err) {
-        if (run !== _cbBrowseRun) return
-        if (els.status) els.status.textContent = t('cb.browse.failed', { msg: String(err && err.message ? err.message : err) })
-        return
-      }
-      if (run !== _cbBrowseRun || !r || !r.status) return
-      if (r.status === 'pending') {
-        // Meg varunk -- ez NEM ugyanaz, mint hogy ures a mappa.
-        if (els.status) els.status.textContent = t('cb.browse.waiting')
-        _cbBrowseTimer = setTimeout(tick, 1200)
-        return
-      }
-      cbBrowseStop()
-      _cbBrowseParent = r.parent || ''
-      if (r.status === 'no_worker') { if (els.status) els.status.textContent = t('cb.browse.no_worker'); return }
-      if (r.status === 'expired') { if (els.status) els.status.textContent = t('cb.browse.expired'); return }
-      if (r.status === 'error') {
-        if (els.status) els.status.textContent = t('cb.browse.error', { msg: r.error || '' })
-        return
-      }
-      const entries = r.entries || []
-      if (els.status) els.status.textContent = entries.length === 0 ? t('cb.browse.empty') : ''
-      if (els.list) {
-        els.list.innerHTML = entries.map(function (e) {
-          return '<button type="button" class="cb-browse-item" data-path="' + escapeAttr(e.path) + '">'
-            + '<span class="cb-browse-name">' + escapeHtml(e.name) + '</span>'
-            + (e.isRepo ? '<span class="cb-browse-repo">' + escapeHtml(t('cb.browse.repo')) + '</span>' : '')
-            + '</button>'
-        }).join('')
-      }
-    }
-    tick()
-  }
-
-  /** A kezi/tallozos blokk kinyitasa, ha mashonnan nem johet munkamappa.
-   *  Csak NYIT: ha a felhasznalo becsukta es kozben jott talalat, nem csukjuk
-   *  ra vissza -- egy magatol becsukodo panel ellopja a mar megkezdett gepelest. */
-  function cbOpenManualIfEmpty(empty) {
-    const d = document.getElementById('cbManualAdd')
-    if (d && empty && !d.open) d.open = true
-  }
-
-  function cbRenderCandidates(resp) {
-    const el = document.getElementById('cbCandidatesBox')
-    if (!el) return
-    if (resp && resp.error) {
-      _cbCandidates = []
-      el.innerHTML = '<p class="subtitle">' + escapeHtml(t('cb.cand.failed', { msg: resp.error })) + '</p>'
-      return
-    }
-    if (resp && resp.disabled) {
-      _cbCandidates = []
-      el.innerHTML = '<p class="subtitle">' + t('cb.cand.bridge_off') + '</p>'
-      return
-    }
-    _cbCandidates = (resp && resp.candidates) || []
-    // #1005: the folder list comes from the shared executor; the response says whether THAT one is live.
-    const online = typeof (resp && resp.workerOnline) === 'boolean' ? resp.workerOnline : Boolean(_cbLastHealth && _cbLastHealth.workerOnline)
-    // ★ A NULLA KET DOLGOT JELENTHET. Ha a vegrehajto FUT, de a vezerlopult
-    //   indulasa ota meg nem erkezett tole EGY jelentes sem (`reported`), akkor
-    //   a nulla nem azt jelenti, hogy nincs nyitva semmi -- azt, hogy meg nem
-    //   latunk oda. Eddig ilyenkor is az allt, hogy "nem talalt semmit", ami
-    //   ujraindítás után minden alkalommal hazudott egy percig.
-    if (!_cbCandidates.length && online && resp && resp.reported === false) {
-      el.innerHTML = '<p class="subtitle">' + escapeHtml(t('cb.cand.not_yet_reported')) + '</p>'
-      return
-    }
-    if (!_cbCandidates.length) {
-      el.innerHTML = '<p class="subtitle">' + t(online ? 'cb.cand.none_online' : 'cb.cand.none_offline') + '</p>'
-      // FRISS TELEPITES: ha nincs felderitett mappa, a kezi/tallozos blokk az
-      // EGYETLEN ut, amin a munkamappa bekerul. Osszecsukva a felhasznalo
-      // zsakutcat lat, ezert ilyenkor magatol kinyitjuk. Ha mar van talalat,
-      // nem nyuzsgunk: csak akkor nyitjuk, ha uresen allunk.
-      cbOpenManualIfEmpty(true)
-      return
-    }
-    cbOpenManualIfEmpty(_cbCandidates.length === 0)
-    el.innerHTML = _cbCandidates.map(function (c) {
-      const parts = String(c.workspacePath).split(/[\\/]/).filter(function (x) { return x })
-      const folder = parts.length ? parts[parts.length - 1] : c.workspacePath
-      let right = ''
-      if (c.state === 'registered') {
-        right = '<span class="cb-cand-state">' + t('cb.cand.added_as', { name: escapeHtml(c.alias) }) + '</span>'
-      } else if (c.state === 'excluded') {
-        const lifted = _cbSavedExclude !== null
-          && _cbSavedExclude.indexOf(String(c.alias).toLowerCase()) === -1
-        right = lifted
-          ? '<span class="cb-cand-state">' + escapeHtml(t('cb.cand.unexclude_pending')) + '</span>'
-          : '<span class="cb-cand-state">' + escapeHtml(t('cb.cand.excluded_state')) + '</span> '
-            + '<button class="btn-secondary btn-compact cb-cand-unexclude" data-alias="' + escapeAttr(c.alias) + '">' + escapeHtml(t('cb.cand.unexclude')) + '</button>'
-      } else if (c.state === 'dismissed') {
-        // Nem "uj": a felhasznalo TUDATOSAN vette le. Kulon feliratot kap, hogy
-        // lassa, mi tortent -- de egy kattintassal visszavehető.
-        right = '<span class="cb-cand-state">' + escapeHtml(t('cb.cand.dismissed_state')) + '</span> '
-          + '<button class="btn-secondary btn-compact cb-cand-add"'
-          + ' data-alias="' + escapeAttr(c.alias) + '"'
-          + ' data-ws="' + escapeAttr(c.workspacePath) + '"'
-          + ' data-sid="' + escapeAttr(c.sessionId) + '">' + escapeHtml(t('cb.cand.re_add')) + '</button>'
-      } else {
-        right = '<button class="btn-primary btn-compact cb-cand-add"'
-          + ' data-alias="' + escapeAttr(c.alias) + '"'
-          + ' data-ws="' + escapeAttr(c.workspacePath) + '"'
-          + ' data-sid="' + escapeAttr(c.sessionId) + '">' + escapeHtml(t('cb.cand.add')) + '</button>'
-      }
-      return '<div class="cb-cand">'
-        + '<div class="cb-cand-main">'
-          + '<span class="cb-cand-name">' + escapeHtml(folder) + '</span>'
-          + '<code class="cb-cand-path">' + escapeHtml(c.workspacePath) + '</code>'
-          + '<span class="cb-cand-path">' + escapeHtml(t('cb.cand.chat_ago', { ago: cbAgo(c.mtime) })) + '</span>'
-        + '</div>'
-        + '<div>' + right + '</div>'
-      + '</div>'
-    }).join('')
-  }
-
   // ---- feladatok -------------------------------------------------------
 
   function cbRenderTasks(tasks) {
@@ -48563,7 +48157,6 @@ async function _intezoCfgSave() {
       try { rows = (await cbFetch('/api/code/projects')).projects } catch (_) { rows = null }
       if (moved()) return
       _cbLastHealth = health
-      cbShowEnabled(document.getElementById('cbEnabled'), health.enabled !== false)
       // #482: the 5 s refresh redraws these lists in place inside the window.
       keepScroll = preserveScrollBegin(document.getElementById('cbModalBody'), { view: _cbTab })
       const mine = cbWindowRow(rows)
@@ -48595,24 +48188,19 @@ async function _intezoCfgSave() {
     }
     if (health && health.enabled === false) {
       cbRenderTasks([])
-      cbRenderCandidates({ disabled: true })
       cbRenderTabs({ disabled: true })
       keepScroll()
       return
     }
     try {
       const only = window._cbModalProject ? '&project=' + encodeURIComponent(window._cbModalProject) : ''
-      const [tasks, cands, tabs] = await Promise.all([
+      const [tasks, tabs] = await Promise.all([
         cbFetch('/api/code/tasks?limit=25' + only),
-        // Sajat catch: egy hibas jeloltlista NE vigye magaval a projekt- es a
-        // feladat-tablat is -- a sajat dobozaban mondja meg, mi a baj.
-        cbFetch('/api/code/candidates').catch(function (e) { return { error: e.message } }),
         cbFetch('/api/code/tabs').catch(function (e) { return { error: e.message } }),
       ])
       if (moved()) return
       if (_cbTab === 'skills') cbLoadSkills()
       cbRenderTasks(tasks.tasks)
-      cbRenderCandidates(cands)
       // A fulek a projektek UTAN: a legordulo a kivalasztott projekthez tartozo
       // fuleket mutatja, tehat kell hozza a mar kirajzolt projekt-lista.
       cbRenderTabs(tabs && Array.isArray(tabs.projects) ? Object.assign({}, tabs, { projects: cbWindowOnly(tabs.projects) }) : tabs)
@@ -48623,132 +48211,6 @@ async function _intezoCfgSave() {
     }
   }
   window._cbRefresh = cbRefresh
-
-  // ---- "ujrainditas utan lep eletbe" -> GOMB ---------------------------
-  //
-  // Boss (2026-08-16): "tegyel egy gombot oda a beallitasokba illetve minden
-  // ilyen helyre ahol ezt irjatok ki hogy ujrainditas utan lep eletbe."
-  //
-  // Ez a lap ot olyan beallitast ir, amit a config.ts INDULASKOR olvas be
-  // (`const`), tehat a mentes onmagaban semmit nem valtoztat a mukodesen. Egy
-  // FRISS telepitesen ez a kulonbseg dont: a bot-token mentese utan a Telegram
-  // ut addig halott, amig valaki ujra nem inditja a vezerlopultot -- es ha
-  // ehhez terminal kell, akkor a lap onmagaban nem elegendo.
-  //
-  // A gomb NEM all ott mindig: csak akkor jelenik meg, ha az elmentett ertek
-  // tenylegesen elter az eppen futotol. Igy nem szoktatja hozza a felhasznalot
-  // ahhoz, hogy egy ujrainditas-gomb csak dekoracio.
-  // A `cbServiceRestart` az Attekintes fulon all: ha ott nyomtad meg a
-  // Leallitast, ott is kell latnod, hogy a valtozas ujrainditasra var --
-  // nem egy masik fulon, ahova at kell kattintani.
-  var _cbRestartState = { cbBotRestart: null, cbOpsRestart: null, cbCandRestart: null, cbServiceRestart: null }
-
-  // A mentett ertek SZTRING ("a, b"), az elo ertek viszont mar feldolgozott
-  // TOMB (['a','b']) -- a config.ts vesszo menten szetvagja, trimmeli, es a
-  // kizarasi listat kisbetusiti is. Osszehasonlitani csak ugyanabban a formaban
-  // szabad oket, kulonben egy szokoz vagy egy nagybetu miatt a gomb az
-  // ujrainditas UTAN is ottmarad -- amit a Boss mar egyszer kifogasolt
-  // (2026-08-18: "ujraindtottam es megis kiirja hogy ujrainditasra var!!?").
-  function cbNormList(value, lower) {
-    const parts = Array.isArray(value) ? value : String(value == null ? '' : value).split(',')
-    return parts
-      .map((x) => String(x).trim())
-      .map((x) => (lower ? x.toLowerCase() : x))
-      .filter((x) => x.length > 0)
-      .join(',')
-  }
-
-  async function cbMountRestart(slotId, pending, note) {
-    const slot = document.getElementById(slotId)
-    if (!slot) return
-    // Ugyanaz az allapot -> hozza sem nyulunk. Kulonben minden Frissites
-    // ujraepitene a gombot, es egy eppen futo kattintas allapota elveszne.
-    // The language is part of the state: the note has to be rebuilt after a switch (#995).
-    const state = pending ? 'pending:' + (window._lang || 'hu') : pending
-    if (_cbRestartState[slotId] === state) return
-    _cbRestartState[slotId] = state
-    if (!pending) { slot.innerHTML = ''; return }
-    await mountRestartButton(slot, note)
-  }
-
-  // The "enabled" box of the Operation card mirrors a switch that other buttons flip too (#993). An untouched
-  // box follows the live value, and only a box the user changed is written back: saving the form for another
-  // field must never switch the bridge. `force` (a reload of the form) drops an unsaved change.
-  function cbShowEnabled(box, on, force) {
-    if (!box) return
-    if (!force && cbEnabledChange(box) !== undefined) return
-    box.checked = on
-    box.dataset.cbShown = on ? '1' : '0'
-  }
-
-  /** '1' / '0' when the user changed the box since it was filled in, otherwise undefined. */
-  function cbEnabledChange(box) {
-    if (!box || box.dataset.cbShown === undefined) return undefined
-    const now = box.checked ? '1' : '0'
-    return now === box.dataset.cbShown ? undefined : now
-  }
-
-  async function cbLoadConfig() {
-    let cfg = null
-    try { cfg = await cbFetch('/api/code/config') } catch (e) { return }
-    cbShowEnabled(document.getElementById('cbEnabled'), String(cfg.CODE_BRIDGE_ENABLED) === '1', true)
-    const perm = document.getElementById('cbPermMode')
-    if (perm) perm.value = cfg.CODE_PERMISSION_MODE || 'acceptEdits'
-    // Ures ertek = "amit a VS Code hasznal". Ez ERVENYES valasztas, nem hianyzo
-    // adat, ezert nincs mogotte alapertelmezes-behelyettesites.
-    const model = document.getElementById('cbModel')
-    // ELOSZOR az opciok, CSAK AZUTAN az ertek -- lasd ensureClaudeModelOptions().
-    if (model) { await ensureClaudeModelOptions(); keepSelectValue(model, cfg.CODE_MODEL || '') }
-    const excl = document.getElementById('cbExclude')
-    if (excl) excl.value = cfg.CODE_BRIDGE_EXCLUDE || ''
-    _cbSavedExclude = cbNormList(cfg.CODE_BRIDGE_EXCLUDE, true).split(',').filter(function (x) { return x })
-    const chats = document.getElementById('cbAllowedChats')
-    if (chats) chats.value = cfg.CODE_BOT_ALLOWED_CHAT_IDS || ''
-    const owner = document.getElementById('cbBotProject')
-    if (owner) {
-      let names = []
-      try { const list = await cbFetch('/api/code/projects'); names = (list.projects || list || []).map(function (x) { return x.project }) } catch (e) { /* the list stays empty */ }
-      owner.innerHTML = (cfg.CODE_BOT_PROJECT ? '' : '<option value="">' + escapeHtml(t('cb.bot.owner_none')) + '</option>')
-        + names.map(function (n) { return '<option value="' + escapeAttr(n) + '">' + escapeHtml(n) + '</option>' }).join('')
-      owner.value = cfg.CODE_BOT_PROJECT || ''
-    }
-    const state = document.getElementById('cbBotState')
-    if (state) {
-      // A tokent SOHA nem irjuk vissza a mezobe -- csak azt mondjuk meg, van-e.
-      state.textContent = cfg.botConfigured
-        ? (cfg.live && cfg.live.botConfigured ? t('cb.bot.state_live') : t('cb.bot.state_saved'))
-        : t('cb.bot.state_none')
-    }
-
-    // Kartyankent kulon: a bot-token mentese utan nem kell azt allitani, hogy
-    // a Mukodes-kartya is ujrainditasra var -- es forditva.
-    const live = cfg.live || {}
-    const botPending =
-      Boolean(cfg.botConfigured) !== Boolean(live.botConfigured) ||
-      cbNormList(cfg.CODE_BOT_ALLOWED_CHAT_IDS, false) !== cbNormList(live.allowedChatIds, false)
-    // A kizarasi lista KULON: a felderitett mappak alatti gomb csak erre
-    // vonatkozik, es egy jogosultsag-valtas utan nem allithatja, hogy egy
-    // kizaras feloldasa var ujrainditasra.
-    const exclPending = cbNormList(cfg.CODE_BRIDGE_EXCLUDE, true) !== cbNormList(live.excluded, true)
-    const opsPending =
-      (String(cfg.CODE_BRIDGE_ENABLED) === '1') !== Boolean(live.enabled) ||
-      String(cfg.CODE_PERMISSION_MODE || '') !== String(live.permissionMode || '') ||
-      exclPending
-    // A `void` szandekos: a konfiguracio kirajzolasa nem varhat egy halozati
-    // korre, es a gomb sajat maga kezeli, ha a vezerlopult nem tudja magat
-    // ujrainditani (akkor megmondja, mit csinaljon helyette az ember).
-    void cbMountRestart('cbBotRestart', botPending,
-      t('cb.restart.bot'))
-    void cbMountRestart('cbOpsRestart', opsPending,
-      t('cb.restart.saved'))
-    void cbMountRestart('cbServiceRestart', opsPending && !window._cbModalProject,
-      t('cb.restart.saved'))
-    // Ugyanaz a gomb a felderitett mappak ALATT is: a kizarast ott lehet
-    // feloldani, es egy gomb, amiert at kell gorgetni egy masik kartyahoz, a
-    // gyakorlatban nem letezik.
-    void cbMountRestart('cbCandRestart', exclPending,
-      t('cb.restart.exclude'))
-  }
 
   // ======================================================================
   // FULEK -- ugyanaz a sablon, mint barmelyik masik ugynok-kartyanal.
@@ -48926,18 +48388,6 @@ async function _intezoCfgSave() {
     // "Projects: N" has no meaning in a window that is one project.
     const tile = document.getElementById('cbTileProjectsBox')
     if (tile) tile.hidden = !!mine
-    document.querySelectorAll('.cb-shared-note').forEach(function (el) { el.hidden = !mine })
-    // #1014: a shared form has no place in one programmer's window, where the same setting
-    // (permission, model, executor, Telegram bot) is already offered for that programmer.
-    // They stay in the general window, one button away.
-    for (const id of ['cbOpsCard', 'cbWorkerCard', 'cbBotCard']) {
-      const el = document.getElementById(id)
-      if (el) el.hidden = !!mine
-    }
-    for (const id of ['cbSharedOpenRow', 'cbSharedOpenChannelRow']) {
-      const el = document.getElementById(id)
-      if (el) el.hidden = !mine
-    }
   }
 
   function cbResetWindow() {
@@ -48955,7 +48405,7 @@ async function _intezoCfgSave() {
     // #1005: nothing typed or shown for the previous programmer survives.
     _cbOwnFilled = ''
     _cbOwnOptions = ''
-    for (const id of ['cbOwnCard', 'cbOwnBotCard', 'cbOwnInstall']) {
+    for (const id of ['cbOwnCard', 'cbOwnBotCard', 'cbOwnExecBox']) {
       const el = document.getElementById(id)
       if (el) el.hidden = true
     }
@@ -49049,7 +48499,6 @@ async function _intezoCfgSave() {
       await cbPostJson('/api/code/config', { CODE_BRIDGE_ENABLED: on ? '1' : '0' })
       // #993: the switch takes effect at once -- redraw this window AND the Team page cards behind it.
       showToast(t('cb.service.saved'))
-      await cbLoadConfig()
       await cbRefresh()
       await loadCodeBridgeCards()
       if (typeof loadAgents === 'function') loadAgents()
@@ -49200,7 +48649,6 @@ async function _intezoCfgSave() {
   window.loadCodeBridgePage = function () {
     cbDropOtherLanguageTexts()
     cbRefresh()
-    cbLoadConfig()
     window.__cbStopPollImpl()
     // Egy futo feladat percekig tart; 5 masodperces kor eleg ahhoz, hogy a
     // lap eljen, es nem terheli sem a bongeszot, sem az SQLite-ot.
@@ -49209,15 +48657,11 @@ async function _intezoCfgSave() {
 
   // ---- esemenyek -------------------------------------------------------
 
-  document.addEventListener('change', function (e) {
-    if (e.target instanceof Element && e.target.id === 'cbOwnWorker') cbOwnShowInstall()
-  })
-
   document.addEventListener('click', async function (e) {
     const tgt = e.target
     if (!(tgt instanceof Element)) return
 
-    if (tgt.id === 'cbRefreshBtn') { cbRefresh(); cbLoadConfig(); return }
+    if (tgt.id === 'cbRefreshBtn') { cbRefresh(); return }
 
     if (tgt.id === 'cbAvatarChangeBtn' || (tgt.closest && tgt.closest('#cbAvatarChangeBtn'))) {
       const gal = document.getElementById('cbAvatarGallery')
@@ -49314,7 +48758,7 @@ async function _intezoCfgSave() {
       return
     }
 
-    const dl = tgt.id === 'cbDlPs1' ? 'ps1' : tgt.id === 'cbDlCmd' ? 'cmd' : tgt.dataset && tgt.dataset.cbDl
+    const dl = tgt.dataset && tgt.dataset.cbDl
     if (dl) {
       // Fetched, not navigated to: a navigation cannot carry the token and shows "Unauthorized" instead.
       await window._apiNavigate('/api/code/worker-script?file=' + dl, true, 'marvin-code-worker.' + dl)
@@ -49322,7 +48766,6 @@ async function _intezoCfgSave() {
     }
     if (tgt.id === 'cbOwnSaveBtn') {
       await cbSaveOwn(tgt, 'cbOwnStatus', {
-        ownWorker: document.getElementById('cbOwnWorker').checked,
         permissionMode: document.getElementById('cbOwnPerm').value,
         model: document.getElementById('cbOwnModel').value,
       })
@@ -49343,8 +48786,8 @@ async function _intezoCfgSave() {
       return
     }
 
-    if (tgt.id === 'cbCopyInstall' || tgt.id === 'cbOwnCopy') {
-      const cmd = document.getElementById(tgt.id === 'cbOwnCopy' ? 'cbOwnInstallCmd' : 'cbInstallCmd')
+    if (tgt.id === 'cbOwnCopy') {
+      const cmd = document.getElementById('cbOwnInstallCmd')
       if (cmd) {
         try { await navigator.clipboard.writeText(cmd.textContent) ; showToast(t('cb.copy.done')) }
         catch (err) { showToast(t('cb.copy.denied'), { type: 'error' }) }
@@ -49414,179 +48857,6 @@ async function _intezoCfgSave() {
         await cbFetch('/api/code/projects/' + encodeURIComponent(project), { method: 'DELETE' })
         cbRefresh()
       } catch (err) { showToast(t('cb.err.failed', { msg: err.message }), { type: 'error' }) }
-      return
-    }
-
-    if (tgt.classList.contains('cb-cand-add')) {
-      const alias = tgt.getAttribute('data-alias') || ''
-      tgt.setAttribute('disabled', 'disabled')
-      try {
-        await cbPostJson('/api/code/projects', {
-          project: alias,
-          workspacePath: tgt.getAttribute('data-ws') || '',
-          sessionId: tgt.getAttribute('data-sid') || '',
-          pinned: true,
-        })
-        showToast(t('cb.cand.added', { name: alias }))
-        cbRefresh()
-      } catch (err) {
-        showToast(t('cb.err.failed', { msg: err.message }), { type: 'error' })
-        tgt.removeAttribute('disabled')
-      }
-      return
-    }
-
-    if (tgt.classList.contains('cb-cand-unexclude')) {
-      const alias = tgt.getAttribute('data-alias') || ''
-      // A kizaras nem veletlen volt: pont az elo beszelgetes workspace-et
-      // szokas kizarni. Ezert megmondjuk, mit old fel, MIELOTT feloldja.
-      if (!confirm(t('cb.cand.unexclude_confirm', { name: alias }))) return
-      tgt.setAttribute('disabled', 'disabled')
-      try {
-        const cfg = await cbFetch('/api/code/config')
-        const kept = String(cfg.CODE_BRIDGE_EXCLUDE || '').split(',')
-          .map(function (x) { return x.trim() })
-          .filter(function (x) { return x && x.toLowerCase() !== alias.toLowerCase() })
-        await cbPostJson('/api/code/config', { CODE_BRIDGE_EXCLUDE: kept.join(', ') })
-        showToast(t('cb.cand.unexclude_saved'))
-        cbLoadConfig()
-        cbRefresh()
-      } catch (err) {
-        showToast(t('cb.err.failed', { msg: err.message }), { type: 'error' })
-        tgt.removeAttribute('disabled')
-      }
-      return
-    }
-
-    if (tgt.id === 'cbBrowseBtn') {
-      // Second press closes the open browser, like every other opener (Boss, TG 1830).
-      const open = document.getElementById('cbBrowseBox')
-      if (open && !open.hidden) { cbBrowseStop(); open.hidden = true; return }
-      // Onnan indulunk, ami a mezoben all -- ha ures, a meghajtoktol.
-      const cur = document.getElementById('cbAddWorkspace')
-      cbBrowseOpen(cur && cur.value.trim() ? cur.value.trim() : '')
-      return
-    }
-
-    if (tgt.id === 'cbBrowseClose') {
-      cbBrowseStop()
-      const box = document.getElementById('cbBrowseBox')
-      if (box) box.hidden = true
-      return
-    }
-
-    if (tgt.id === 'cbBrowseUp') {
-      // The server answers with the parent (it knows Windows paths); cutting it
-      // here skipped the drive root. Unknown parent: back to the drive list.
-      if (_cbBrowsePath) cbBrowseOpen(_cbBrowseParent)
-      return
-    }
-
-    if (tgt.id === 'cbBrowsePick') {
-      const input = document.getElementById('cbAddWorkspace')
-      const status = document.getElementById('cbBrowseStatus')
-      if (!_cbBrowsePath) { if (status) status.textContent = t('cb.browse.nothing_picked'); return }
-      if (input) input.value = _cbBrowsePath
-      cbBrowseStop()
-      const box = document.getElementById('cbBrowseBox')
-      if (box) box.hidden = true
-      if (status) status.textContent = ''
-      showToast(t('cb.browse.picked', { p: _cbBrowsePath }), { type: 'success' })
-      return
-    }
-
-    if (tgt.closest && tgt.closest('.cb-browse-item')) {
-      const item = tgt.closest('.cb-browse-item')
-      cbBrowseOpen(item.getAttribute('data-path') || '')
-      return
-    }
-
-    if (tgt.id === 'cbAddBtn') {
-      const project = document.getElementById('cbAddProject')
-      const ws = document.getElementById('cbAddWorkspace')
-      const sid = document.getElementById('cbAddSession')
-      const status = document.getElementById('cbAddStatus')
-      if (!project || !ws || !sid) return
-      const name = project.value.trim()
-      const wsPath = ws.value.trim()
-      const uuid = sid.value.trim()
-      const say = function (msg) { if (status) status.textContent = msg }
-      // Elore szolunk, a felhasznalo nyelven. A szerver hibauzenete angol, es
-      // itt egyenesen a felhasznalo ele kerulne -- ezt a hatart a lapnak kell
-      // allnia. Ezek a mondatok 2026-09-12-ig beegetett magyarok voltak.
-      if (!name) { say(t('cb.manual.err_no_name')); project.focus(); return }
-      if (!wsPath) { say(t('cb.manual.err_no_folder')); ws.focus(); return }
-      const known = _cbCandidates.some(function (c) { return cbSamePath(c.workspacePath, wsPath) })
-      if (!uuid && !known) {
-        say(t('cb.manual.err_need_session'))
-        sid.focus(); return
-      }
-      try {
-        await cbPostJson('/api/code/projects', {
-          project: name, workspacePath: wsPath, sessionId: uuid, pinned: true,
-        })
-        project.value = ''; ws.value = ''; sid.value = ''
-        if (status) status.textContent = t('cb.manual.added')
-        cbRefresh()
-      } catch (err) { if (status) status.textContent = t('cb.manual.add_failed', { msg: String(err && err.message ? err.message : err) }) }
-      return
-    }
-
-    if (tgt.id === 'cbBotSaveBtn' || tgt.id === 'cbBotClearBtn') {
-      const token = document.getElementById('cbBotToken')
-      const chats = document.getElementById('cbAllowedChats')
-      const status = document.getElementById('cbBotStatus')
-      const body = {}
-      if (tgt.id === 'cbBotClearBtn') {
-        if (!confirm(t('cb.bot.clear_confirm'))) return
-        body.CODE_BOT_TOKEN = null
-      } else if (token && token.value.trim()) {
-        body.CODE_BOT_TOKEN = token.value.trim()
-      }
-      if (chats) body.CODE_BOT_ALLOWED_CHAT_IDS = chats.value.trim()
-      const ownerSel = document.getElementById('cbBotProject')
-      if (ownerSel && ownerSel.value) body.CODE_BOT_PROJECT = ownerSel.value
-      try {
-        const saved = await cbPostJson('/api/code/config', body)
-        if (token) token.value = ''
-        if (status) status.textContent = t(saved && saved.restartRequired === false ? 'cb.ops.saved_live' : 'cb.ops.saved_restart')
-        cbLoadConfig()
-        if (typeof loadAgents === 'function') loadAgents()
-      } catch (err) { if (status) status.textContent = t('cb.err.failed', { msg: err.message }) }
-      return
-    }
-
-    if (tgt.id === 'cbSharedOpenBtn' || tgt.id === 'cbSharedOpenChannelBtn') {
-      openCodeBridgeModal('', tgt.id === 'cbSharedOpenBtn' ? 'settings' : 'channel')
-      return
-    }
-
-    if (tgt.id === 'cbSaveOpsBtn') {
-      const enabled = document.getElementById('cbEnabled')
-      const perm = document.getElementById('cbPermMode')
-      const model = document.getElementById('cbModel')
-      const excl = document.getElementById('cbExclude')
-      const status = document.getElementById('cbOpsStatus')
-      try {
-        // A modell AZONNAL el (a claim elobol olvassa) -- a szerver megmondja,
-        // kell-e egyaltalan ujrainditas (csak a boot-ideju mezokhoz). Igy egy
-        // modell-valtas utan a felulet nem hazudik "ujrainditas kell"-t.
-        const flip = cbEnabledChange(enabled)
-        const resp = await cbPostJson('/api/code/config', {
-          ...(flip === undefined ? {} : { CODE_BRIDGE_ENABLED: flip }),
-          CODE_PERMISSION_MODE: perm ? perm.value : 'acceptEdits',
-          CODE_MODEL: model ? model.value : '',
-          CODE_BRIDGE_EXCLUDE: excl ? excl.value.trim() : '',
-        })
-        if (status) status.textContent = (resp && resp.restartRequired)
-          ? t('cb.ops.saved_restart')
-          : t('cb.ops.saved_live')
-        await cbLoadConfig()
-        // The on/off switch of this form takes effect at once too (#993): redraw the window and the Team cards.
-        await cbRefresh()
-        await loadCodeBridgeCards()
-        if (typeof loadAgents === 'function') loadAgents()
-      } catch (err) { if (status) status.textContent = t('cb.ops.save_failed', { err: err.message }) }
       return
     }
 

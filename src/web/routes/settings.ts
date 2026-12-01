@@ -98,7 +98,7 @@ export async function tryHandleSettings(ctx: RouteContext): Promise<boolean> {
     // secret:true entries are filtered out entirely -- not just the value,
     // the whole row -- per spec: a secret's existence is exposed elsewhere
     // (the vault page), not duplicated here.
-    const settings = SETTINGS_REGISTRY.filter((def) => !def.secret).map((def) => ({
+    const settings = SETTINGS_REGISTRY.filter((def) => !def.secret && !def.internal).map((def) => ({
       key: def.key,
       type: def.type,
       value: getEffectiveSettingValue(def.key),

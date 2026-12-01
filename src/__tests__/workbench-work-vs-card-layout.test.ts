@@ -59,7 +59,6 @@ describe('Fejlec-panel gombjai ki-be kapcsolnak (TG 1830)', () => {
     expect(APP).toContain("bind('intezoConfigBtn', 'click', () => _intezoCfgToggle())")
     expect(APP).toContain("bind('intezoConfigBtn2', 'click', () => _intezoCfgToggle())")
     expect(APP).toMatch(/function _intezoCfgToggle\(\) \{[^}]*card\.hidden = true; return/)
-    expect(APP).toMatch(/tgt\.id === 'cbBrowseBtn'\) \{[\s\S]{0,200}open && !open\.hidden\) \{ cbBrowseStop\(\); open\.hidden = true; return \}/)
   })
 })
 

@@ -106,7 +106,8 @@ describe('EGY forras: a lista nem tud tobb helyen szetcsuszni', () => {
 describe('a felulet a szerverbol tolti fel a legordulot', () => {
   it('van feltolto fuggveny, es a Kod-hid MEGVARJA, mielott erteket ad', () => {
     expect(APP).toContain('function fillClaudeModelGroups(')
-    expect(APP).toContain('await ensureClaudeModelOptions(); keepSelectValue(model, cfg.CODE_MODEL')
+    // #1043: each programmer has its own model select; it is filled only after the list arrived.
+    expect(APP).toMatch(/await ensureClaudeModelOptions\(\)\n[\s\S]{0,400}cbOwnFillSelects\(own\)/)
   })
 
   it('a NULLA ket dolgot jelenthet: a "nem lattam oda" ki van mondva', () => {
