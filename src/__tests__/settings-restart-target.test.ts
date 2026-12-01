@@ -138,7 +138,7 @@ describe('GET /api/settings carries the restart state', () => {
   it('asks tmux once per request, not once per setting', () => {
     // The decision runs for every row (~40 keys). With the session lookup
     // inside the map(), one Settings page open would fire ~40 tmux calls.
-    const map = SETTINGS_ROUTE.indexOf('SETTINGS_REGISTRY.filter((def) => !def.secret).map(')
+    const map = SETTINGS_ROUTE.indexOf('SETTINGS_REGISTRY.filter((def) => !def.secret && !def.internal).map(')
     const lookup = SETTINGS_ROUTE.indexOf('localSessionStartTimes()')
     expect(lookup, 'localSessionStartTimes() not found').toBeGreaterThan(-1)
     expect(lookup).toBeLessThan(map)

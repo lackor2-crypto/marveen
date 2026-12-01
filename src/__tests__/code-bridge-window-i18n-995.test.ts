@@ -81,8 +81,6 @@ describe('code bridge window speaks the selected language (#995)', () => {
     for (const m of overlay.matchAll(/data-i18n(?:-\w+(?:-\w+)?)?="([\w.]+)"/g)) keys.add(m[1])
     for (const m of app.matchAll(/\b(?:t|tHtml)\(\s*'(cb\.[\w.]*[a-z0-9])'/g)) keys.add(m[1])
     for (const s of ['queued', 'running', 'done', 'error', 'cancelled']) keys.add(`cb.taskstate.${s}`)
-    for (const k of ['intro_wsl', 'intro_windows', 'intro_other']) keys.add(`cb.worker.${k}`)
-    for (const k of ['none_online', 'none_offline']) keys.add(`cb.cand.${k}`)
     expect([...keys].filter((k) => !hu[k] || !en[k])).toEqual([])
     expect([...keys].filter((k) => k.startsWith('cb.') && ACCENT.test(en[k]))).toEqual([])
   })

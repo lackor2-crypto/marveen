@@ -25,7 +25,7 @@ import { logger } from '../../logger.js'
 import { expectedWorkerVersion } from '../code-worker-version.js'
 import {
   CODE_PERMISSION_MODE, CODE_MODEL, CODE_WORKTREE_ROOT, PROJECT_ROOT,
-  CODE_BOT_TOKEN, CODE_BOT_ALLOWED_CHAT_IDS, CODE_BRIDGE_EXCLUDE,
+  CODE_BOT_TOKEN, CODE_BOT_ALLOWED_CHAT_IDS,
 } from '../../config.js'
 import { codeBridgeEnabled } from '../code-bridge-switch.js'
 import { executorJobFor } from '../../windows-programs-install.js'
@@ -41,13 +41,12 @@ import {
   claimNextCodeTask, ownerMessagesWaiting, noteWorkerLogin, heartbeatCodeTask, completeCodeTaskDetailed, cancelCodeTask,
   recordCodeTaskEndedSession, recordCodeTaskDispatchWorkspace,
   clearFinishedCodeTasks,
-  pruneUnreportedCodeSessions,
   keepCodeSessionForOwner,
   isPrefaceTitle, taskTitleForConversation,
   recordCodeCandidates,
   lastAgentRunSession,
   listCodeCandidates,
-  aliasFromWorkspacePath, normalizeAlias, isExcludedProject,
+  aliasFromWorkspacePath, normalizeAlias,
   sameWorkspace, workspaceKey,
   getCodeWorkerProject, codeProjectWorkerOnline, codeWorkersFor,
   recordCodeWorkerSeen, getCodeWorkerVersion, codeBridgeHealth, codeTaskCountsByProject, WORKER_STALE_MS, listCodeTabs,
@@ -446,7 +445,6 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // workspace-e kizarva var a listaban, pont a rossz iranyba mutat.
     const knownWorkspaces = listCodeSessions()
     let candFree = 0
-    let candExcluded = 0
     // Boss, 2026-08-23: "a vscode os kartyarol eltunt minden miert ?" -- egy
     // levett mappa utan a kartya ugyanazt mondta, mint egy FRISS telepites
     // ("meg egyik sincs felveve"), holott a ket allapot nem ugyanaz. A nulla
@@ -457,12 +455,11 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       if (knownWorkspaces.some((k) => sameWorkspace(k.workspacePath, c.workspacePath))) continue
       if (isOwnWorkFolder(c.workspacePath)) continue
       if (isDismissedWorkspace(c.workspacePath)) candDismissed++
-      else if (isExcludedProject(normalizeAlias(aliasFromWorkspacePath(c.workspacePath)))) candExcluded++
       else candFree++
     }
     json(res, {
       ...health,
-      candidates: { free: candFree, excluded: candExcluded, dismissed: candDismissed },
+      candidates: { free: candFree, dismissed: candDismissed },
       // Van-e sajat ikonja a hidnak. Merve (letezik-e a fajl), nem feltetelezve:
       // `false` mellett a kartya a monogramot rajzolja, ami friss telepitesen a
       // helyes alapertelmezes.
@@ -481,7 +478,6 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       // #1043: the programmer the shared code bot belongs to ('' = nobody yet).
       codeBotProject: sharedBotProject(),
       allowedChatIds: CODE_BOT_ALLOWED_CHAT_IDS,
-      excluded: CODE_BRIDGE_EXCLUDE,
       // `tokenFile` is the path on THIS machine (always true, whatever the
       // topology) so a remote-worker install can be told which file to open.
       installHint: { tokenPath, distro, hostKind, tokenFile: `${PROJECT_ROOT}/store/.dashboard-token` },
@@ -499,7 +495,6 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       CODE_PERMISSION_MODE: String(getEffectiveSettingValue('CODE_PERMISSION_MODE')),
       CODE_MODEL: String(getEffectiveSettingValue('CODE_MODEL')),
       CODE_BOT_ALLOWED_CHAT_IDS: String(getEffectiveSettingValue('CODE_BOT_ALLOWED_CHAT_IDS')),
-      CODE_BRIDGE_EXCLUDE: String(getEffectiveSettingValue('CODE_BRIDGE_EXCLUDE')),
       botConfigured: String(getEffectiveSettingValue('CODE_BOT_TOKEN')).length > 0,
       CODE_BOT_PROJECT: sharedBotProject(),
       // Stored values differ from LIVE ones until the dashboard restarts; the
@@ -514,7 +509,6 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
         model: effectiveDispatchModel(),
         botConfigured: sharedBotToken().length > 0,
         allowedChatIds: CODE_BOT_ALLOWED_CHAT_IDS,
-        excluded: CODE_BRIDGE_EXCLUDE,
       },
     })
     return true
@@ -525,7 +519,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     if (!body) { json(res, { error: 'invalid JSON', errorKey: 'cb.err.invalid_json' }, 400); return true }
     const ALLOWED = [
       'CODE_BRIDGE_ENABLED', 'CODE_PERMISSION_MODE', 'CODE_MODEL', 'CODE_BOT_TOKEN',
-      'CODE_BOT_ALLOWED_CHAT_IDS', 'CODE_BRIDGE_EXCLUDE', 'CODE_BOT_PROJECT',
+      'CODE_BOT_ALLOWED_CHAT_IDS', 'CODE_BOT_PROJECT',
     ]
     const saved: string[] = []
     // Only a value that really CHANGED can ask for a restart: the page posts every field of a form at once.
@@ -776,9 +770,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
         // felulet ujra es ujra felajanlotta felvetelre ugyanazt a mappat.
         state: registered
           ? 'registered'
-          : isExcludedProject(alias)
-            ? 'excluded'
-            : isDismissedWorkspace(c.workspacePath)
+          : isDismissedWorkspace(c.workspacePath)
               ? 'dismissed'
               : 'new',
         // A mappa legfrissebb beszelgetesenek felirata (a VS Code fulcimke), es
@@ -1086,12 +1078,6 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       }, 400)
       return true
     }
-    // Mapping an excluded alias would create a row that discovery deletes on its
-    // next pass and that no task can use -- say so instead of accepting it.
-    if (isExcludedProject(body.project)) {
-      json(res, { error: `project "${body.project}" is excluded from the code bridge (CODE_BRIDGE_EXCLUDE)`, errorKey: 'cb.err.project_excluded', errorParams: { project: body.project } }, 400)
-      return true
-    }
     try {
       // A kezi bekotes VISSZAVONJA a korabbi levetelt -- kulonben a tulaj a
       // sajat feluleterol nem tudna visszahozni, amit egyszer letorolt.
@@ -1282,58 +1268,11 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     for (const s of reported) {
       if (!s.workspacePath || !s.sessionId) continue
       if (reportsPrimary && s.primary !== true) continue
-      const explicit = known.find((k) => sameWorkspace(k.workspacePath, s.workspacePath!))
-      const alias = workerProject || normalizeAlias(s.project ?? explicit?.project ?? aliasFromWorkspacePath(s.workspacePath))
-      if (!alias) continue
-      // Fenced off by the owner: don't register it, and clean up a row that was
-      // registered before the exclusion was set -- otherwise the alias would
-      // stay dispatchable until someone noticed.
-      if (isExcludedProject(alias)) {
-        deleteCodeSession(alias)
-        continue
-      }
-      // A tulaj levette ezt a mappat a feluletrol. A fulek jeloltkent tovabbra
-      // is latszanak (igy vissza tudja hozni), projektkent viszont nem kotjuk
-      // be ujra.
-      if (isDismissedWorkspace(s.workspacePath)) continue
-      // A FLOTTA SAJAT AGENS-MAPPAI NEM FEJLESZTESI PROJEKTEK.
-      //
-      // Kartya c795a495: a WSL-felderites bekapcsolasa utan MIND A HAT
-      // flotta-agens munkakonyvtara (`<PROJECT_ROOT>/agents/<nev>`) bekerult a
-      // projektlistaba -- technikailag helyesen (valodi beszelgetesek), de a
-      // tulaj feluleten ez csak zaj: "viszont a csomo agent is projektkent van
-      // ott" (2026-09-13). A szuro ITT all, nem a workerben: a vegrehajto nem
-      // tudja, hol van EZ a telepites gyokere, a szerver viszont igen.
-      //
-      // Ami NEM tortenik: nem toroljuk a mar bekotott sort, es a mappa
-      // JELOLTKENT tovabbra is latszik -- ha valaki egy agens-mappat mégis
-      // projektnek akar, a feluletrol kezzel bekotheti.
-      const localPath = toLocalWorkspacePath(s.workspacePath)
-      if (localPath && isUnderAgentsDir(localPath)) continue
-      // REPO-WORKTREE: a telepites `.worktrees/` alatti barmely mappaja ugyanennek
-      // a reponak egy munkafaja (kiadott feladat `code-<ref>` build-mappaja VAGY
-      // agens-fejlesztoi worktree), nem kulon felhasznaloi projekt. A worker a
-      // benne nyitott VS Code ablakot kulon kartyakent jelentene be -- ez a #960-as
-      // "3 vscode kartya" zaj. #289 (Boss 2026-09-16, kiegeszitett kovetelmeny):
-      // SEMMILYEN javitas ne eredményezhessen 3+ VS Code kartyat, ezert a
-      // kizaras FELTETEL NELKULI -- nem regisztraljuk, es a mar bekotott sort
-      // toroljuk. (Egy aktiv dispatch a Dispatch/code-tasks nezetben latszik, nem
-      // duplikalt projekt-kartyakent, tehat nem tunik el semmi valodi.) Ne lazitsd.
-      if (localPath && isRepoWorktreePath(localPath)) {
-        deleteCodeSession(alias)
-        continue
-      }
-      // #914: a temporary folder does not become a project by itself (see
-      // isTempWorkspacePath). The owner's own connection (pinned) stays; a row that an
-      // earlier discovery made of the same folder goes, so it can no longer be picked
-      // as the fallback session for somebody else's work.
-      if (isTempWorkspacePath(s.workspacePath)) {
-        const row = known.find((k) => sameWorkspace(k.workspacePath, s.workspacePath!))
-        if (!row?.pinned) {
-          if (row) deleteCodeSession(row.project)
-          continue
-        }
-      }
+      // #1043: a report only keeps up what the owner created ("new programmer"); it never creates or removes a
+      // programmer. The tabs of every other folder are still listed among the candidates.
+      const explicit = workerProject ? mine : known.find((k) => sameWorkspace(k.workspacePath, s.workspacePath!))
+      if (!explicit) continue
+      const alias = explicit.project
       // ELAVULT-E A BEKOTES?
       //
       // A kituzott sor alapbol erinthetetlen. Egyetlen kivetel van, es azt
@@ -1382,15 +1321,11 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
         'code-bridge: a bekotott beszelgetes mar nem volt nyitva -- atallitva a nyitott fulre',
       )
     }
-    // A project worker sees one folder, so its silence says nothing about the others.
-    const pruned = workerProject ? [] : pruneUnreportedCodeSessions(body.host ?? 'windows', registered, isTempWorkspacePath)
-    if (pruned.length > 0) logger.info({ host: body.host, pruned }, 'code-bridge: dropped sessions no longer reported')
     // A valasz VISZI a bezaras-kereseket: a worker nem tud bejovo hivast
     // fogadni (nincs nyitott portja), a jelentes viszont percenkent megy.
     // Igy a "Bezaras" gomb egy jelentesi korön belul hat.
     json(res, {
       registered,
-      pruned,
       projects: listCodeSessions(),
       closeSessions: takeCodeTabCloseRequests(Date.now(), new Set(reported.map((s) => s.sessionId ?? ''))),
       // A TALLOZAS-KERES ugyanezen az uton megy ki: a Marveen a WSL-ben fut, a

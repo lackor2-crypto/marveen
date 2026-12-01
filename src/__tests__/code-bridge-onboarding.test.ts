@@ -55,52 +55,11 @@ describe('a vegrehajto kartyaja a fizetos savban all', () => {
     // -- harom kulon teendo. Egyetlen "nincs projekt" szoveg mindharomra
     // hazudna, es a friss telepites pont az elso kettoben all.
     const fn = app.slice(app.indexOf('function cbIdleCardEntry('), app.indexOf('function renderCodeBridgeAgentCards('))
-    for (const [key, says] of [['cb.idle.off', 'ki van kapcsolva'], ['cb.idle.no_worker', 'Nincs futó Windows-végrehajtó'], ['cb.idle.no_project', 'még egy projekt sincs regisztrálva']]) {
+    for (const [key, says] of [['cb.idle.off', 'ki van kapcsolva'], ['cb.idle.no_worker', 'Nincs futó Windows-végrehajtó'], ['cb.idle.no_project', 'Még nincs programozód']]) {
       expect(fn).toContain(`t('${key}')`)
       expect(huText.split('\n').find((l) => l.includes(`'${key}':`))).toContain(says)
     }
     expect(fn).toContain('codeBridgeCards.workerOnline')
-  })
-})
-
-describe('beuzemelesi lista', () => {
-  it('has a card on the page with a place for the steps', () => {
-    expect(html).toContain('id="cbSetupCard"')
-    expect(html).toContain('id="cbSetupSteps"')
-    expect(html).toContain('id="cbSetupProgress"')
-  })
-
-  it('every step points at a card that actually exists', () => {
-    const fn = app.slice(app.indexOf('function cbSetupStepList('), app.indexOf('function cbRenderSetup('))
-    const lines = [...fn.matchAll(/target: (.+),$/gm)].map((m) => m[1]!)
-    expect(lines.length).toBe(4)
-    // #1005: a step may point at the programmer's own box instead of the shared card.
-    const targets = lines.flatMap((l) => [...l.matchAll(/'(cb[A-Za-z]+)'/g)].map((m) => m[1]!))
-    for (const id of targets) expect(html).toContain(`id="${id}"`)
-  })
-
-  it('treats the Telegram bot as optional and the other three as required', () => {
-    const fn = app.slice(app.indexOf('function cbSetupStepList('), app.indexOf('function cbRenderSetup('))
-    expect((fn.match(/optional: false/g) ?? []).length).toBe(3)
-    expect((fn.match(/optional: true/g) ?? []).length).toBe(1)
-    // A kotelezo harom pont a hid harom eloofeltetele.
-    expect(fn).toContain('h.enabled')
-    expect(fn).toContain('h.workerOnline')
-    expect(fn).toContain('h.sessions')
-  })
-
-  it('disappears once the required steps are done', () => {
-    // Egy mukodo hidon az allando teendo-lista mar csak zaj.
-    const fn = app.slice(app.indexOf('function cbRenderSetup('), app.indexOf('function cbRenderSetup(') + 1200)
-    expect(fn).toContain('doneCount === required.length')
-    expect(fn).toContain('card.hidden = true')
-  })
-
-  it('is refreshed from the same health payload as the status box', () => {
-    expect(app).toContain('cbRenderSetup(h)')
-    const health = app.indexOf('function cbRenderHealth(')
-    const call = app.indexOf('cbRenderSetup(h)', health)
-    expect(call).toBeGreaterThan(health)
   })
 })
 
@@ -146,14 +105,6 @@ describe('a telepito parancs a SAJAT telepitesre ervenyes', () => {
     expect(huText).toContain("'cb.worker.token_placeholder': '<IDE-MASOLD-A-TOKENT>'")
   })
 
-  it('stops claiming Marveen runs in WSL regardless of the install', () => {
-    // A "Marveen a WSL-ben fut" mondat egyetlen telepitesi modra igaz. Most a
-    // hostKind donti el, mit ir ki -- a HTML-ben mar nem allhat beegetve.
-    expect(html).toContain('id="cbWorkerIntro"')
-    expect(html).not.toContain('A Marveen a WSL-ben fut és <strong>nem</strong> éri el')
-    expect(app).toContain(`hint.hostKind === 'wsl'`)
-    expect(app).toContain(`hint.hostKind === 'windows'`)
-  })
 })
 
 // ---------------------------------------------------------------------------

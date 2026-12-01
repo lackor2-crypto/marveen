@@ -596,17 +596,6 @@ export const CODE_BOT_ALLOWED_CHAT_IDS = (cfg('CODE_BOT_ALLOWED_CHAT_IDS') ?? ''
   .map((s) => s.trim())
   .filter((s) => s.length > 0)
 
-// Project aliases the bridge must never touch, comma-separated. The case that
-// needs it: the workspace the owner is CHATTING IN right now. Its newest
-// transcript is that live conversation, so a dispatched task would append turns
-// underneath the open panel. Deleting the mapping is not enough -- discovery
-// re-registers it a minute later -- so the exclusion lives in config, where it
-// survives. Empty by default: nothing is excluded unless the owner says so.
-export const CODE_BRIDGE_EXCLUDE = (cfg('CODE_BRIDGE_EXCLUDE') ?? '')
-  .split(',')
-  .map((s) => s.trim().toLowerCase())
-  .filter((s) => s.length > 0)
-
 // #799: the most tokens one session start may cost (see config-registry STARTUP_TOKEN_CEILING).
 // 0 switches the ceiling off; an unparsable value falls back to the safe default instead of
 // silently disabling the guard.

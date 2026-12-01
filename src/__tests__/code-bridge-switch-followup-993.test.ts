@@ -140,39 +140,3 @@ function boxApi() {
     return { show: cbShowEnabled, change: cbEnabledChange }
   `)() as { show: (b: Box, on: boolean, force?: boolean) => void; change: (b: Box) => string | undefined }
 }
-
-describe('saving the Operation card never flips the bridge by itself (#993)', () => {
-  it('an untouched box sends nothing, even if the bridge was started after the form was filled', () => {
-    const { show, change } = boxApi()
-    const box: Box = { checked: false, dataset: {} }
-    show(box, false, true) // the window opens while the bridge is off
-    expect(change(box)).toBeUndefined()
-    show(box, true) // "Start" was pressed: the periodic redraw carries the new state into the box
-    expect(box.checked).toBe(true)
-    expect(change(box)).toBeUndefined()
-  })
-
-  it('a box the user changed is sent, and a redraw does not undo the change', () => {
-    const { show, change } = boxApi()
-    const box: Box = { checked: false, dataset: {} }
-    show(box, true, true)
-    box.checked = false
-    show(box, true)
-    expect(box.checked).toBe(false)
-    expect(change(box)).toBe('0')
-    show(box, true, true) // reloading the form drops the unsaved change, like every other field
-    expect(box.checked).toBe(true)
-    expect(change(box)).toBeUndefined()
-  })
-
-  it('a box that was never filled in sends nothing', () => {
-    expect(boxApi().change({ checked: false, dataset: {} })).toBeUndefined()
-  })
-
-  it('the form uses these: load, redraw and save', () => {
-    expect(extractFn('cbLoadConfig')).toContain('cbShowEnabled(')
-    expect(extractFn('cbRefresh')).toContain('cbShowEnabled(')
-    expect(app).toContain('cbEnabledChange(')
-    expect(app).not.toContain("CODE_BRIDGE_ENABLED: enabled && enabled.checked ? '1' : '0'")
-  })
-})

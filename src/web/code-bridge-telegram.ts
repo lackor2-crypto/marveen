@@ -33,7 +33,7 @@ import {
   enqueueCodeTask, listCodeSessions, listCodeTasks, latestCodeTaskForProject,
   getCodeTaskByPrefix, getCodeTask, cancelCodeTask, formatDuration, normalizeAlias,
   listCodeTabs, codeTaskQueueAhead, codeTaskHeldByPause,
-  isExcludedProject, resolveProject, openTopicCardForProject, previousChatForProject, markTopicPending, resolveTopicCheck, markTopicAsking, askingTaskForProject, answerTopicQuestion,
+  resolveProject, openTopicCardForProject, previousChatForProject, markTopicPending, resolveTopicCheck, markTopicAsking, askingTaskForProject, answerTopicQuestion,
   type OpenTopicCard,
 } from './code-bridge-store.js'
 import { classifyTopic, parseTopicAnswer, type TopicVerdict } from './code-topic-classifier.js'
@@ -599,7 +599,7 @@ export function defaultProjectForPlainText(
 
 /** A plain sentence (or a voice transcript) in the private chat -> a task. */
 export function plainTextTask(text: string, chatId: string, from: string, bot?: CodeBot): string {
-  let candidates = sessionsFor(bot).filter((x) => !isExcludedProject(x.project))
+  let candidates = sessionsFor(bot)
   // A sentence in the shared bot is meant for a programmer without a bot of their own, if there is one (#1005).
   if (bot?.shared) {
     const without = candidates.filter((x) => {

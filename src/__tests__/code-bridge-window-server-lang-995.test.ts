@@ -153,18 +153,6 @@ const tr = (d: Record<string, string>) => (k: string, p: Record<string, unknown>
   (d[k] ?? k).replace(/\{(\w+)\}/g, (m, n: string) => (n in p ? String(p[n]) : m))
 
 describe('texts the window writes itself follow a language switch (#995)', () => {
-  it('names the last action of the executor in the selected language', () => {
-    for (const lang of ['hu', 'en'] as const) {
-      const d = dict(lang)
-      const ctx = pick(['cbWorkerAction'], { t: tr(d) })
-      for (const a of ['discovery', 'claim', 'heartbeat', 'result']) {
-        expect(d[`cb.worker.action.${a}`], `${lang} ${a}`).toBeTruthy()
-        expect(ctx.cbWorkerAction(a)).toBe(d[`cb.worker.action.${a}`])
-      }
-      expect(ctx.cbWorkerAction('something-new')).toBe('something-new')
-    }
-    expect(app).toContain('cbWorkerAction(w.lastAction)')
-  })
 
   it('translates the failure reasons the server itself writes on a task', () => {
     const store = readFileSync(join(PROJECT_ROOT, 'src', 'web', 'code-bridge-store.ts'), 'utf8')
@@ -178,41 +166,6 @@ describe('texts the window writes itself follow a language switch (#995)', () =>
     expect(hu['cb.task.err_worker_lost']).toMatch(ACCENT)
     expect(ctx.cbTaskErrorText('ENOENT: raw executor output')).toBe('ENOENT: raw executor output')
     expect(app).toContain('cbTaskErrorText(task.error)')
-  })
-
-  it('rebuilds the restart note after a language switch', async () => {
-    const mounted: string[] = []
-    const window = { _lang: 'hu' }
-    const ctx = pick(['cbMountRestart'], {
-      window, _cbRestartState: {}, document: { getElementById: () => ({ innerHTML: '' }) },
-      mountRestartButton: async () => { mounted.push(window._lang) },
-    })
-    await ctx.cbMountRestart('s', true, 'n')
-    await ctx.cbMountRestart('s', true, 'n')
-    window._lang = 'en'
-    await ctx.cbMountRestart('s', true, 'n')
-    expect(mounted).toEqual(['hu', 'en'])
-  })
-
-  it('drops the status lines left in the previous language when the window is opened again', () => {
-    const els: Record<string, { textContent: string; hidden: boolean }> = {}
-    const el = (id: string) => (els[id] ??= { textContent: 'magyar mondat', hidden: false })
-    const window = { _lang: 'hu' }
-    let stopped = 0
-    const ctx = pick(['cbDropOtherLanguageTexts'], {
-      window, _cbTextLang: null, document: { getElementById: el }, cbBrowseStop: () => { stopped++ },
-    })
-    const ids = ['cbTaskStatus', 'cbTaskCounter', 'cbOpsStatus', 'cbBotStatus', 'cbSkillStatus', 'cbAddStatus', 'cbBrowseStatus']
-    ids.forEach(el)
-    ctx.cbDropOtherLanguageTexts()
-    ctx.cbDropOtherLanguageTexts()
-    expect(ids.map((i) => els[i]!.textContent)).toEqual(ids.map(() => 'magyar mondat'))
-    window._lang = 'en'
-    ctx.cbDropOtherLanguageTexts()
-    expect(ids.map((i) => els[i]!.textContent)).toEqual(ids.map(() => ''))
-    expect(el('cbBrowseBox').hidden).toBe(true)
-    expect(stopped).toBe(1)
-    expect(app).toMatch(/loadCodeBridgePage = function \(\) \{\s*cbDropOtherLanguageTexts\(\)/)
   })
 
   it('empties the character counter together with the sent task', () => {

@@ -201,7 +201,7 @@ describe('operable from the dashboard alone', () => {
     // The registry IS the settings page. A key missing from it can only be
     // changed by hand-editing a file on the server -- which is the thing a
     // fresh install cannot do.
-    for (const key of ['CODE_BRIDGE_ENABLED', 'CODE_PERMISSION_MODE', 'CODE_BOT_TOKEN', 'CODE_BOT_ALLOWED_CHAT_IDS', 'CODE_BRIDGE_EXCLUDE']) {
+    for (const key of ['CODE_BRIDGE_ENABLED', 'CODE_PERMISSION_MODE', 'CODE_BOT_TOKEN', 'CODE_BOT_ALLOWED_CHAT_IDS']) {
       expect(getSettingDefinition(key), 'missing from settings registry: ' + key).toBeTruthy()
     }
   })

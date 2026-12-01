@@ -107,9 +107,9 @@ describe('the WhatsApp script reads the Settings page', () => {
 })
 
 describe('the buttons are on the screen', () => {
-  it('executor: setup window and bridge card; PersistentWindows: its own panel', () => {
-    expect(read('web/index.html')).toContain('id="cbExecInstallBox"')
-    expect(read('web/vscode-setup.js')).toContain("post('/api/code/executor/install')")
+  it('executor: the create window and the programmer card; PersistentWindows: its own panel', () => {
+    expect(read('web/index.html')).toContain('id="cbOwnExecBox"')
+    expect(read('web/vscode-setup.js')).toContain("post('/api/code/executor/install', { project: project })")
     expect(read('web/app.js')).toContain("fetch('/api/persistent-windows/install', { method: 'POST' })")
   })
 })

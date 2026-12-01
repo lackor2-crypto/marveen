@@ -5608,22 +5608,6 @@
           <div id="cbServiceRestart"></div>
           <div id="cbServiceProjects" class="cb-service-projects"></div>
 
-      <!-- BEUZEMELES. A lap egyetlen resze, ami kifejezetten a FRISS
-           telepitesnek szol: sorrendben megmondja, mi a kovetkezo lepes, es
-           odagorget a kartyara, ahol az elvegezheto. Amint mind a harom
-           kotelezo pont kesz, a doboz eltunik -- egy mukodo hidon mar csak
-           zaj lenne, es a Boss szabalya szerint (max 2 sor) a felulet nem
-           gyujthet allando teendo-listakat. -->
-      <div class="card" id="cbSetupCard" hidden>
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
-          <h2 style="margin:0" data-i18n="cb.html.setup_title">Beüzemelés</h2>
-          <span class="subtitle" id="cbSetupProgress"></span>
-        </div>
-        <p class="subtitle" data-i18n="cb.html.setup_intro">Sorrendben. Mindegyik lépés mellett ott a gomb, ami a hozzá tartozó kártyára visz.
-          Ha készen vagy, ez a doboz magától eltűnik.</p>
-        <div id="cbSetupSteps" style="margin-top:10px"></div>
-      </div>
-
       <!-- Ez az elso, amit latni kell: EL-E a vegrehajto. Ha a Windows-worker
            all, minden mas ertelmetlen -- a feladatok csak gyulnek a sorban, es
            kivulrol semmi nem arulja el. -->
@@ -5688,8 +5672,8 @@
         <div class="tab-panel" id="cbTabSettings" hidden>
           <!-- #1005: ONE programmer's own settings. Shown only in a window opened from that programmer's card. -->
       <div class="card cb-own-card" id="cbOwnCard" hidden>
-        <h2 data-i18n="cb.own.title">Saját beállítások (csak ez a programozó)</h2>
-        <p class="subtitle" data-i18n="cb.own.intro">Ami itt „Alapértelmezett”, az a közös beállításból jön (lent a „Közös beállítások” gombbal nyithatod meg). Amit itt átállítasz, csak ennél a programozónál változik, és mentés után azonnal él.</p>
+        <h2 data-i18n="cb.own.title">Beállítások</h2>
+        <p class="subtitle" data-i18n="cb.own.intro">Mentés után azonnal él.</p>
         <div class="cb-own-row">
           <label for="cbOwnPerm" data-i18n="cb.html.perm_label">Jogosultság:</label>
           <select id="cbOwnPerm" class="input"></select>
@@ -5699,10 +5683,18 @@
           <select id="cbOwnModel" class="input"></select>
         </div>
         <div class="cb-own-row">
-          <label class="cb-own-check"><input type="checkbox" id="cbOwnWorker"> <span data-i18n="cb.own.worker_check">Saját végrehajtó program ehhez a programozóhoz</span></label>
+          <button type="button" class="btn-primary btn-compact" id="cbOwnSaveBtn" data-i18n="cb.own.save">Mentés</button>
+          <span id="cbOwnStatus" class="subtitle"></span>
         </div>
-        <p class="subtitle" data-i18n="cb.own.worker_help">Bekapcsolva ennek a programozónak a feladatait csak a saját végrehajtója veszi fel: ha a közös leáll, ez dolgozik tovább, és fordítva. Amíg a saját végrehajtót nem indítod el, a feladatai a sorban várnak.</p>
-        <div id="cbOwnInstall" hidden>
+        <!-- #1043: this programmer's own executor program. Marveen installs it; the manual way stays for a machine
+             Marveen cannot reach. -->
+        <div id="cbOwnExecutor">
+          <h3 class="cb-own-subtitle" data-i18n="cb.own.exec_title">Végrehajtó program</h3>
+          <p class="subtitle" data-i18n="cb.own.exec_intro">Ez a program viszi a programozó feladatait a Windows-gépen. A Marveen magától felteszi.</p>
+          <p class="subtitle" id="cbOwnWorkerSeen"></p>
+          <div id="cbOwnExecBox" class="vsc-body" hidden></div>
+          <details id="cbOwnInstall">
+            <summary data-i18n="cb.own.exec_manual">Telepítés kézzel (ha a gombbal nem megy, vagy a VS Code másik gépen van)</summary>
           <ol class="cb-own-steps">
             <li><span data-i18n="cb.html.step_download">Töltsd le mindkét fájlt, és tedd őket ebbe a mappába:</span> <code>%USERPROFILE%\marvin-code-worker\</code>
               <div class="cb-own-row">
@@ -5718,41 +5710,17 @@
             </li>
           </ol>
           <p class="subtitle" id="cbOwnInstallNote" hidden></p>
-        </div>
-        <p class="subtitle" id="cbOwnWorkerSeen"></p>
-        <div class="cb-own-row">
-          <button type="button" class="btn-primary btn-compact" id="cbOwnSaveBtn" data-i18n="cb.own.save">Mentés</button>
-          <span id="cbOwnStatus" class="subtitle"></span>
+          </details>
         </div>
       </div>
-          <p class="subtitle cb-shared-note" data-i18n="cb.settings.shared_note" hidden>Ami itt nincs, az minden programozóra közös: a lenti gombbal nyitod meg. Ami csak ennél legyen más, azt a fenti „Saját” dobozban add meg.</p>
-          <div id="cbSharedOpenRow" style="margin:0 0 14px" hidden>
-            <button type="button" class="btn-secondary btn-compact" id="cbSharedOpenBtn" data-i18n="cb.settings.shared_open">Közös beállítások (minden programozó)</button>
-          </div>
-      <!-- 7. MUKODES. -->
-      <div class="card" id="cbOpsCard">
-        <h2 data-i18n="cb.html.ops_title">Működés</h2>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
-          <label style="font-size:13px;min-width:120px" data-i18n="cb.html.bridge_label">Kód-híd:</label>
-          <label style="font-size:14px;display:flex;gap:6px;align-items:center">
-            <input type="checkbox" id="cbEnabled"> <span data-i18n="cb.html.enabled">bekapcsolva</span>
-          </label>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
-          <label for="cbPermMode" style="font-size:13px;min-width:120px" data-i18n="cb.html.perm_label">Jogosultság:</label>
+          <!-- Option lists the programmer's own selects are filled from (the model groups are loaded into them). -->
+          <div id="cbOptionSource" hidden>
           <select id="cbPermMode" class="input" style="width:auto">
             <option value="acceptEdits" data-i18n="cb.html.perm_accept">acceptEdits &mdash; fájlszerkesztés szabad, veszélyesnél kérdez</option>
             <option value="bypassPermissions" data-i18n="cb.html.perm_bypass">bypassPermissions &mdash; teljes autónómia</option>
             <option value="default" data-i18n="cb.html.perm_default">default &mdash; mindennél kérdez</option>
             <option value="plan" data-i18n="cb.html.perm_plan">plan &mdash; csak tervez, nem ír</option>
           </select>
-        </div>
-        <p class="subtitle" style="margin-top:6px" data-i18n-html="cb.html.perm_help">
-          Az <code>acceptEdits</code> a bevált alapértelmezés: a <code>default</code> mellett minden feladat
-          elakadna egy olyan kérdésen, amit senki nem tud megválaszolni &mdash; nincs ember a végén.
-        </p>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
-          <label for="cbModel" style="font-size:13px;min-width:120px" data-i18n="cb.ops.model_label">Modell:</label>
           <select id="cbModel" class="input" style="width:auto">
             <option value="" data-i18n="cb.ops.model_default">Alapértelmezett (amit a VS Code használ)</option>
             <!-- A tobbi opciot a loadAvailableModels() tolti fel (src/claude-models.ts). -->
@@ -5761,64 +5729,14 @@
             <optgroup label="🆕 Új modellek (a telepített Claude ismeri)" data-i18n-label="agents.model.claude_new_group" id="cbModelClaudeNewGroup" style="display:none">
             </optgroup>
           </select>
-        </div>
-        <p class="subtitle" style="margin-top:6px" data-i18n-html="cb.ops.model_help">
-          Ezzel a modellel fut le a <strong>kiadott munka</strong>. Üresen hagyva azt használja, amit a
-          VS Code-ban beállítottál &mdash; ilyenkor a Marveen nem ír felül olyat, amiről nem kérdezett meg.
-          <br>
-          Ez <strong>nem</strong> ugyanaz, mint a kártyán látszó modell: az mérés &mdash; azt mondja meg,
-          mivel válaszolt a beszélgetés utoljára &mdash;, és leolvasni lehet, beállítani nem.
-        </p>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
-          <label for="cbExclude" style="font-size:13px;min-width:120px" data-i18n="cb.html.exclude_label">Kizárt projektek:</label>
-          <input id="cbExclude" class="input" style="width:320px" data-i18n-placeholder="cb.html.exclude_ph" placeholder="pl. tozsde_telepitesi_mappa">
-        </div>
-        <p class="subtitle" style="margin-top:6px" data-i18n="cb.html.exclude_help">
-          Ide az a workspace való, amelyikben éppen beszélgetsz: különben a felderítés újra bejegyzi,
-          és egy feladat a nyitott panel alá írna.
-        </p>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
-          <button class="btn-primary btn-compact" id="cbSaveOpsBtn" data-i18n="cb.html.save">Mentés</button>
-          <span id="cbOpsStatus" class="subtitle"></span>
-        </div>
-        <div id="cbOpsRestart"></div>
-      </div>
-      <!-- 5. WINDOWS WORKER. A ket fajl innen toltheto le, es a parancsok
-           masolhatok: a felhasznalonak nem kell repot klonoznia, sem UNC
-           utvonalat gepelnie. Ez a lepes volt eddig a terminal-fuggoseg. -->
-      <div class="card" id="cbWorkerCard">
-        <h2 data-i18n="cb.html.worker_title">Windows-végrehajtó (worker)</h2>
-        <!-- #1041: one-click install of the helper (web/vscode-setup.js); hidden where Marveen cannot reach Windows. -->
-        <div id="cbExecInstallBox" class="vsc-body vsc-pick" hidden></div>
-        <!-- A bevezető szöveg a hostKind-ból jön (app.js): a "Marveen a WSL-ben fut"
-             mondat egyetlen telepítési módra igaz, és egy friss telepítés akár natív
-             Windowson, akár Linux-gépen állhat. -->
-        <p class="subtitle" id="cbWorkerIntro">…</p>
-        <ol style="font-size:14px;line-height:1.7;margin-top:10px;padding-left:22px">
-          <li><span data-i18n="cb.html.step_download">Töltsd le mindkét fájlt, és tedd őket ebbe a mappába:</span> <code id="cbWorkerDir">%USERPROFILE%\marvin-code-worker\</code>
-            <div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap">
-              <button class="btn-secondary btn-compact" id="cbDlPs1">marvin-code-worker.ps1</button>
-              <button class="btn-secondary btn-compact" id="cbDlCmd">marvin-code-worker.cmd</button>
-            </div>
-          </li>
-          <li><span data-i18n-html="cb.install.step_run">Indítsd el, és tedd automatikussá (PowerShell, egyszer &mdash; <strong>nem</strong> kell rendszergazda):</span>
-            <div style="display:flex;gap:8px;align-items:flex-start;margin:8px 0;flex-wrap:wrap">
-              <code id="cbInstallCmd" style="flex:1;min-width:280px;white-space:pre-wrap;word-break:break-all;padding:8px;border-radius:6px;display:block"></code>
-              <button class="btn-secondary btn-compact" id="cbCopyInstall" data-i18n="cb.html.copy">Másolás</button>
-            </div>
-          </li>
-        </ol>
-        <p class="subtitle" id="cbInstallNote" hidden></p>
-        <p class="subtitle" id="cbWorkerSeen"></p>
-      </div>
-
+          </div>
         </div>
 
         <div class="tab-panel" id="cbTabChannel" hidden>
           <!-- #1005: ONE programmer's own Telegram bot. -->
       <div class="card cb-own-card" id="cbOwnBotCard" hidden>
-        <h2 data-i18n="cb.own.bot_title">Saját Telegram bot (csak ez a programozó)</h2>
-        <p class="subtitle" data-i18n="cb.own.bot_intro">Nem kötelező. Saját bot nélkül ez a programozó nem ír Telegramra, a vezérlőpultról éred el (kivéve, ha a közös kód-bot az övé). Saját bottal külön beszélgetésben írhatsz neki, a válasz is onnan jön, és ez a bot csak erről a programozóról válaszol.</p>
+        <h2 data-i18n="cb.own.bot_title">Telegram bot</h2>
+        <p class="subtitle" data-i18n="cb.own.bot_intro">Nem kötelező. Bot nélkül a programozót a vezérlőpultról éred el, Telegramra nem ír. Bottal külön beszélgetésben írhatsz neki, a válasz is onnan jön.</p>
         <ol class="cb-own-steps">
           <li data-i18n-html="cb.own.bot_step1">Telegramon nyisd meg a <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> beszélgetést, és küldd el: <code>/newbot</code>. Adj nevet, majd egy <code>bot</code>-ra végződő felhasználónevet.</li>
           <li data-i18n="cb.own.bot_step2">A BotFather küld egy hosszú kódot (token). Másold be az alábbi mezőbe, és nyomd meg a Mentést. Minden programozónak külön botot készíts.</li>
@@ -5831,56 +5749,15 @@
         <p class="subtitle" id="cbOwnBotState"></p>
         <div class="cb-own-row">
           <label for="cbOwnChats" data-i18n="cb.html.chats_label">Engedélyezett chatek:</label>
-          <input id="cbOwnChats" class="input" data-i18n-placeholder="cb.own.chats_ph" placeholder="üresen: ugyanaz, mint a közös botnál">
+          <input id="cbOwnChats" class="input" data-i18n-placeholder="cb.own.chats_ph" placeholder="üresen: csak te">
         </div>
-        <p class="subtitle" data-i18n="cb.own.chats_help">Csak akkor töltsd ki, ha rajtad kívül más is írhat ennek a botnak. Üresen hagyva a közös bot beállítása érvényes (ha az is üres: csak te).</p>
+        <p class="subtitle" data-i18n="cb.own.chats_help">Csak akkor töltsd ki, ha rajtad kívül más is írhat ennek a botnak. Üresen: csak te.</p>
         <div class="cb-own-row">
           <button type="button" class="btn-primary btn-compact" id="cbOwnBotSaveBtn" data-i18n="cb.own.save">Mentés</button>
           <button type="button" class="btn-secondary btn-compact" id="cbOwnBotClearBtn" data-i18n="cb.html.token_clear" hidden>Token törlése</button>
           <span id="cbOwnBotStatus" class="subtitle"></span>
         </div>
       </div>
-          <p class="subtitle cb-shared-note" data-i18n="cb.settings.shared_note" hidden>Ami itt nincs, az minden programozóra közös: a lenti gombbal nyitod meg. Ami csak ennél legyen más, azt a fenti „Saját” dobozban add meg.</p>
-          <div id="cbSharedOpenChannelRow" style="margin:0 0 14px" hidden>
-            <button type="button" class="btn-secondary btn-compact" id="cbSharedOpenChannelBtn" data-i18n="cb.settings.shared_open">Közös beállítások (minden programozó)</button>
-          </div>
-      <!-- 6. TELEGRAM KOD-BOT. -->
-      <div class="card" id="cbBotCard">
-        <h2 data-i18n="cb.html.bot_title">Telegram kód-bot</h2>
-        <p class="subtitle" data-i18n-html="cb.html.bot_intro">
-          Ezzel megy a <code>/code &lt;projekt&gt; &lt;feladat&gt;</code> <strong>Marvin teljes kihagyásával</strong>.
-          Saját bot kell hozzá: egy tokent egyszerre egy olvasó húzhat, és a fő botét már Marvin
-          csatornája birtokolja &mdash; két olvasó = 409 Conflict. Token nélkül minden más (felület,
-          Marvin-átadás) változatlanul megy.
-        </p>
-        <p class="subtitle" style="margin-top:8px" data-i18n-html="cb.html.bot_steps">
-          Telegramban a <strong>@BotFather</strong> → <code>/newbot</code> → név és felhasználónév → a kapott
-          tokent illeszd be ide. Utána írj a botodnak egy <code>/start</code>-ot.
-        </p>
-        <!-- #1043: the shared code bot belongs to one programmer. -->
-        <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
-          <label for="cbBotProject" style="font-size:13px;min-width:120px" data-i18n="cb.bot.owner_label">Ez a bot ezé:</label>
-          <select id="cbBotProject" class="input" style="min-width:220px;width:auto"></select>
-          <span class="subtitle" data-i18n="cb.bot.owner_hint"></span>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
-          <label for="cbBotToken" style="font-size:13px;min-width:120px">Bot token:</label>
-          <input id="cbBotToken" class="input" type="password" style="width:320px" placeholder="123456:AA…" autocomplete="off">
-          <span id="cbBotState" class="subtitle"></span>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
-          <label for="cbAllowedChats" style="font-size:13px;min-width:120px" data-i18n="cb.html.chats_label">Engedélyezett chatek:</label>
-          <input id="cbAllowedChats" class="input" style="width:320px" data-i18n-placeholder="cb.html.chats_ph" placeholder="üresen: csak a tulajdonos chatje">
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
-          <button class="btn-primary btn-compact" id="cbBotSaveBtn" data-i18n="cb.html.save_bot">Mentés</button>
-          <button class="btn-secondary btn-compact" id="cbBotClearBtn" data-i18n="cb.html.token_clear">Token törlése</button>
-          <span id="cbBotStatus" class="subtitle"></span>
-        </div>
-        <!-- Csak akkor tolt fel, ha VAN mit életbe léptetni. -->
-        <div id="cbBotRestart"></div>
-      </div>
-
         </div>
 
         <div class="tab-panel" id="cbTabSkills" hidden>
@@ -5940,11 +5817,7 @@
            Nincs "aktualis session" fogalom, minden sor kulon cimezheto. -->
       <div class="card" id="cbProjectsCard">
         <h2 data-i18n="cb.html.projects_title">Projektek</h2>
-        <p class="subtitle" data-i18n-html="cb.html.projects_intro">
-          A session-térkép: melyik névre melyik VS Code Claude Code session felel.
-          A Windows-worker percenként felderíti őket magától. A <strong>kitűzés</strong> azt rögzíti,
-          hogy egy projekt akkor se vándoroljon át egy újabb sessionre, ha közben másikat nyitottál meg.
-        </p>
+        <p class="subtitle" data-i18n-html="cb.html.projects_intro">A programozóid. Újat az <strong>Új programozó létrehozása</strong> gombbal hozhatsz létre; magától nem jön létre egy sem.</p>
         <div id="cbProjectsTable" style="overflow-x:auto;margin-top:10px">…</div>
 
         <!-- FELDERITETT MAPPAK. A "tallozas" helyett: a worker mar bejarta a
@@ -5955,74 +5828,6 @@
         <!-- #1042: the way to a NEW programmer, where the owner looks for it (web/vscode-setup.js). -->
         <div style="margin-top:14px"><button type="button" class="btn-primary" id="cbNewProgrammerBtn" data-i18n="vsc.create.title">Új programozó létrehozása</button></div>
 
-        <h3 style="margin-top:20px;font-size:15px" data-i18n="cb.html.found_title">Felderített mappák a gépeden</h3>
-        <p class="subtitle" data-i18n-html="cb.html.found_intro">
-          Ezeket a <strong>végrehajtó találta meg</strong> magától: minden mappa, amelyben nyitva volt
-          egy VS Code Claude Code beszélgetés. Nem kell se elérési utat gépelni, se azonosítót keresni
-          — válassz a listából.
-        </p>
-        <div id="cbCandidatesBox" style="margin-top:10px">…</div>
-        <!-- A kizaras feloldasa is indulaskor beolvasott beallitast ir: a gomb
-             ITT jelenik meg, ahol a muvelet tortent -- nem egy masik kartyan. -->
-        <div id="cbCandRestart"></div>
-
-        <!-- A reszletezot a felulet NYITVA hagyja, ha a fenti felderitett lista
-             ures (friss telepites): olyankor ez az EGYETLEN ut, amin a
-             munkamappa bekerul, es egy osszecsukott blokk mogott a felhasznalo
-             zsakutcat lat. Lasd `cbCandidatesBox` kezelese az app.js-ben. -->
-        <details style="margin-top:20px" id="cbManualAdd">
-          <summary style="cursor:pointer;font-size:13px" data-i18n="cb.manual.title">Munkamappa hozzáadása kézzel vagy tallózással</summary>
-          <p class="subtitle" style="margin-top:8px" data-i18n-html="cb.manual.intro">
-            Itt választhatod ki a <strong>gyökérmappát</strong>, amiben az ágens dolgozhat. Tallózz rá a
-            <em>Tallózás</em> gombbal — gépelni nem kell. Kézi begépelésre csak akkor van szükség, ha a
-            projekt olyan gépen van, ahol nem fut a végrehajtó.
-          </p>
-
-          <div class="cb-field">
-            <label for="cbAddProject"><span data-i18n="cb.manual.name_label">Projekt neve</span> <span class="cb-req" data-i18n="cb.manual.required">kötelező</span></label>
-            <input id="cbAddProject" class="input" data-i18n-placeholder="cb.manual.name_ph" placeholder="pl. tradingbot">
-            <span class="cb-hint" data-i18n-html="cb.manual.name_hint">Ezt a nevet fogod használni: <code>/code tradingbot javítsd ki a bejelentkezést</code>.
-              Bármi lehet, de legyen rövid, ékezet és szóköz nélkül.</span>
-          </div>
-
-          <div class="cb-field">
-            <label for="cbAddWorkspace"><span data-i18n="cb.manual.folder_label">A projekt mappája</span> <span class="cb-req" data-i18n="cb.manual.required">kötelező</span></label>
-            <div class="cb-browse-row">
-              <input id="cbAddWorkspace" class="input" data-i18n-placeholder="cb.manual.folder_ph" placeholder="C:\Projects\TradingBot">
-              <button class="btn-secondary btn-compact" id="cbBrowseBtn" type="button" data-i18n="cb.manual.browse">Tallózás…</button>
-            </div>
-            <span class="cb-hint" data-i18n-html="cb.manual.folder_hint">A <strong>gyökérmappa</strong> azon a gépen, ahol a végrehajtó fut — pontosan az,
-              amit a VS Code megnyitott. A <em>Tallózás</em> a végrehajtó gépét járja be, ezért csak akkor
-              működik, ha a végrehajtó fut.</span>
-          </div>
-
-          <div class="cb-field">
-            <label for="cbAddSession"><span data-i18n="cb.manual.session_label">Session-azonosító (UUID)</span> <span class="cb-opt" data-i18n="cb.manual.optional">általában üresen hagyható</span></label>
-            <input id="cbAddSession" class="input" data-i18n-placeholder="cb.manual.session_ph" placeholder="hagyd üresen — magunk töltjük ki">
-            <span class="cb-hint" data-i18n-html="cb.manual.session_hint">Ez mondja meg, <strong>melyik beszélgetést</strong> folytassa a feladat. Ha a
-              végrehajtó látja a fenti mappát, mi töltjük ki — hagyd üresen. Csak akkor kérjük,
-              ha a mappa másik gépen van: olyankor a VS Code Claude Code panelbe írt
-              <code>/status</code> mutatja meg.</span>
-          </div>
-
-          <div style="margin-top:12px">
-            <button class="btn-secondary btn-compact" id="cbAddBtn" data-i18n="cb.manual.add">Felvétel</button>
-            <span id="cbAddStatus" class="subtitle" style="margin-left:8px"></span>
-          </div>
-        </details>
-
-        <!-- A TALLOZO. Nem kulon ablak: a lista ide nyilik ki, hogy a valasztott
-             ut azonnal a fenti mezoben legyen lathato. -->
-        <div id="cbBrowseBox" class="cb-browse-box" hidden>
-          <div class="cb-browse-head">
-            <button class="btn-secondary btn-compact" id="cbBrowseUp" type="button" data-i18n="cb.browse.up">↑ Feljebb</button>
-            <code class="cb-browse-path"><bdi id="cbBrowsePath" dir="ltr"></bdi></code>
-            <button class="btn-secondary btn-compact" id="cbBrowsePick" type="button" data-i18n="cb.browse.pick">Ezt választom</button>
-            <button class="btn-secondary btn-compact" id="cbBrowseClose" type="button" data-i18n="cb.browse.close">Bezárás</button>
-          </div>
-          <div id="cbBrowseList" class="cb-browse-list"></div>
-          <div id="cbBrowseStatus" class="subtitle cb-browse-status"></div>
-        </div>
       </div>
 
         </div>

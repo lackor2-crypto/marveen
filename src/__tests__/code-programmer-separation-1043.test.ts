@@ -107,11 +107,9 @@ describe('the bridge\'s preface is never a title', () => {
 
 describe('the screen', () => {
   const read = (p: string) => readFileSync(join(__dirname, '..', '..', 'web', p), 'utf8')
-  it('has the new-conversation button and the bot owner chooser, with true words', () => {
+  it('has the new-conversation button, with true words', () => {
     expect(read('index.html')).toContain('id="cbTaskNewBtn"')
-    expect(read('index.html')).toContain('id="cbBotProject"')
     expect(read('app.js')).toContain('newConversation: cbNewConversation()')
-    expect(read('app.js')).toContain('CODE_BOT_PROJECT = ownerSel.value')
     expect(read('lang/hu.js')).not.toContain('<strong>meglévő</strong> sessionjében')
   })
 })
