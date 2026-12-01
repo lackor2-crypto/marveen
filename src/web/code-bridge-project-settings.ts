@@ -106,6 +106,13 @@ export function saveCodeProjectSettings(
     if (v && !/^\d+:[A-Za-z0-9_-]{20,}$/.test(v)) {
       return { error: 'that does not look like a Telegram bot token', errorKey: 'cb.err.bot_token_shape' }
     }
+    if (v) {
+      // One bot, one programmer: two of them reading the same bot would take each other's messages.
+      const holder = listCodeProjectSettings().find((o) => o.project !== project && o.botToken === v)
+      if (holder) {
+        return { error: `that bot already belongs to "${holder.project}"`, errorKey: 'cb.err.bot_token_in_use', errorParams: { project: holder.project } }
+      }
+    }
     next.botToken = v
   }
   if (patch.allowedChatIds !== undefined) next.allowedChatIds = splitChatIds(String(patch.allowedChatIds)).join(',')

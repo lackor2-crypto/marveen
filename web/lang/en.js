@@ -5562,6 +5562,7 @@ window._i18n.en = {
   'cb.own.bot_bridge_off': 'The code bridge is switched off, so the bot is not listening.',
   'cb.own.bot_clear_confirm': 'Remove the bot code of the programmer "{name}"? It will no longer write to Telegram; the bot stays on Telegram and the code can be pasted again.',
   'cb.err.bot_token_shape': 'That does not look like a Telegram bot code. Copy the whole line from BotFather\'s message: digits, a colon, then a long run of characters.',
+  'cb.err.bot_token_in_use': 'This bot already belongs to the programmer "{project}". Every programmer needs a bot of its own: create a new one with BotFather (/newbot) and paste its code here.',
   'cb.err.worker_script_missing':'The Windows worker script is missing from this install.',
   'cb.err.no_avatar_specified':  'No image selected.',
   'cb.err.invalid_avatar_name':  'Invalid image name.',
