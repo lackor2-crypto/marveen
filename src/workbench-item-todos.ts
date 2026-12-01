@@ -6,18 +6,21 @@
 //    - [x] something done
 // Like the context file there is ONE per work item whatever the language (a language version uses its original's), it
 // carries the item's NAME and follows a rename. Nothing is read back from the file: edits belong in the Workbench.
+// #1045: the file follows the list within a second -- every write of the list queues a refresh (bottom of this module).
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { open, readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { getDb } from './db.js'
 import { logger } from './logger.js'
 import { ol } from './owner-lang.js'
-import type { ProjectRow } from './projects.js'
-import type { WorkItemRow } from './workbench.js'
+import { getProject, type ProjectRow } from './projects.js'
+import { getWorkItem, type WorkItemRow } from './workbench.js'
 import { listItemTodos, type TodoRow } from './workbench-todos.js'
 import { contextOwner, ensureItemContext } from './workbench-item-context.js'
 import { isDebateReportTitle } from './debate-report-title.js'
-import { followDepotFolderMove, syncAssetNamesToFile } from './workbench-assets.js'
+import { followDepotFolderMove, isPlainItem, syncAssetNamesToFile } from './workbench-assets.js'
+import { onTodosChanged } from './workbench-todo-events.js'
 import { safeFileName } from './project-files.js'
 import { writeBlockReason } from './git-guard.js'
 import { resolveLifePath } from './life-explorer.js'
@@ -127,3 +130,79 @@ export function ensureItemTodoFile(item: WorkItemRow, project: ProjectRow): stri
   try { syncAssetNamesToFile(rel) } catch { /* the materials table may not exist yet */ }
   return rel
 }
+
+// ---- #1045: the file follows the list ------------------------------------------------------------------------
+
+/** Changes arriving within this window (the agent adds twenty to-dos at once) become one write per item. */
+const REFRESH_DELAY_MS = 300
+const pending = new Set<string>()
+/** Items whose file could not be written (locked, drive away): the 3-minute pass queues them again. */
+const failed = new Set<string>()
+let refreshTimer: ReturnType<typeof setTimeout> | null = null
+let refreshing = false
+
+export function queueTodoFileRefresh(itemId: string): void {
+  pending.add(itemId)
+  if (refreshTimer || refreshing) return
+  refreshTimer = setTimeout(() => { refreshTimer = null; void drainTodoFileRefreshes() }, REFRESH_DELAY_MS)
+  refreshTimer.unref?.()
+}
+
+export function retryFailedTodoFiles(): void {
+  for (const id of failed) queueTodoFileRefresh(id)
+  failed.clear()
+}
+
+async function drainTodoFileRefreshes(): Promise<void> {
+  if (refreshing) return
+  refreshing = true
+  try {
+    for (const id of pending) { // a Set walk also meets what is added while it runs
+      pending.delete(id)
+      try { await refreshTodoFile(id) } catch (err: any) {
+        failed.add(id)
+        logger.warn({ item: id, err: String(err?.message || err) }, '[item-todos] the to-do file could not be refreshed')
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+  } finally { refreshing = false }
+}
+
+/**
+ * One item's file after a change of its list. The usual case (the file is where we left it, under the right name) is
+ * an asynchronous read and write, so a slow drive does not hold the server up; only a missing or renamed file takes
+ * the full ensureItemTodoFile() way, the same single step the periodic pass takes.
+ */
+async function refreshTodoFile(itemId: string): Promise<void> {
+  const changed = getWorkItem(itemId)
+  if (!changed || changed.deleted_at != null) return
+  const item = contextOwner(changed)
+  if (isDebateReportTitle(item.title) || isPlainItem(item.id)) return
+  const project = getProject(item.project_id)
+  if (!project || !project.folder_path) return
+  ensureTable()
+  const row = getDb().prepare('SELECT rel FROM work_item_todo_file WHERE item_id = ?').get(item.id) as { rel: string } | undefined
+  if (row && row.rel && basename(row.rel) === todoFileName(item.title)) {
+    const abs = resolveLifePath(row.rel)
+    if (abs) {
+      let cur: string | null = null
+      try { cur = await readFile(abs, 'utf8') } catch (err: any) { if (err?.code !== 'ENOENT') throw err }
+      if (cur !== null) {
+        const text = todoFileText(item.title, listItemTodos(item.id)) // read after the await: the newest list
+        if (cur === text || writeBlockReason(row.rel)) return
+        // 'r+' never creates: a file renamed away in the meantime does not come back under its old name.
+        const bytes = Buffer.from(text, 'utf8')
+        const fh = await open(abs, 'r+')
+        try {
+          await fh.writeFile(bytes)
+          await fh.truncate(bytes.length)
+        } finally { await fh.close() }
+        try { syncAssetNamesToFile(row.rel) } catch { /* the materials table may not exist yet */ }
+        return
+      }
+    }
+  }
+  ensureItemTodoFile(item, project)
+}
+
+onTodosChanged(queueTodoFileRefresh)
