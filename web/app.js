@@ -7099,8 +7099,15 @@ function cbCardNote(row) {
 // projekt aliasa marad a cim (a hid kod-bot nelkul is mukodik, Marvinon at),
 // a hianyt pedig a leiras-sor mondja ki. A "nem tudtam lekerdezni" kulon eset,
 // ott a Telegram sajat hibauzenete latszik, nem egy tipp.
-function cbCardTitle(fallback, ownBot) {
-  const bot = ownBot || codeBridgeCards.bot
+// #1043: the shared code bot belongs to ONE programmer; only that card carries its name. `project` undefined = the
+// bridge's own card (no programmer yet).
+function cbCardBotOf(ownBot, project) {
+  if (ownBot) return ownBot
+  return project === undefined || project === codeBridgeCards.botProject ? codeBridgeCards.bot : null
+}
+
+function cbCardTitle(fallback, ownBot, project) {
+  const bot = cbCardBotOf(ownBot, project)
   if (bot && bot.reason === 'ok' && bot.name) return bot.name
   return fallback
 }
@@ -7149,8 +7156,9 @@ function cbProjectLine(e) {
   }
 }
 
-function cbCardBotNote(ownBot) {
-  const bot = ownBot || codeBridgeCards.bot
+function cbCardBotNote(ownBot, project) {
+  if (!ownBot && project !== undefined && project !== codeBridgeCards.botProject) return t('cb.card.no_telegram')
+  const bot = cbCardBotOf(ownBot, project)
   if (!bot || bot.reason === 'ok' || bot.reason === 'pending') return ''
   if (bot.reason === 'not-configured') return t('cb.card.bot_missing')
   return t('cb.card.bot_unresolved', { msg: bot.error || t('cb.card.bot_no_reason') })
@@ -7725,7 +7733,7 @@ function renderCodeBridgeAgentCards(agentsGrid, addBtn) {
     : [cbIdleCardEntry(off)]
 
   for (const e of entries) {
-    const botNote = cbCardBotNote(e.ownBot)
+    const botNote = cbCardBotNote(e.ownBot, e.project)
     const card = document.createElement('div')
     card.className = 'agent-card code-bridge-agent-card'
     // #397: the 3-second activity refresh finds this card's OWN project state
@@ -7743,7 +7751,7 @@ function renderCodeBridgeAgentCards(agentsGrid, addBtn) {
     card.classList.toggle('is-stopped', cbRunDotClass() === 'stopped' || e.paused === true)
     // A szinkulcs SZANDEKOSAN a projekt aliasa marad: egy projekt egy szin,
     // akkor is, ha kozben botot cserelsz.
-    const name = cbCardTitle(e.title, e.ownBot)
+    const name = cbCardTitle(e.title, e.ownBot, e.project)
     // A projektet nem nyeljuk el: ha a cim mar a bot neve, a mappa aliasa a
     // leiras elso sorara kerul -- kulonben ket azonos nevu kartya megkulonboz-
     // tethetetlen lenne.
@@ -7967,6 +7975,7 @@ async function loadCodeBridgeCards() {
     // A kartya NEVE a kod-bot Telegram-neve, mint minden mas ugynok-kartyan.
     // Regi backend nem kuldi -> null, es marad a projekt-alias.
     bot: health.codeBot || null,
+    botProject: String(health.codeBotProject || ''),
     // Enelkul az ures ful-lista nemakent latszana: a felulet nem tudna
     // megkulonboztetni a "nincs nyitott beszelgetes"-t a "nem latunk oda"-tol.
     tabsReason: (projects && typeof projects.tabsReason === 'string') ? projects.tabsReason : null,
@@ -47935,8 +47944,8 @@ async function _intezoCfgSave() {
       lastSeenAt: own.worker.lastSeenAt,
       allWorkers: health.workers,
       workers: (health.workers || []).filter(function (w) { return (w.project || '') === scope }),
-      botConfigured: Boolean(own.botConfigured || health.botConfigured),
-      codeBot: own.botConfigured ? own.bot : health.codeBot,
+      botConfigured: Boolean(own.botConfigured || (health.botConfigured && health.codeBotProject === scope)),
+      codeBot: own.botConfigured ? own.bot : (health.codeBotProject === scope ? health.codeBot : null),
     })
   }
 
@@ -48041,7 +48050,7 @@ async function _intezoCfgSave() {
     }
     if (botState) {
       let text
-      if (!own.botConfigured) text = t(own.shared.botConfigured ? 'cb.own.bot_uses_shared' : 'cb.own.bot_none')
+      if (!own.botConfigured) text = t(!own.shared.botConfigured ? 'cb.own.bot_none' : (health && health.codeBotProject === mine.project) ? 'cb.own.bot_uses_shared' : 'cb.own.bot_silent')
       else if (own.bot && own.bot.reason === 'ok') text = t('cb.own.bot_ok', { name: own.bot.username || own.bot.name })
       else text = t('cb.own.bot_unverified', { msg: (own.bot && own.bot.error) || t('cb.card.bot_no_reason') })
       if (own.botConfigured && health && health.enabled === false) text += ' ' + t('cb.own.bot_bridge_off')
@@ -48197,6 +48206,23 @@ async function _intezoCfgSave() {
     }
     el.innerHTML = html
     cbRenderTabOptions()
+  }
+
+  function cbNewConversation() {
+    const b = document.getElementById('cbTaskNewBtn')
+    return !!b && b.getAttribute('aria-pressed') === 'true'
+  }
+  function cbSetNewConversation(on) {
+    const b = document.getElementById('cbTaskNewBtn')
+    if (!b) return
+    b.setAttribute('aria-pressed', on ? 'true' : 'false')
+    b.classList.toggle('btn-primary', on)
+    b.classList.toggle('btn-secondary', !on)
+    const note = document.getElementById('cbTaskNewNote')
+    if (note) note.textContent = on ? t('cb.send.new_armed') : ''
+    // A chosen tab and a new conversation exclude each other.
+    const tab = document.getElementById('cbTaskTab')
+    if (on && tab) tab.value = ''
   }
 
   // A legordulo a KIVALASZTOTT projekt fuleit mutatja: egy masik projekt fulere
@@ -48678,6 +48704,14 @@ async function _intezoCfgSave() {
     _cbSavedExclude = cbNormList(cfg.CODE_BRIDGE_EXCLUDE, true).split(',').filter(function (x) { return x })
     const chats = document.getElementById('cbAllowedChats')
     if (chats) chats.value = cfg.CODE_BOT_ALLOWED_CHAT_IDS || ''
+    const owner = document.getElementById('cbBotProject')
+    if (owner) {
+      let names = []
+      try { const list = await cbFetch('/api/code/projects'); names = (list.projects || list || []).map(function (x) { return x.project }) } catch (e) { /* the list stays empty */ }
+      owner.innerHTML = (cfg.CODE_BOT_PROJECT ? '' : '<option value="">' + escapeHtml(t('cb.bot.owner_none')) + '</option>')
+        + names.map(function (n) { return '<option value="' + escapeAttr(n) + '">' + escapeHtml(n) + '</option>' }).join('')
+      owner.value = cfg.CODE_BOT_PROJECT || ''
+    }
     const state = document.getElementById('cbBotState')
     if (state) {
       // A tokent SOHA nem irjuk vissza a mezobe -- csak azt mondjuk meg, van-e.
@@ -49318,6 +49352,12 @@ async function _intezoCfgSave() {
       return
     }
 
+    // #1043: "new conversation" arms the next message; pressing it again takes it back.
+    if (tgt.id === 'cbTaskNewBtn') {
+      cbSetNewConversation(!cbNewConversation())
+      return
+    }
+
     if (tgt.id === 'cbTaskSendBtn') {
       const sel = document.getElementById('cbTaskProject')
       const tabSel = document.getElementById('cbTaskTab')
@@ -49337,6 +49377,7 @@ async function _intezoCfgSave() {
           project: sel.value, prompt: prompt.value, origin: 'dashboard', requestedBy: 'dashboard',
           // Ures = a projekt aktualis beszelgetese, vagyis a korabbi viselkedes.
           sessionId: (tabSel && tabSel.value) ? tabSel.value : null,
+          newConversation: cbNewConversation(),
           force: force === true,
         })
       }
@@ -49354,6 +49395,7 @@ async function _intezoCfgSave() {
         }
         prompt.value = ''
         prompt.dispatchEvent(new Event('input', { bubbles: true })) // the counter follows the emptied field
+        cbSetNewConversation(false)
         if (task && task.warning) showToast(cbWarningText(task.warning), { type: 'warn', duration: 12000 })
         if (status) status.textContent = t('cb.send.handed', { project: task.project, id: String(task.id).slice(0, 8) })
         cbRefresh()
@@ -49502,11 +49544,14 @@ async function _intezoCfgSave() {
         body.CODE_BOT_TOKEN = token.value.trim()
       }
       if (chats) body.CODE_BOT_ALLOWED_CHAT_IDS = chats.value.trim()
+      const ownerSel = document.getElementById('cbBotProject')
+      if (ownerSel && ownerSel.value) body.CODE_BOT_PROJECT = ownerSel.value
       try {
-        await cbPostJson('/api/code/config', body)
+        const saved = await cbPostJson('/api/code/config', body)
         if (token) token.value = ''
-        if (status) status.textContent = t('cb.ops.saved_restart')
+        if (status) status.textContent = t(saved && saved.restartRequired === false ? 'cb.ops.saved_live' : 'cb.ops.saved_restart')
         cbLoadConfig()
+        if (typeof loadAgents === 'function') loadAgents()
       } catch (err) { if (status) status.textContent = t('cb.err.failed', { msg: err.message }) }
       return
     }
@@ -49568,6 +49613,7 @@ async function _intezoCfgSave() {
     // Projekt-valtas utan a regi ful-valasztas mar egy MASIK projekte lenne --
     // azt megtartani csendes felrekuldes volna.
     if (tabSel) tabSel.value = ''
+    cbSetNewConversation(false)
     cbRenderTabOptions()
   })
 })()

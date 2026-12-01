@@ -5636,10 +5636,7 @@
       <div class="card">
         <h2 data-i18n="cb.html.send_title">Feladat küldése</h2>
         <p class="subtitle" data-i18n-html="cb.html.send_intro">
-          A feladat a kiválasztott projekt <strong>meglévő</strong> sessionjében fut le
-          (<code>claude --resume</code>), tehát ismeri a korábbi köröket, a projektet és a
-          döntéseket. A Claude Code önállóan elemez, ír, tesztel és javít; a végén
-          rövid, gépi értesítés megy Telegramra &mdash; nem fut rá modell, hogy összefoglalja.
+          Az üzeneted a kiválasztott programozó <strong>előző vezérlőpultos beszélgetését folytatja</strong>, tehát tudja, mit írtál neki előtte. Új témához nyomd meg az <strong>Új beszélgetés</strong> gombot. A VS Code-ban kézzel nyitott beszélgetésedbe nem ír bele, hacsak a „Chat fül” listában ki nem választod. Telegram-értesítés csak akkor megy, ha ehhez a programozóhoz tartozik bot.
         </p>
         <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
           <label for="cbTaskProject" style="font-size:13px" data-i18n="cb.html.project_label">Projekt:</label>
@@ -5655,6 +5652,8 @@
           data-i18n-placeholder="cb.html.prompt_ph" placeholder="Pl.: Javítsd ki a position sizing hibát. Vizsgáld meg a releváns kódot, derítsd ki az okát, implementáld a javítást, futtasd le a teszteket, és csak ellenőrzött állapotban tekintsd késznek."></textarea>
         <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
           <button class="btn-primary btn-compact" id="cbTaskSendBtn" data-i18n="cb.html.send_btn">Küldés</button>
+          <button type="button" class="btn-secondary btn-compact" id="cbTaskNewBtn" aria-pressed="false" data-i18n="cb.send.new_btn">Új beszélgetés</button>
+          <span id="cbTaskNewNote" class="subtitle" role="status"></span>
           <span id="cbTaskCounter" class="subtitle"></span>
           <span id="cbTaskStatus" class="subtitle"></span>
         </div>
@@ -5819,7 +5818,7 @@
           <!-- #1005: ONE programmer's own Telegram bot. -->
       <div class="card cb-own-card" id="cbOwnBotCard" hidden>
         <h2 data-i18n="cb.own.bot_title">Saját Telegram bot (csak ez a programozó)</h2>
-        <p class="subtitle" data-i18n="cb.own.bot_intro">Nem kötelező. Saját bot nélkül ezt a programozót a közös kód-bot szolgálja ki (a lenti „Közös beállítások” gombbal nyithatod meg). Saját bottal külön beszélgetésben írhatsz neki, a válasz is onnan jön, és ez a bot csak erről a programozóról válaszol.</p>
+        <p class="subtitle" data-i18n="cb.own.bot_intro">Nem kötelező. Saját bot nélkül ez a programozó nem ír Telegramra, a vezérlőpultról éred el (kivéve, ha a közös kód-bot az övé). Saját bottal külön beszélgetésben írhatsz neki, a válasz is onnan jön, és ez a bot csak erről a programozóról válaszol.</p>
         <ol class="cb-own-steps">
           <li data-i18n-html="cb.own.bot_step1">Telegramon nyisd meg a <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> beszélgetést, és küldd el: <code>/newbot</code>. Adj nevet, majd egy <code>bot</code>-ra végződő felhasználónevet.</li>
           <li data-i18n="cb.own.bot_step2">A BotFather küld egy hosszú kódot (token). Másold be az alábbi mezőbe, és nyomd meg a Mentést. Minden programozónak külön botot készíts.</li>
@@ -5858,6 +5857,12 @@
           Telegramban a <strong>@BotFather</strong> → <code>/newbot</code> → név és felhasználónév → a kapott
           tokent illeszd be ide. Utána írj a botodnak egy <code>/start</code>-ot.
         </p>
+        <!-- #1043: the shared code bot belongs to one programmer. -->
+        <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
+          <label for="cbBotProject" style="font-size:13px;min-width:120px" data-i18n="cb.bot.owner_label">Ez a bot ezé:</label>
+          <select id="cbBotProject" class="input" style="min-width:220px;width:auto"></select>
+          <span class="subtitle" data-i18n="cb.bot.owner_hint"></span>
+        </div>
         <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
           <label for="cbBotToken" style="font-size:13px;min-width:120px">Bot token:</label>
           <input id="cbBotToken" class="input" type="password" style="width:320px" placeholder="123456:AA…" autocomplete="off">

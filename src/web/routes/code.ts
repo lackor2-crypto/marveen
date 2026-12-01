@@ -30,6 +30,7 @@ import {
 import { codeBridgeEnabled } from '../code-bridge-switch.js'
 import { executorJob, executorInstallScript, executorPlan } from '../../windows-programs-install.js'
 import { makeWorkFolder } from '../code-new-folder.js'
+import { sharedBotProject } from '../code-shared-bot.js'
 import { probeThisMachine, canInstallHere, installState, startVsCodeInstall, VSCODE_DOWNLOAD_URL, CLAUDE_EXTENSION_URL } from '../../vscode-setup.js'
 import {
   listCodeSessions, getCodeSession, upsertCodeSession, deleteCodeSession,
@@ -40,6 +41,7 @@ import {
   clearFinishedCodeTasks,
   pruneUnreportedCodeSessions,
   keepCodeSessionForOwner,
+  isPrefaceTitle, taskTitleForConversation,
   recordCodeCandidates,
   lastAgentRunSession,
   listCodeCandidates,
@@ -470,6 +472,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       // A kartya NEVE. `reason` valasztja szet a "nincs bot beallitva"-t a
       // "van, de nem tudtam lekerdezni"-tol; a masodikat a felulet kimondja.
       codeBot: await resolveCodeBotIdentity(),
+      // #1043: the programmer the shared code bot belongs to ('' = nobody yet).
+      codeBotProject: sharedBotProject(),
       allowedChatIds: CODE_BOT_ALLOWED_CHAT_IDS,
       excluded: CODE_BRIDGE_EXCLUDE,
       // `tokenFile` is the path on THIS machine (always true, whatever the
@@ -491,6 +495,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       CODE_BOT_ALLOWED_CHAT_IDS: String(getEffectiveSettingValue('CODE_BOT_ALLOWED_CHAT_IDS')),
       CODE_BRIDGE_EXCLUDE: String(getEffectiveSettingValue('CODE_BRIDGE_EXCLUDE')),
       botConfigured: String(getEffectiveSettingValue('CODE_BOT_TOKEN')).length > 0,
+      CODE_BOT_PROJECT: sharedBotProject(),
       // Stored values differ from LIVE ones until the dashboard restarts; the
       // page uses this to show the "restart needed" badge honestly instead of
       // pretending a saved setting already took effect.
@@ -514,7 +519,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     if (!body) { json(res, { error: 'invalid JSON', errorKey: 'cb.err.invalid_json' }, 400); return true }
     const ALLOWED = [
       'CODE_BRIDGE_ENABLED', 'CODE_PERMISSION_MODE', 'CODE_MODEL', 'CODE_BOT_TOKEN',
-      'CODE_BOT_ALLOWED_CHAT_IDS', 'CODE_BRIDGE_EXCLUDE',
+      'CODE_BOT_ALLOWED_CHAT_IDS', 'CODE_BRIDGE_EXCLUDE', 'CODE_BOT_PROJECT',
     ]
     const saved: string[] = []
     // Only a value that really CHANGED can ask for a restart: the page posts every field of a form at once.
@@ -537,7 +542,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // ujrainditast. A tobbi mezo boot-ideju konstans, azoknal marad a
     // restart-jelzes. Igy egy modell-valtas utan a felulet nem hazudik
     // "ujrainditas kell"-t (Boss, 2026-09-13: eddig ez tette hasznalhatatlanna).
-    const restartRequired = changed.some((k) => k !== 'CODE_MODEL' && k !== 'CODE_BRIDGE_ENABLED')
+    const restartRequired = changed.some((k) => k !== 'CODE_MODEL' && k !== 'CODE_BRIDGE_ENABLED' && k !== 'CODE_BOT_PROJECT')
     json(res, { saved, restartRequired, modelLive: saved.includes('CODE_MODEL') })
     return true
   }
@@ -1234,6 +1239,9 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // A NYERS lista is eltevodik, mielott a kizaras vagy a regisztracio szurne:
     // a felulet ebbol tud valaszthato listat kinalni ahelyett, hogy utvonalat
     // es UUID-t kellene begepelni.
+    // #1043: a conversation the bridge started opens with Marveen's own preface; that is not its title. The task that
+    // ran in it names it, otherwise there is no title ("cannot tell"), never the internal text.
+    for (const s of reported) if (s.sessionId && isPrefaceTitle(s.title)) s.title = taskTitleForConversation(s.sessionId) ?? ''
     recordCodeCandidates(body.host ?? 'windows', reported)
 
     const known = listCodeSessions()
@@ -1498,6 +1506,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       sessionId?: string
       /** A kartya-utkozes tudatos felulbiralasa (kanban 8382d142). */
       force?: boolean
+      /** #1043: the composer's "new conversation" button. */
+      newConversation?: boolean
     }>(ctx)
     if (!body) { json(res, { error: 'invalid JSON', errorKey: 'cb.err.invalid_json' }, 400); return true }
     if (!body.project || !body.prompt) { json(res, { error: 'project and prompt are required', errorKey: 'cb.err.project_and_prompt_required' }, 400); return true }
@@ -1514,6 +1524,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       chatId: body.chatId ?? null,
       sessionId: body.sessionId ?? null,
       force: body.force === true,
+      startFresh: body.newConversation === true,
       lang: reqLang(ctx.req, url),
     })
     if ('error' in out) { json(res, out, 400); return true }

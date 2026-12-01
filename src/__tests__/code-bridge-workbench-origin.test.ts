@@ -38,6 +38,7 @@ import { initDatabase } from '../db.js'
 import { createProject } from '../projects.js'
 import { createWorkItem } from '../workbench.js'
 import { openSessionForWorkItem, listAgentMessages, addAgentMessage, addAgentMessageOnce } from '../workbench-agent/sessions.js'
+import { setOverride } from '../settings-store.js'
 import { notifyCodeTaskFinished } from '../web/code-bridge-notify.js'
 import { buildCodeTaskPreamble } from '../web/code-task-preamble.js'
 import {
@@ -133,6 +134,10 @@ describe('befejezes-ertesites: a Munkapad-feladat valasza a Munkapad chatjebe me
   })
 
   it('a tobbi eredetnel valtozatlanul megy (a tulajdonos Telegramjara, a teljes eredmennyel)', async () => {
+    // #1043: it goes to Telegram for the programmer the code bot belongs to (here the only one there is).
+    resetCodeBridgeTablesForTests()
+    upsertCodeSession({ project: 'marveen', workspacePath: 'C:\\ws\\marveen', sessionId: 'aaaaaaaa-0000-4000-8000-000000000001' })
+    setOverride('CODE_BOT_PROJECT', 'marveen')
     for (const origin of ['dashboard', 'agent', 'api'] as CodeTaskOrigin[]) {
       sent.length = 0
       await notifyCodeTaskFinished(task({ origin }))
@@ -190,6 +195,7 @@ async function call(method: string, path: string, body?: unknown): Promise<{ sta
 
 describe('kod-hid utvonalak: a "workbench" eredet', () => {
   beforeEach(() => {
+    resetCodeBridgeTablesForTests()
     resetCodeBridgeTablesForTests()
     upsertCodeSession({ project: 'marveen', workspacePath: '/srv/elsewhere', sessionId: 'aaaaaaaa-0000-4000-8000-000000000001', pinned: true })
   })
