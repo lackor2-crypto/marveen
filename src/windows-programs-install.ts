@@ -6,7 +6,14 @@ import { promisify } from 'node:util'
 import { PROJECT_ROOT, STORE_DIR, WEB_PORT } from './config.js'
 import { createInstallJob, psQuote } from './windows-install-job.js'
 
-export const executorJob = createInstallJob('code-worker')
+/** #1043: one install job per programmer ('' = the executor without a project), so one programmer's install neither
+ *  blocks another's nor shows up as its result. */
+const executorJobs = new Map<string, ReturnType<typeof createInstallJob>>()
+export function executorJobFor(project = ''): ReturnType<typeof createInstallJob> {
+  let job = executorJobs.get(project)
+  if (!job) { job = createInstallJob(project ? `code-worker-${project}` : 'code-worker'); executorJobs.set(project, job) }
+  return job
+}
 export const persistentWindowsJob = createInstallJob('persistent-windows')
 
 export const EXECUTOR_TASK_NAME = 'MarvinCodeWorker'

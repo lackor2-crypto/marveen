@@ -21,7 +21,8 @@ export interface JobProcess {
 }
 
 export function spawnPowershell(script: string): JobProcess {
-  const exe = process.platform === 'win32' ? 'powershell.exe' : WINDOWS_POWERSHELL
+  // MARVEEN_INSTALL_POWERSHELL: a stand-in interpreter, so a test or a trial instance cannot change the real Windows.
+  const exe = process.env['MARVEEN_INSTALL_POWERSHELL'] || (process.platform === 'win32' ? 'powershell.exe' : WINDOWS_POWERSHELL)
   // -EncodedCommand: the script arrives whole, no quoting layer between Linux and Windows can change it.
   const child = spawn(exe, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   return {

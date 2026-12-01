@@ -56,6 +56,7 @@ export default defineConfig({
       './src/__tests__/setup/assert-supported-node.ts',
       './src/__tests__/setup/default-ssh-dir-seam.ts',
       './src/__tests__/setup/rule-details-dir-seam.ts',
+      './src/__tests__/setup/install-powershell-seam.ts',
     ],
   },
 })

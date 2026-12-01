@@ -96,6 +96,12 @@ export function setOverride(key: string, rawValue: unknown): SetOverrideResult {
   return { ok: true }
 }
 
+/** The value saved on the Settings page / by Marveen itself, or undefined when nothing was ever saved there. */
+export function getOverrideValue(key: string): string | undefined {
+  ensureWatching()
+  return key in cache ? String(cache[key]) : undefined
+}
+
 // Test-only escape hatch: forces the in-memory cache back to whatever is
 // currently on disk (or empty if absent), bypassing the watch debounce.
 export function reloadOverridesForTest(): void {

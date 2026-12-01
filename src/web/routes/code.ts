@@ -28,7 +28,9 @@ import {
   CODE_BOT_TOKEN, CODE_BOT_ALLOWED_CHAT_IDS, CODE_BRIDGE_EXCLUDE,
 } from '../../config.js'
 import { codeBridgeEnabled } from '../code-bridge-switch.js'
-import { executorJob, executorInstallScript, executorPlan } from '../../windows-programs-install.js'
+import { executorJobFor } from '../../windows-programs-install.js'
+import { adoptOwnExecutor, startExecutorInstall } from '../code-own-executor.js'
+import { giveEveryProgrammerOwnSettings, sharedBotToken } from '../code-own-settings.js'
 import { makeWorkFolder } from '../code-new-folder.js'
 import { sharedBotProject } from '../code-shared-bot.js'
 import { probeThisMachine, canInstallHere, installState, startVsCodeInstall, VSCODE_DOWNLOAD_URL, CLAUDE_EXTENSION_URL } from '../../vscode-setup.js'
@@ -361,7 +363,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       ...probe,
       canInstall: canInstallHere(probe.host),
       install: installState(),
-      executorInstall: executorJob.state(),
+      executorInstall: executorJobFor().state(),
       downloadUrl: VSCODE_DOWNLOAD_URL,
       extensionUrl: CLAUDE_EXTENSION_URL,
       // The one-time question on a new install: never answered, and no programmer yet.
@@ -387,25 +389,29 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
   }
 
   // #1041: the Windows executor, installed by one click of the owner instead of two downloads and a pasted command.
+  // #1043: with a project, the install (and its state) is that programmer's own executor.
   if (path === '/api/code/executor/install' && method === 'GET') {
     const host = (await probeThisMachine()).host
-    json(res, { canInstall: canInstallHere(host), install: executorJob.state() })
+    const project = normalizeAlias(url.searchParams.get('project') ?? '')
+    json(res, { canInstall: canInstallHere(host), install: executorJobFor(project).state() })
     return true
   }
   if (path === '/api/code/executor/install' && method === 'POST') {
-    const host = (await probeThisMachine()).host
-    if ((host !== 'wsl' && host !== 'windows') || !canInstallHere(host)) {
-      json(res, { error: 'cannot install from here on this system', errorKey: 'winst.err.not_supported' }, 409)
-      return true
-    }
+    const body = await parseJsonBody<{ project?: string }>(ctx)
+    const asked = String(body?.project ?? '').trim()
+    const project = asked ? normalizeAlias(asked) : ''
+    if (asked && !project) { json(res, { error: 'a name is required', errorKey: 'cb.err.new_name_required' }, 400); return true }
     try {
-      executorJob.start(executorInstallScript(await executorPlan(host)))
+      if (await startExecutorInstall(project) === 'not_supported') {
+        json(res, { error: 'cannot install from here on this system', errorKey: 'winst.err.not_supported' }, 409)
+        return true
+      }
     } catch (err) {
-      logger.warn({ err }, 'code-bridge: the executor install could not be prepared')
+      logger.warn({ err, project }, 'code-bridge: the executor install could not be prepared')
       json(res, { error: 'could not prepare the install', errorKey: 'winst.err.prepare' }, 500)
       return true
     }
-    json(res, { install: executorJob.state() })
+    json(res, { project, install: executorJobFor(project).state() })
     return true
   }
 
@@ -468,7 +474,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       savedEnabled: codeBridgeEnabled(),
       permissionMode: CODE_PERMISSION_MODE,
       // The token itself is NEVER returned -- only whether one is configured.
-      botConfigured: CODE_BOT_TOKEN.length > 0,
+      botConfigured: sharedBotToken().length > 0,
       // A kartya NEVE. `reason` valasztja szet a "nincs bot beallitva"-t a
       // "van, de nem tudtam lekerdezni"-tol; a masodikat a felulet kimondja.
       codeBot: await resolveCodeBotIdentity(),
@@ -506,7 +512,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
         // a "stored" ertek egyezik -> nincs hamis "ujrainditas kell" jelzes a
         // modellnel. A tobbi mezo boot-ideju konstans marad.
         model: effectiveDispatchModel(),
-        botConfigured: CODE_BOT_TOKEN.length > 0,
+        botConfigured: sharedBotToken().length > 0,
         allowedChatIds: CODE_BOT_ALLOWED_CHAT_IDS,
         excluded: CODE_BRIDGE_EXCLUDE,
       },
@@ -1101,7 +1107,14 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
         // second pin the bot asked "which one?" and the programmer the owner had been writing to stopped getting it.
         pinned: body.newProgrammer ? false : body.pinned ?? true,
       })
-      if (body.newProgrammer) keepCodeSessionForOwner(session.project)
+      if (body.newProgrammer) {
+        keepCodeSessionForOwner(session.project)
+        giveEveryProgrammerOwnSettings()
+        // #1043: its own executor is installed with it. The programmer exists even if this fails: its card says so.
+        try { await startExecutorInstall(session.project) } catch (err) {
+          logger.warn({ err, project: session.project }, 'code-bridge: the executor install could not be prepared')
+        }
+      }
       json(res, session)
     } catch (err) {
       json(res, { error: err instanceof Error ? err.message : String(err), errorKey: 'cb.err.project_map_failed', errorParams: { detail: err instanceof Error ? err.message : String(err) } }, 400)
@@ -1158,7 +1171,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       shared: {
         permissionMode: CODE_PERMISSION_MODE,
         model: effectiveDispatchModel(),
-        botConfigured: CODE_BOT_TOKEN.length > 0,
+        botConfigured: sharedBotToken().length > 0,
         allowedChatIds: CODE_BOT_ALLOWED_CHAT_IDS.join(','),
       },
       // Whose bot it is, asked from Telegram; only for a bot of its own.
@@ -1573,6 +1586,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // #1005: `project` = this worker was started for one programmer only.
     const workerProject = typeof body.project === 'string' ? normalizeAlias(body.project) : ''
     recordCodeWorkerSeen(host, 'claim', undefined, Date.now(), claimVersion, workerProject)
+    // #1043: before the claim, so this very claim can already take the programmer's queued task.
+    adoptOwnExecutor(workerProject)
     // #425: an OUTDATED worker gets no new task until it has updated itself.
     // It only updates on an empty claim, so with a busy queue a fix never
     // reached it (measured 2026-09-27: 8 queued tasks, the fixed script

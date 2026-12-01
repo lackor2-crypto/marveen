@@ -41,6 +41,7 @@ import { shortId, chunkMessage } from './code-bridge-notify.js'
 import { transcribeWithBotToken } from './routes/voice.js'
 import { listCodeBots, getCodeProjectSettings, type CodeBot } from './code-bridge-project-settings.js'
 import { sharedBotProject } from './code-shared-bot.js'
+import { sharedBotToken } from './code-own-settings.js'
 import { ol, uiString } from '../owner-lang.js'
 
 // Re-exported for callers/tests that historically imported it from here --
@@ -814,7 +815,7 @@ export function startCodeBotPoller(): boolean {
   let bots: CodeBot[]
   try {
     const sharedChats = CODE_BOT_ALLOWED_CHAT_IDS
-    bots = listCodeBots(CODE_BOT_TOKEN, sharedChats)
+    bots = listCodeBots(sharedBotToken(), sharedChats)
   } catch (err) {
     logger.warn({ err }, 'code-bot: bot list unreadable')
     return false

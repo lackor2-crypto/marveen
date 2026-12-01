@@ -81,6 +81,8 @@ import { startFederationPoller } from './web/federation/poller.js'
 import { startCapabilitySummaryRunner } from './web/federation/capability-runner.js'
 import { tryHandleCode } from './web/routes/code.js'
 import { startCodeBridgeServices } from './web/code-bridge-services.js'
+import { provisionOwnExecutors } from './web/code-own-executor.js'
+import { giveEveryProgrammerOwnSettings } from './web/code-own-settings.js'
 import { startProgressMirrorRunner, PROGRESS_MIRROR_INTERVAL_MS } from './web/progress-mirror-runner.js'
 import { ensureFederationClaudeMdSection } from './web/federation/onboarding.js'
 import { tryHandleAgentTerminal } from './web/routes/agent-terminal.js'
@@ -719,7 +721,15 @@ export function startWebServer(port = 3420): http.Server {
   // Code bridge: lease reaper + the optional dedicated /code Telegram bot.
   // They follow the master switch while running, so Start/Stop needs no dashboard restart (#993). The bot
   // also needs a CODE_BOT_TOKEN.
+  // #1043: before the bots start reading -- the bot that moves to its programmer takes its read position along.
+  if (!webOnly) {
+    try { giveEveryProgrammerOwnSettings() } catch (err) { logger.warn({ err }, 'code-bridge: own settings migration failed') }
+  }
   if (!webOnly) startCodeBridgeServices()
+  // #1043: programmers made before each had its own executor get one. A worktree or staging copy never touches Windows.
+  if (shouldRegisterHooks({ projectRoot: PROJECT_ROOT, webOnly, tmpDir: tmpdir() }).register) {
+    setTimeout(() => { void provisionOwnExecutors() }, 60_000).unref()
+  }
   if (!webOnly) logger.info('Capability summary runner started (5min poll, 65s offset; idle while federation is off)')
 
   // Collect token usage from JSONL transcripts every hour so the run-history
