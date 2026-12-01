@@ -5636,6 +5636,7 @@ window._i18n.hu = {
   'cb.own.bot_bridge_off': 'A kód-híd most ki van kapcsolva, ezért a bot sem figyel.',
   'cb.own.bot_clear_confirm': 'Törlöd a(z) „{name}” programozó botjának a kódját? Ezután nem ír Telegramra; a Telegramon a bot megmarad, a kódot újra be lehet másolni.',
   'cb.err.bot_token_shape': 'Ez nem látszik Telegram bot-kódnak. A BotFather üzenetéből a teljes sort másold ki: számok, kettőspont, majd egy hosszú betűsor.',
+  'cb.err.bot_token_in_use': 'Ez a bot már a(z) „{project}” programozóé. Minden programozónak külön bot kell: a BotFatherrel (/newbot) készíts újat, és annak a kódját másold ide.',
   'cb.err.worker_script_missing':'A Windows-munkás szkriptje nincs meg ebben a telepítésben.',
   'cb.err.no_avatar_specified':  'Nem választottál képet.',
   'cb.err.invalid_avatar_name':  'Érvénytelen képnév.',
