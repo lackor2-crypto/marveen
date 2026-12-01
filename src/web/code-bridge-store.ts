@@ -925,21 +925,36 @@ const COMPOSER_UNLISTED_MS = 10 * 60_000
 
 const isComposerTask = (t: { origin: string | null; requestedBy: string | null }): boolean => t.origin === 'dashboard' && t.requestedBy === 'dashboard'
 
-/** The conversation the previous composer message of this programmer ran in, if it can still be continued. */
-function composerConversation(task: CodeTask, workspacePath: string, now: number): string | null {
-  if (!isComposerTask(task) || task.cardRef || task.prompt.trim().startsWith('/')) return null
+/** The finished composer task of this programmer that ran last: where the dashboard conversation lives. */
+function lastComposerRun(task: { id: string; project: string }): CodeTask | null {
   const row = getDb().prepare(
     `SELECT * FROM code_tasks WHERE project = ? AND id != ? AND origin = 'dashboard' AND requested_by = 'dashboard'
        AND target_session_id IS NULL AND prompt NOT LIKE '/%' AND status = 'done' AND COALESCE(workspace_path, '') != ''
      ORDER BY finished_at DESC LIMIT 1`,
   ).get(task.project, task.id) as Record<string, unknown> | undefined
-  if (!row) return null
-  const prev = getCodeTask(String(row['id']))
+  return row ? getCodeTask(String(row['id'])) : null
+}
+
+/**
+ * #1048: the folder a continued composer message must run in. A conversation can only be resumed from the folder it was
+ * recorded in, and that may be a work tree, not the programmer's own folder. `null`: this task continues nothing.
+ */
+export function composerContinuationFolder(task: CodeTask): string | null {
+  if (!isComposerTask(task) || task.startFresh || task.targetSessionId || !task.sessionId) return null
+  const prev = lastComposerRun(task)
+  return prev && effectiveRunSessionId(prev) === task.sessionId ? prev.workspacePath : null
+}
+
+/** The conversation the previous composer message of this programmer ran in, if it can still be continued. */
+function composerConversation(task: CodeTask, workspacePath: string, now: number): string | null {
+  if (!isComposerTask(task) || task.cardRef || task.prompt.trim().startsWith('/')) return null
+  const prev = lastComposerRun(task)
   const id = prev ? effectiveRunSessionId(prev) : null
-  if (!id) return null
-  const listed = listCodeCandidates().some((c) => c.sessionId === id && sameWorkspace(c.workspacePath, workspacePath))
+  if (!prev || !id) return null
+  const listed = listCodeCandidates().some((c) => c.sessionId === id
+    && (sameWorkspace(c.workspacePath, workspacePath) || sameWorkspace(c.workspacePath, prev.workspacePath ?? '')))
   // Not listed and not recent: it may be gone, and resuming a missing conversation fails. A new one always works.
-  return listed || now - Number(row['finished_at'] ?? 0) < COMPOSER_UNLISTED_MS ? id : null
+  return listed || now - (prev.finishedAt ?? 0) < COMPOSER_UNLISTED_MS ? id : null
 }
 
 export function effectiveRunSessionId(task: Pick<CodeTask, 'sessionId' | 'runSessionId' | 'startFresh'>): string | null {
