@@ -18,6 +18,7 @@
 import { randomUUID } from 'node:crypto'
 import { getDb } from './db.js'
 import { getWorkItem, ensureWorkbenchTables } from './workbench.js'
+import { todosChanged } from './workbench-todo-events.js'
 
 export const TODO_TEXT_MAX = 300
 /** Egy munkadarabon ennyi teendo lehet -- ennel tobb mar nem "kis teendo". */
@@ -241,6 +242,7 @@ export function addTodo(input: {
     next_id: null,
   }
   insertTodo(row)
+  todosChanged(row.work_item_id)
   return { ok: true, todo: row }
 }
 
@@ -319,12 +321,16 @@ export function updateTodo(
     db.prepare('UPDATE work_item_todos SET text = ?, due_date = ?, done_at = ?, updated_at = ?, repeat = ?, repeat_day = ?, next_id = ? WHERE id = ?')
       .run(next.text, next.due_date, next.done_at, next.updated_at, next.repeat, next.repeat_day, next.next_id, id)
   })()
+  todosChanged(next.work_item_id)
   return { ok: true, todo: next, next: spawned }
 }
 
 export function deleteTodo(id: string): boolean {
-  ensureTodoTable()
-  return getDb().prepare('DELETE FROM work_item_todos WHERE id = ?').run(id).changes > 0
+  const cur = getTodo(id)
+  if (!cur) return false
+  const gone = getDb().prepare('DELETE FROM work_item_todos WHERE id = ?').run(id).changes > 0
+  if (gone) todosChanged(cur.work_item_id)
+  return gone
 }
 
 // -- naptarfajl (RFC 5545) -----------------------------------------------------

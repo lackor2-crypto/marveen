@@ -29,7 +29,7 @@ import { projectFileTarget, safeFileName } from './project-files.js'
 import { writeBlockReason } from './git-guard.js'
 import { resolveLifePath } from './life-explorer.js'
 import { listMounts } from './life-mounts.js'
-import { ensureItemTodoFile, isTodoFileName, todoFileText } from './workbench-item-todos.js'
+import { ensureItemTodoFile, isTodoFileName, retryFailedTodoFiles, todoFileText } from './workbench-item-todos.js'
 import { CONTEXT_PREFIX_HU, CONTEXT_PREFIX_EN, isContextFileName } from './workbench-note-names.js'
 import { listItemTodos } from './workbench-todos.js'
 import { isDebateReportTitle } from './debate-report-title.js'
@@ -465,11 +465,15 @@ export function isFullSweepDue(last: number, now = Date.now()): boolean { return
 export function itemNeedsLightPass(updatedAt: number, hasRow: boolean, now = Date.now(), nameChanged = false): boolean {
   return !hasRow || nameChanged || now - updatedAt * 1000 <= RECENT_ITEM_MS
 }
-/** #986: items that got a material lately -- adding one does not touch the item row, and its content must not wait an hour. */
-function recentlyGivenMaterials(now = Date.now()): Set<string> {
+/**
+ * #986: items that got a material lately -- adding one does not touch the item row, and its content must not wait an
+ * hour. #1045: the same for a material taken off, so the context file's list drops it too.
+ */
+function recentlyChangedMaterials(now = Date.now()): Set<string> {
   try {
-    const rows = getDb().prepare('SELECT DISTINCT work_item_id AS id FROM work_item_assets WHERE removed_at IS NULL AND created_at >= ?')
-      .all(Math.floor((now - RECENT_ITEM_MS) / 1000)) as { id: string }[]
+    const since = Math.floor((now - RECENT_ITEM_MS) / 1000)
+    const rows = getDb().prepare('SELECT DISTINCT work_item_id AS id FROM work_item_assets WHERE (removed_at IS NULL AND created_at >= ?) OR removed_at >= ?')
+      .all(since, since) as { id: string }[]
     return new Set(rows.map((r) => r.id))
   } catch { return new Set() }
 }
@@ -487,7 +491,8 @@ export async function sweepItemContexts(opts: { full?: boolean } = {}): Promise<
   const justInstalled = recogniser && recogniserWas === false
   recogniserWas = recogniser
   const full = opts.full === true || justInstalled || isFullSweepDue(lastFullSweep)
-  const justAdded = full ? new Set<string>() : recentlyGivenMaterials()
+  const justChanged = full ? new Set<string>() : recentlyChangedMaterials()
+  retryFailedTodoFiles()
   try {
     for (const p of listProjects({ includeArchived: false })) {
       if (p.status === 'closed') continue
@@ -496,7 +501,7 @@ export async function sweepItemContexts(opts: { full?: boolean } = {}): Promise<
       for (const item of listWorkItems(project.id)) {
         if (!full) {
           const row = readRow(item.id) // database only, no disk
-          if (!itemNeedsLightPass(item.updated_at, !!row, Date.now(), !!row && row.stem !== itemStem(item.title)) && !justAdded.has(item.id)) continue
+          if (!itemNeedsLightPass(item.updated_at, !!row, Date.now(), !!row && row.stem !== itemStem(item.title)) && !justChanged.has(item.id)) continue
         }
         try {
           const r = await drainStepsYielding(reconcileItemContextSteps(item, project), 4)
