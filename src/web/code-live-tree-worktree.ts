@@ -155,6 +155,12 @@ export function reshapeToWorktree(reported: string, liveRoot: string, worktreeDi
   return base + suffix
 }
 
+/** The name of the work tree a folder is the root of (`<checkout>/.worktrees/<name>`), or `null`. */
+export function worktreeNameOfFolder(folder: string | null): string | null {
+  const m = /[\\/]\.worktrees[\\/]([A-Za-z0-9][A-Za-z0-9._-]*)[\\/]*$/.exec((folder ?? '').trim())
+  return m ? m[1]! : null
+}
+
 /**
  * Decide where a claimed task should actually run.
  *
@@ -165,7 +171,7 @@ export function reshapeToWorktree(reported: string, liveRoot: string, worktreeDi
  */
 export async function resolveTaskWorkspace(
   reported: string,
-  task: { id: string; cardRef: string | null },
+  task: { id: string; cardRef: string | null; reuseName?: string | null },
   deps: WorktreeDeps,
 ): Promise<WorkspaceDecision> {
   const run = deps.run ?? defaultRun
@@ -193,7 +199,8 @@ export async function resolveTaskWorkspace(
   if (a !== b) return keep(null, false)
 
   const worktreeRoot = deps.worktreeRoot ?? join(deps.liveRoot, '.worktrees')
-  const name = worktreeNameFor(task.cardRef, task.id)
+  // #1048: a continued conversation runs where it was recorded, even if that work tree has to be opened again.
+  const name = task.reuseName || worktreeNameFor(task.cardRef, task.id)
   const dir = join(worktreeRoot, name)
   const branch = `work/${name}`
 

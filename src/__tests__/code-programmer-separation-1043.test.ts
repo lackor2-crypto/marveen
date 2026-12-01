@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { initDatabase, getDb } from '../db.js'
 import {
   resetCodeBridgeTablesForTests, upsertCodeSession, getCodeSession, enqueueCodeTask, claimNextCodeTask, completeCodeTaskDetailed,
-  migrateLegacyAliases, recordCodeCandidates, isPrefaceTitle, taskTitleForConversation, listCodeSessions,
+  migrateLegacyAliases, recordCodeCandidates, isPrefaceTitle, taskTitleForConversation, listCodeSessions, composerContinuationFolder,
 } from '../web/code-bridge-store.js'
 import { sharedBotProject } from '../web/code-shared-bot.js'
 import { tokensForTask } from '../web/code-bridge-notify.js'
@@ -111,5 +111,24 @@ describe('the screen', () => {
     expect(read('index.html')).toContain('id="cbTaskNewBtn"')
     expect(read('app.js')).toContain('newConversation: cbNewConversation()')
     expect(read('lang/hu.js')).not.toContain('<strong>meglévő</strong> sessionjében')
+  })
+})
+
+describe('#1048: a dashboard conversation that ran in a work tree', () => {
+  const tree = 'C:\\Fo\\.worktrees\\code-11112222'
+  const sid = 'bbbbbbbb-0000-4000-8000-000000000001'
+  const say = (prompt: string) => enqueueCodeTask({ project: 'fo', prompt, origin: 'dashboard', requestedBy: 'dashboard' })
+  it('is continued after hours when the executor still lists it, and names the folder to run in', () => {
+    add('fo', 'C:\\Fo', true)
+    say('elso')
+    const first = claimNextCodeTask('PC')!
+    getDb().prepare('UPDATE code_tasks SET run_session_id = ?, workspace_path = ? WHERE id = ?').run(sid, tree, first.id)
+    completeCodeTaskDetailed(first.id, { ok: true, result: 'ok' })
+    getDb().prepare('UPDATE code_tasks SET finished_at = finished_at - 3600000').run()
+    recordCodeCandidates('PC', [{ workspacePath: tree, sessionId: sid, primary: true, mtime: 1 }])
+    say('masnap')
+    const second = claimNextCodeTask('PC')!
+    expect(second).toMatchObject({ startFresh: false, sessionId: sid })
+    expect(composerContinuationFolder(second)).toBe(tree)
   })
 })

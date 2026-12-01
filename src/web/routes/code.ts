@@ -47,7 +47,7 @@ import {
   lastAgentRunSession,
   listCodeCandidates,
   aliasFromWorkspacePath, normalizeAlias,
-  sameWorkspace, workspaceKey,
+  sameWorkspace, workspaceKey, composerContinuationFolder,
   getCodeWorkerProject, codeProjectWorkerOnline, codeWorkersFor,
   recordCodeWorkerSeen, getCodeWorkerVersion, codeBridgeHealth, codeTaskCountsByProject, WORKER_STALE_MS, listCodeTabs,
   requestCodeTabClose, takeCodeTabCloseRequests, findCodeTabLocation, findRunningTaskByRunSession,
@@ -71,7 +71,7 @@ import { resolveCodeBotIdentity, peekCodeBotIdentity } from '../code-bridge-tele
 import { readBrokerConfig } from '../context-broker-store.js'
 import { BROKER_ROLE_IDS } from '../../context-broker.js'
 import { withCodeTaskPreamble } from '../code-task-preamble.js'
-import { resolveTaskWorkspace } from '../code-live-tree-worktree.js'
+import { resolveTaskWorkspace, worktreeNameOfFolder } from '../code-live-tree-worktree.js'
 import { knownModelCostPerM } from '../model-suggest.js'
 import type { RouteContext } from './types.js'
 
@@ -294,6 +294,17 @@ export function isOwnWorkFolder(workspacePath: string): boolean {
   if (isTempWorkspacePath(workspacePath)) return true
   const local = toLocalWorkspacePath(workspacePath)
   return !!local && isRepoWorktreePath(local)
+}
+
+/** #1048: the programmer's own folder, or a work tree of it: where that programmer's conversations are recorded. */
+export function isProgrammersFolder(root: string, folder: string): boolean {
+  if (sameWorkspace(root, folder)) return true
+  const rootKey = workspaceKey(root)
+  if (rootKey && workspaceKey(folder).startsWith(`${rootKey}/.worktrees/`)) return true
+  // The work tree folder of this install may be moved elsewhere (MARVEEN_WORKTREE_ROOT).
+  const localRoot = toLocalWorkspacePath(root)
+  const local = toLocalWorkspacePath(folder)
+  return !!localRoot && !!local && workspaceKey(localRoot) === workspaceKey(PROJECT_ROOT) && isRepoWorktreePath(local)
 }
 
 // A KIADOTT MUNKA modellje ELOBOL, nem a boot-ideju `CODE_MODEL` konstansbol.
@@ -1224,7 +1235,7 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     const workerProject = typeof body.project === 'string' ? normalizeAlias(body.project) : ''
     const mine = workerProject ? getCodeSession(workerProject) : null
     const reported = workerProject
-      ? sent.filter((s) => !!mine && !!s.workspacePath && sameWorkspace(mine.workspacePath, s.workspacePath))
+      ? sent.filter((s) => !!mine && !!s.workspacePath && isProgrammersFolder(mine.workspacePath, s.workspacePath))
       : sent
 
     // Stamped BEFORE the loop: a worker that reports zero sessions (every
@@ -1270,7 +1281,10 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       if (reportsPrimary && s.primary !== true) continue
       // #1043: a report only keeps up what the owner created ("new programmer"); it never creates or removes a
       // programmer. The tabs of every other folder are still listed among the candidates.
-      const explicit = workerProject ? mine : known.find((k) => sameWorkspace(k.workspacePath, s.workspacePath!))
+      // #1048: a conversation in a work tree is listed, but it never moves the programmer into that folder.
+      const explicit = workerProject
+        ? (mine && sameWorkspace(mine.workspacePath, s.workspacePath) ? mine : null)
+        : known.find((k) => sameWorkspace(k.workspacePath, s.workspacePath!))
       if (!explicit) continue
       const alias = explicit.project
       // ELAVULT-E A BEKOTES?
@@ -1592,9 +1606,10 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     //
     // A `git worktree add` itt fut, a claim-tranzakcion KIVUL (lasd
     // recordCodeTaskDispatchWorkspace kommentjet).
+    const reuseName = worktreeNameOfFolder(composerContinuationFolder(task))
     const wt = await resolveTaskWorkspace(
       task.workspacePath ?? '',
-      { id: task.id, cardRef: task.cardRef },
+      { id: task.id, cardRef: task.cardRef, reuseName },
       { liveRoot: PROJECT_ROOT, worktreeRoot: CODE_WORKTREE_ROOT ?? undefined },
     )
     if (wt.wasLiveTree && !wt.redirected) {
@@ -1619,8 +1634,10 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // elhasalna. Ezert olyankor uj, ures beszelgetest inditunk. Egy MAR LETEZO
     // (ugyanahhoz a kartyahoz korabban nyitott) worktree-nel viszont a korabbi
     // futas is ott zajlott, tehat a folytatas ervenyes es megmarad.
-    const startFresh = task.startFresh || wt.createdWorktree
-    if (wt.redirected && !task.startFresh && wt.createdWorktree) {
+    // #1048: a reopened work tree of the continued conversation keeps its path, so the resume finds it; only when it
+    // could not be opened (the run falls back to the checkout) is there nothing to resume.
+    const startFresh = task.startFresh || (reuseName ? wt.wasLiveTree && !wt.redirected : wt.createdWorktree)
+    if (wt.redirected && !task.startFresh && startFresh) {
       logger.info(
         { task: task.id, project: task.project },
         'code-bridge: uj worktree, ezert uj beszelgetes indul a folytatas helyett',
