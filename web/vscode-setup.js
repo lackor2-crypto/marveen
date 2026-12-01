@@ -51,12 +51,18 @@
   function p(key, params) { return '<p>' + h(t(key, params)) + '</p>' }
 
   /** What the install run says right now (or how the last one ended). */
+  /** These sentences point at the installer's own message under them. With no output there is nothing to point at. */
+  var QUOTES_OUTPUT = ['vsc.fail.other', 'vsc.fail.vscode_failed', 'vsc.fail.extension_failed', 'winst.fail.other', 'winst.fail.winget', 'winst.fail.other_bridge']
+  function failureNote(key, detail) {
+    var shown = !detail && QUOTES_OUTPUT.indexOf(key) >= 0 ? 'vsc.fail.silent' : key
+    return '<p class="vsc-err" role="alert">' + h(t(shown)) + '</p>' + (detail ? '<pre class="vsc-log">' + h(detail) + '</pre>' : '')
+  }
+
   function installNote(vs) {
     var i = vs.install || {}
     if (i.running) return '<p class="vsc-run" role="status">' + h(t(i.step === 'extension' ? 'vsc.run.extension' : 'vsc.run.vscode')) + '</p>'
     if (i.ok === false) {
-      return '<p class="vsc-err" role="alert">' + h(t('vsc.fail.' + (i.failure || 'other'))) + '</p>'
-        + (i.detail ? '<pre class="vsc-log">' + h(i.detail) + '</pre>' : '')
+      return failureNote('vsc.fail.' + (i.failure || 'other'), i.detail)
     }
     return ''
   }
@@ -67,8 +73,7 @@
     if (job.running) return '<p class="vsc-run" role="status">' + h(t('winst.running')) + '</p>'
     if (job.ok === true) return '<p class="vsc-run" role="status">' + h(t('winst.' + what + '.done')) + '</p>'
     if (job.ok === false) {
-      return '<p class="vsc-err" role="alert">' + h(t('winst.fail.' + (job.failure || 'other'))) + '</p>'
-        + (job.detail ? '<pre class="vsc-log">' + h(job.detail) + '</pre>' : '')
+      return failureNote('winst.fail.' + (job.failure || 'other'), job.detail)
     }
     return ''
   }
@@ -391,5 +396,5 @@
     })
   }
 
-  window.MarvinVsCode = { open: open, offer: offer, jobNote: jobNote, executorBox: executorBox, _steps: steps, _nameFromFolder: nameFromFolder }
+  window.MarvinVsCode = { open: open, offer: offer, jobNote: jobNote, _failureNote: failureNote, executorBox: executorBox, _steps: steps, _nameFromFolder: nameFromFolder }
 })()

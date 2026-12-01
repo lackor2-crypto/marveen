@@ -2296,6 +2296,7 @@ window._i18n.hu = {
   'vsc.fail.did_not_start': 'A telepítő nem indult el.',
   'vsc.fail.timeout': 'A telepítés 30 perc alatt sem fejeződött be, ezért leállítottam. Telepítsd kézzel.',
   'vsc.fail.other': 'A telepítés nem sikerült. Alább a telepítő saját üzenete látszik.',
+  'vsc.fail.silent': 'A telepítés nem sikerült, és a telepítő nem írt ki semmilyen üzenetet. Próbáld meg újra; ha megint nem megy, telepítsd kézzel.',
   'vsc.bridge.title': 'Kapcsolat a Marveen és a VS Code között (kód-híd)',
   'vsc.bridge.todo': 'Ezen megy át a feladat a Marveenből a VS Code-ba. Most ki van kapcsolva.',
   'vsc.bridge.enable': 'Bekapcsolom',

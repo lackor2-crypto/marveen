@@ -3671,6 +3671,7 @@ window._i18n.en = {
   'vsc.fail.did_not_start': 'The installer did not start.',
   'vsc.fail.timeout': 'The installation had not finished after 30 minutes, so it was stopped. Please install it by hand.',
   'vsc.fail.other': 'The installation failed. The installer\'s own message is shown below.',
+  'vsc.fail.silent': 'The installation failed, and the installer printed no message at all. Try again; if it fails again, install it by hand.',
   'vsc.bridge.title': 'Connection between Marveen and VS Code (code bridge)',
   'vsc.bridge.todo': 'Tasks travel from Marveen to VS Code through it. It is switched off now.',
   'vsc.bridge.enable': 'Switch it on',
