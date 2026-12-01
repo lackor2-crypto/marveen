@@ -25,7 +25,7 @@ import { logger } from '../../logger.js'
 import { expectedWorkerVersion } from '../code-worker-version.js'
 import {
   CODE_PERMISSION_MODE, CODE_MODEL, CODE_WORKTREE_ROOT, PROJECT_ROOT,
-  CODE_BOT_TOKEN, CODE_BOT_ALLOWED_CHAT_IDS,
+  CODE_BOT_ALLOWED_CHAT_IDS, CODE_BOT_TOKEN,
 } from '../../config.js'
 import { codeBridgeEnabled } from '../code-bridge-switch.js'
 import { executorJobFor } from '../../windows-programs-install.js'
