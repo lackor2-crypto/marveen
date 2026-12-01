@@ -12,7 +12,52 @@ ez az egyetlen hely, ami a Boss keresenek szo szerint megfelel.
 
 A szoveg szandekosan rovid: minden uzenetnel ott lesz.
 """
+import hashlib
+import json
+import os
 import sys
+import tempfile
+import time
+
+
+def already_said_for_this_prompt():
+    """#1044: the same rule is registered in more than one settings file (user level and project level), and every
+    registration prints it: the model got the whole text twice per message. The first run of a prompt claims it
+    (an exclusive marker file, so two parallel runs cannot both win); the others print nothing. A prompt that cannot
+    be read (no stdin, no session) is never skipped: saying it twice is better than not at all."""
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except Exception:
+        return False
+    if not isinstance(data, dict):  # a JSON list / number / string is no prompt: say the rule, never fail
+        return False
+    sid = str(data.get("session_id") or "")
+    prompt = str(data.get("prompt") or "")
+    if not sid:
+        return False
+    key = hashlib.sha1((sid + "\0" + prompt).encode("utf-8", "replace")).hexdigest()[:20]
+    folder = os.path.join(tempfile.gettempdir(), "marveen-hook-once")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        now = time.time()
+        for name in os.listdir(folder):  # old markers are not needed any more
+            path = os.path.join(folder, name)
+            try:
+                if now - os.path.getmtime(path) > 3600:
+                    os.unlink(path)
+            except OSError:
+                pass
+        fd = os.open(os.path.join(folder, "fresh-install-" + key), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+        return False
+    except FileExistsError:
+        return True
+    except OSError:
+        return False
+
+
+if already_said_for_this_prompt():
+    sys.exit(0)
 
 print("""[KOTELEZO SZABALY -- minden feladatnal]
 FRISSEN TELEPITETT MARVEENBEN IS MUKODJON. Amit epitesz, egy uj telepitesen
