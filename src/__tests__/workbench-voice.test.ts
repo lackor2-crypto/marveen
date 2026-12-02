@@ -66,7 +66,7 @@ describe('diktalas (#406, 17. pont)', () => {
     const rec = FakeRec.last!
     expect(rec.started).toBe(true)
     expect(rec.lang).toBe('hu-HU')
-    expect(h.html()).toContain('workbench.voice.mic_stop')
+    // #1050: the button label is repainted in place (dictPaintMics), not by a redraw of the whole page: see workbench-dictation-no-redraw-1050.test.ts
     rec.onresult!({ resultIndex: 0, results: [Object.assign([{ transcript: 'kérek egy ajánlatot' }], { isFinal: true })] })
     expect(h.inputs['wbChatInput'].value).toBe('Szia, kérek egy ajánlatot')
     // Felig hallott (interim) resz latszik, de a vegen nem marad bent.
