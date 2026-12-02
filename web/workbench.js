@@ -5648,6 +5648,20 @@
       + esc(on ? t('workbench.voice.mic_stop') : t('workbench.voice.mic')) + '</button>'
   }
 
+  /** #1050 (Boss TG 11487): starting or stopping the dictation changes ONLY the microphone button(s). The whole
+   *  workspace used to be redrawn for it, so the open document could jump. Nothing else is touched. */
+  function dictPaintMics() {
+    if (typeof document.querySelectorAll !== 'function') return
+    var btns = document.querySelectorAll('[data-wb-act="dict"]')
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i]
+      var on = !!(WB.dict && WB.dict.target === b.getAttribute('data-wb-dict'))
+      b.classList.toggle('wb-mic-on', on)
+      b.setAttribute('aria-pressed', String(on))
+      b.textContent = on ? t('workbench.voice.mic_stop') : t('workbench.voice.mic')
+    }
+  }
+
   function dictValue(targetId) {
     var el = document.getElementById(targetId)
     if (el && typeof el.value === 'string') return el.value
@@ -5716,7 +5730,7 @@
     // The browser still delivers the last words after stop(); onresult must accept them (d.stopping).
     if (d) d.stopping = true
     if (d && d.rec) { try { d.rec.stop() } catch (_e) { /* mar all */ } }
-    render()
+    dictPaintMics()
   }
 
   /** Sending ends a dictation of the chat field for good: abort() (not stop()) delivers no late words, so the half-heard
@@ -5729,7 +5743,7 @@
     WB.dict = null
     if (d.rec) { try { d.rec.abort() } catch (_e) { try { d.rec.stop() } catch (_e2) { /* mar all */ } } }
     dictForgetSent('wbChatInput')
-    render()
+    dictPaintMics()
   }
 
   function dictToggle(targetId) {
@@ -5767,7 +5781,7 @@
       // The final text stays (the half-heard part does not); stop() still delivers the last final words, accepted above.
       if (d.aborted) return
       dictApply(d, d.finals)
-      if (WB.dict === d) { WB.dict = null; render() }
+      if (WB.dict === d) { WB.dict = null; dictPaintMics() }
       if (d.error && d.error !== 'aborted') {
         var k = DICT_ERRORS[d.error] || 'other'
         window.showToast(t('workbench.voice.err_' + k, { code: d.error }))
@@ -5780,7 +5794,7 @@
       window.showToast(t('workbench.voice.err_other', { code: (e && e.message) || '' }))
       return
     }
-    render()
+    dictPaintMics()
     var el = document.getElementById(targetId)
     if (el && typeof el.focus === 'function') el.focus()
   }
@@ -21676,6 +21690,9 @@
     // #482: minden gorgetheto doboz (diasor-szerkeszto csikja, fajllista, panelek) helyben marad.
     var genScroll = genericScrollSnapshot(el)
     var pageKeep = pageScrollSnapshot(el)
+    // #1050 (Boss TG 11487): a redraw that does not change the document must not rebuild the document. The page node is
+    // taken out here and put back below when the page the model draws now is the page it drew last time.
+    var dpKeep = typeof document.querySelector === 'function' ? document.querySelector('.wb-dp-wrap > .wb-dp-page') : null
     WB.rendering = true
     if (isSimple()) {
       el.innerHTML = '<div class="wb-root wb-root-simple">' + simpleHtml() + '</div>'
@@ -21717,6 +21734,12 @@
       + '</div>'
     // A teljes ujrarajzolas (megnyitas, tetel-valtas) uj chat-naplot tesz be,
     // ami kulonben a tetejen allna; ha a tulajdonos felfele gorgetett, ott marad.
+    var dpFresh = typeof el.querySelector === 'function' ? el.querySelector('.wb-dp-wrap > .wb-dp-page') : null
+    if (dpFresh) {
+      var dpFreshHtml = dpFresh.outerHTML
+      if (dpKeep && dpKeep !== dpFresh && rawPage == null && WB.dpFreshHtml === dpFreshHtml && WB.dpFreshItem === WB.selectedId) dpFresh.parentNode.replaceChild(dpKeep, dpFresh)
+      else { WB.dpFreshHtml = dpFreshHtml; WB.dpFreshItem = WB.selectedId }
+    }
     var pageRoot = dpRoot()
     if (rawPage != null && pageRoot) pageRoot.innerHTML = rawPage
     else if (pageRoot) WB.dpKnown = { item: WB.selectedId, ids: dpKnownIds() }
