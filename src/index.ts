@@ -52,6 +52,7 @@ import {
   type PidfileLockContext,
 } from './process-lock.js'
 import { gatedInterval } from './background-gate.js'
+import { ensureWorkspaceModel } from './dev-workspaces.js'
 
 // A boot-banner a BEALLITOTT markanevet mutatja.
 //
@@ -516,6 +517,8 @@ async function main(): Promise<void> {
   // Database
   initDatabase()
   logger.info('Adatbazis inicializalva')
+  // #1053: the workspace / specification / owner tables (data model only; nothing reads them yet).
+  try { ensureWorkspaceModel() } catch (err) { logger.error({ err }, 'Workspace model tables could not be created') }
 
   // Egyszeri atnevezes: a kod-hid aliasai 2026-08-23-ig eldobtak az ekezetet
   // (`Fejlesztés` -> `fejleszts`). Enelkul a regi sor bent maradna a helyes nev
