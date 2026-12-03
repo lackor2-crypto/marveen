@@ -22,18 +22,21 @@ import { mergeProjectInto, projectContents } from '../project-move.js'
 import { createCardWithRules } from '../kanban-create.js'
 import { applyCardLabels } from '../web/kanban-labels.js'
 import { buildContext, SYSTEM_PROMPT } from '../workbench-agent/context.js'
+import { ensureWorkspaceModel } from '../dev-workspaces.js'
 import { callWorkbench } from './helpers/workbench-route-call.js'
 
 const GOLDEN = join(dirname(fileURLToPath(import.meta.url)), 'golden', 'admin-baseline.json')
 
 /** ids and times differ run to run: map them to stable placeholders, in order of first appearance. */
-function normalise(value: unknown, depot: string): string {
+function normalise(value: unknown, depot: string, dropWorkspaceId = false): string {
   const seen = new Map<string, string>()
   const placeholder = (m: string): string => {
     if (!seen.has(m)) seen.set(m, `<id${seen.size + 1}>`)
     return seen.get(m)!
   }
   const text = JSON.stringify(value, (k, v) => {
+    // After phase 1 a work item row may carry the new nullable column; the 'after' run proves it is the ONLY difference.
+    if (dropWorkspaceId && k === 'workspace_id' && v === null) return undefined
     if (typeof v === 'number' && (/_at$/.test(k) || k === 'ts' || k === 'since')) return '<ts>'
     return v
   }, 2)
@@ -63,9 +66,10 @@ function cols(table: string): unknown {
   return rows.filter((r) => !(table === 'work_items' && r.name === 'workspace_id')).map((r) => ({ name: r.name, type: r.type, notnull: r.notnull, dflt: r.dflt_value, pk: r.pk }))
 }
 
-async function scenario(depot: string): Promise<Record<string, unknown>> {
+async function scenario(depot: string, withWorkspaceModel = false): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {}
   initDatabase(':memory:')
+  if (withWorkspaceModel) ensureWorkspaceModel()
   mkdirSync(join(depot, 'Projektek', 'Iroda'), { recursive: true })
   process.env['MARVEEN_DEPOT'] = depot
 
@@ -197,6 +201,21 @@ describe('golden: the administrative behaviour of the Workbench and the Kanban',
       const got = normalise(await scenario(depot), depot)
       if (process.env['GOLDEN_RECORD'] === '1') { writeFileSync(GOLDEN, got + '\n'); return }
       expect(existsSync(GOLDEN)).toBe(true)
+      expect(got + '\n').toBe(readFileSync(GOLDEN, 'utf-8'))
+    } finally {
+      vi.useRealTimers()
+      rmSync(depot, { recursive: true, force: true })
+      delete process.env['MARVEEN_DEPOT']
+    }
+  }, 60_000)
+
+  // The AFTER half: the same scenario with the whole workspace model created (tables, triggers, the new column).
+  // The administrative output must equal the recording; the new nullable column is the one tolerated difference.
+  it('is unchanged with the workspace model in place (only the new empty column may appear)', async () => {
+    const depot = mkdtempSync(join(tmpdir(), 'marveen-golden-after-'))
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T10:00:00Z') })
+    try {
+      const got = normalise(await scenario(depot, true), depot, true)
       expect(got + '\n').toBe(readFileSync(GOLDEN, 'utf-8'))
     } finally {
       vi.useRealTimers()
