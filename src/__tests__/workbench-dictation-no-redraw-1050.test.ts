@@ -51,3 +51,110 @@ describe('a redraw that does not change the document keeps the document', () => 
     expect(render).toMatch(/rawPage == null && WB\.dpFreshHtml === dpFreshHtml && WB\.dpFreshItem === WB\.selectedId/)
   })
 })
+
+// The page node may be kept only while it still shows what was drawn into it. Typing and the picture / table handles
+// change the live page without a redraw; Undo then draws exactly the remembered page, and the typed one stayed on the
+// screen (and the next save wrote the undone words back). The browser code is RUN here, with the helpers stubbed.
+// (Clicked through in a real browser: tests/browser-live/doc-redraw-keep-1050.spec.ts.)
+const slice = (a: string, b: string) => src.slice(src.indexOf(a), src.indexOf(b))
+function run(body: string, stubs: Record<string, unknown>): any {
+  return new Function(...Object.keys(stubs), body)(...Object.values(stubs))
+}
+
+describe('a page that was changed since it was drawn is not kept', () => {
+  it('typing or formatting (dpMarkDirty) forgets the remembered drawing', () => {
+    const WB: Record<string, unknown> = { dpFreshHtml: '<div>drawn</div>', selectedId: 'i' }
+    const mark = run(slice('function dpPageTouched()', 'function dpPending()') + '\nreturn dpMarkDirty', {
+      WB, dpRoot: () => ({}), archived: () => false, dpPageSave: () => {}, setTimeout: () => 1, clearTimeout: () => {},
+    })
+    mark()
+    expect(WB.dpFreshHtml).toBeNull()
+  })
+
+  it('a picture / table change (dpCall) forgets it too, also when the server refuses', () => {
+    const WB: Record<string, unknown> = { dpFreshHtml: '<div>drawn</div>', selectedId: 'i', detail: {} }
+    const call = run(slice('function dpPageTouched()', 'function dpMarkDirty()') + slice('function dpCall(method, sub, body)', 'function dpText(el)') + '\nreturn dpCall', {
+      WB, archived: () => false, dpFlush: () => Promise.resolve(), twPicApply: () => {}, render: () => {},
+      api: () => Promise.resolve({ ok: false, message: 'no' }), window: { showToast: () => {} }, twResync: () => {},
+    })
+    call('PATCH', '/blocks/b1', { text: 'x' })
+    expect(WB.dpFreshHtml).toBeNull()
+  })
+
+  it('a typed page put back after a failed save is not remembered as the drawn one', () => {
+    expect(bodyOf('render')).toMatch(/pageRoot\.innerHTML = rawPage\s*\n\s*dpPageTouched\(\)/)
+  })
+
+  it('what is typed but not on the server yet is put back also while the save is on its way', () => {
+    const render = bodyOf('render')
+    expect(render).toMatch(/var rawPage = dpPending\(\) && WB\.dpItem === WB\.selectedId && WB\.dpFreshItem === WB\.selectedId/)
+  })
+
+  it('switching the page lines off takes the fixed paper height off the page', () => {
+    const props: Record<string, string> = { '--pg-pt': '1px', '--pg-gap': '34px', '--wb-lh': '1.4' }
+    const page = {
+      querySelectorAll: () => [],
+      style: { minHeight: '2000px', removeProperty: (k: string) => { delete props[k] } },
+    }
+    const paint = run(slice('function dpPagesPaint()', '/** FIXED A4 PAGES') + '\nreturn dpPagesPaint', {
+      WB: {}, dpPagesRoot: () => page, dpPagesOn: () => false, readingSpot: () => null, readingKeep: () => {},
+    })
+    paint()
+    expect(page.style.minHeight).toBe('')
+    expect(Object.keys(props)).toEqual(['--wb-lh'])
+  })
+})
+
+describe('the line being read stays where it is (a scroll number alone does not keep it)', () => {
+  const code = slice('function readingScroller(el)', '/** The sheet the lines go on:') + '\nreturn { readingSpot, readingKeep }'
+  /** A scroller whose lines are 100 px tall; `shift` is blank paper added above them. */
+  function layout(scrollTop: number, windowScrolls = false) {
+    const state = { shift: 0 }
+    const box: any = { scrollTop, scrollHeight: 100000, clientHeight: 500, offsetWidth: 800, parentElement: null, getBoundingClientRect: () => ({ top: 0, width: 800 }) }
+    const lines = Array.from({ length: 200 }, (_, i) => ({
+      id: 'wbDpB_' + i, parentElement: box,
+      getBoundingClientRect: () => { const top = i * 100 + state.shift - box.scrollTop; return { top, bottom: top + 100 } },
+    }))
+    const page = { parentElement: box, querySelectorAll: () => lines, getBoundingClientRect: () => ({ top: 0 }) }
+    const api = run(code, {
+      document: { querySelector: () => page, getElementById: (id: string) => lines.find((l) => l.id === id), scrollingElement: windowScrolls ? box : null },
+      window: { getComputedStyle: () => ({ overflowY: windowScrolls ? 'visible' : 'auto' }) },
+    })
+    return { state, box, lines, ...api }
+  }
+
+  it('blank paper added above is scrolled past', () => {
+    const l = layout(5030)
+    const spot = l.readingSpot()
+    expect(spot.id).toBe('wbDpB_50')
+    l.state.shift = 770
+    l.readingKeep(spot)
+    expect(l.box.scrollTop).toBe(5800)
+    expect(l.lines[50].getBoundingClientRect().top).toBe(spot.top)
+  })
+
+  it('on a narrow screen (the window scrolls) the distance is not scaled by the root element box', () => {
+    const l = layout(5030, true)
+    l.box.getBoundingClientRect = () => ({ top: 0, width: 400 }) // a root box that does not match its offset size
+    const spot = l.readingSpot()
+    l.state.shift = 770
+    l.readingKeep(spot)
+    expect(l.box.scrollTop).toBe(5800)
+  })
+
+  it('at the top of the document nothing is moved', () => {
+    expect(layout(0).readingSpot()).toBeNull()
+  })
+
+  it('render() and the page lines both use it', () => {
+    // the type size first: on a new page node it would otherwise change after the place was measured
+    expect(bodyOf('render')).toMatch(/pageFit\(\)\n\s+dpPagesAfterRender\(\)\n\s+readingKeep\(spot\)/)
+    expect(slice('function dpPagesPaint()', '/** FIXED A4 PAGES')).toMatch(/dpPagesFixLayout\(page, d\.pages\)\n\s+readingKeep\(spot\)/)
+  })
+})
+
+describe('a redraw gives the focus back without scrolling to it', () => {
+  it('the remembered field is focused with preventScroll (on a narrow screen the chat stands under the document)', () => {
+    expect(bodyOf('render')).toMatch(/cell\.focus\(\{ preventScroll: true \}\)/)
+  })
+})
