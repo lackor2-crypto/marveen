@@ -6,7 +6,7 @@
 // must not lose the bot token or the executor choice.
 import { createHash } from 'node:crypto'
 import { getDb } from '../db.js'
-import { CLAUDE_MODEL_IDS } from '../claude-models.js'
+import { getSettingDefinition, validateSettingValue } from '../config-registry.js'
 
 /** `model` value for "no --model switch, Claude Code picks" while the shared setting names a model. */
 export const PROJECT_MODEL_CLI_DEFAULT = 'cli'
@@ -77,11 +77,20 @@ export interface CodeProjectSettingsError {
   errorParams?: Record<string, string>
 }
 
-/** `isModelAllowed` is the shared CODE_MODEL validator, passed in so both settings accept the same ids. */
+/** What the shared CODE_MODEL setting accepts: the curated list plus the models measured from the installed Claude
+ *  (#1012). The dropdown offers both, so the save of one programmer must take both. */
+export function isSharedCodeModel(model: string): boolean {
+  const def = getSettingDefinition('CODE_MODEL')
+  return !!def && validateSettingValue(def, model).ok
+}
+
+/** `isModelAllowed` is the shared CODE_MODEL validator, so both settings accept the same ids. An id that is already
+ *  saved stays valid when it is posted back unchanged: the form offers it, and a list that moved on must not make
+ *  every other field of this programmer unsavable. */
 export function saveCodeProjectSettings(
   project: string,
   patch: CodeProjectSettingsPatch,
-  isModelAllowed: (model: string) => boolean = (m) => (CLAUDE_MODEL_IDS as readonly string[]).includes(m),
+  isModelAllowed: (model: string) => boolean = isSharedCodeModel,
   now = Date.now(),
 ): CodeProjectSettings | CodeProjectSettingsError {
   const next = { ...getCodeProjectSettings(project) }
@@ -95,7 +104,7 @@ export function saveCodeProjectSettings(
   }
   if (patch.model !== undefined) {
     const v = String(patch.model).trim()
-    if (v && v !== PROJECT_MODEL_CLI_DEFAULT && !isModelAllowed(v)) {
+    if (v && v !== PROJECT_MODEL_CLI_DEFAULT && v !== next.model && !isModelAllowed(v)) {
       return { error: `unknown model "${v}"`, errorKey: 'cb.err.config_invalid', errorParams: { key: 'CODE_MODEL', detail: v } }
     }
     next.model = v
