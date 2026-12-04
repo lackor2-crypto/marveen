@@ -25091,6 +25091,60 @@ function renderOverviewUpstreamSync(upstreamSync) {
   `
 }
 
+// #1044: what the agents and programmers sent to the cloud (measured in the background, see src/web/context-watch.ts).
+// The limits are said in the finding sentences themselves, so nothing is judged by a hidden number.
+function contextWatchFindings(s) {
+  const k = (n) => Math.round(n / 1000)
+  const lines = []
+  if (s.maxContext > 200000) lines.push(t('overview.ctxwatch.finding_context', { n: k(s.maxContext) }))
+  if (s.toolResultChars > 400000) lines.push(t('overview.ctxwatch.finding_tools', { n: k(s.toolResultChars), big: (s.bigToolResults || []).length }))
+  for (const [name, h] of Object.entries(s.hooks || {})) {
+    if (h.runs > 3 && h.distinct * 2 <= h.runs) lines.push(t('overview.ctxwatch.finding_repeat', { name, runs: h.runs, distinct: h.distinct, n: k(h.chars) }))
+  }
+  return lines
+}
+
+function contextWatchHtml(snap) {
+  if (!snap) return '<div class="muted-13">' + escapeHtml(t('overview.ctxwatch.not_yet')) + '</div>'
+  const total = snap.totals || {}
+  if (!total.sessions) return '<div class="muted-13">' + escapeHtml(t('overview.ctxwatch.none')) + '</div>'
+  const k = (n) => Math.round(n / 1000)
+  const summary = t('overview.ctxwatch.totals', {
+    sessions: total.sessions, requests: total.requests, created: k(total.cacheCreated), peak: k(total.peakContext),
+  })
+  const rows = (snap.sessions || []).slice(0, 5).map((s) => {
+    const found = contextWatchFindings(s)
+    return '<li><strong>' + escapeHtml(s.project) + '</strong> (' + escapeHtml(s.session) + '): '
+      + escapeHtml(t('overview.ctxwatch.session', { requests: s.requests, created: k(s.cacheCreated), peak: k(s.maxContext) }))
+      + (found.length
+        ? '<ul>' + found.map((f) => '<li>' + escapeHtml(f) + '</li>').join('') + '</ul>'
+        : '<div class="muted-13">' + escapeHtml(t('overview.ctxwatch.no_waste')) + '</div>')
+      + '</li>'
+  })
+  return '<p>' + escapeHtml(summary) + '</p>'
+    + '<div class="muted-13">' + escapeHtml(t('overview.ctxwatch.top')) + '</div>'
+    + '<ul class="overview-ctxwatch-list">' + rows.join('') + '</ul>'
+}
+
+async function renderOverviewContextWatch() {
+  const card = document.getElementById('overviewContextWatch')
+  if (!card) return
+  const body = document.getElementById('overviewContextWatchBody')
+  const meta = document.getElementById('overviewContextWatchMeta')
+  card.hidden = false
+  try {
+    const res = await fetch('/api/context-watch')
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    const { snapshot } = await res.json()
+    body.innerHTML = contextWatchHtml(snapshot)
+    meta.textContent = snapshot ? t('overview.ctxwatch.measured', { n: Math.max(0, Math.round((Date.now() - snapshot.at) / 60000)) }) : ''
+  } catch (err) {
+    // Not the same as "nothing measured": say that the question itself failed.
+    meta.textContent = ''
+    body.innerHTML = '<div class="muted-13">' + escapeHtml(t('overview.ctxwatch.failed', { error: String(err && err.message || err) })) + '</div>'
+  }
+}
+
 async function loadOverview() {
   try {
     // `measure=1`: ezt a betoltest a FELHASZNALO valtotta ki (oldalfrissites,
@@ -25134,6 +25188,7 @@ async function loadOverview() {
     loadOverviewOpportunities()
     renderOverviewRateLimit(d.rateLimit, d.openrouterCredits, d.claudeAccounts)
     renderOverviewUpstreamSync(d.upstreamSync)
+    renderOverviewContextWatch()
     // Team: reuse the hierarchy graph renderer so the overview card shows
     // exactly what the Csapat page does (avatars + reports-to tree).
     // #390: fire-and-forget, so the activity list below does not wait on it.

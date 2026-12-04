@@ -185,6 +185,7 @@ import { resumeVideoGenerations } from './workbench-video-gen-jobs.js'
 import type { RouteContext } from './web/routes/types.js'
 import { isMalformedBodyError, isBodyShapeError } from './web/malformed-body.js'
 import { gatedInterval, gateStats } from './background-gate.js'
+import { readContextWatch, startContextWatch } from './web/context-watch.js'
 import { currentPressure, machineBusy, pressureLimits } from './machine-pressure.js'
 
 const WEB_DIR = join(PROJECT_ROOT, 'web')
@@ -308,6 +309,9 @@ export function startWebServer(port = 3420): http.Server {
     if (path === '/api/perf/stalls' && method === 'GET') {
       return json(res, { stalls: recentStalls(), samples: recentStallSamples(), pressure: currentPressure(), busy: machineBusy(), limits: pressureLimits(), gate: gateStats() })
     }
+
+    // #1044: what went up to the cloud, per session (the latest background run; null before the first one).
+    if (path === '/api/context-watch' && method === 'GET') return json(res, { snapshot: readContextWatch() })
 
     if (path === '/api/perf/slow-fs' && method === 'GET') return json(res, { ...slowFsReport(), listing_cache: listingCacheStats() })
 
@@ -836,6 +840,7 @@ export function startWebServer(port = 3420): http.Server {
   // ~/.claude/skills/ ala; ezt a sopres viszi at a seed-skills ala, hogy egy
   // friss telepites is megkapja. Nem ir felul meglevot.
   const skillSeederInterval = startGlobalSkillSeeder()
+  const contextWatch = startContextWatch()
 
   // #506: the Telegram plugin drops which message an inbound one replies to; patch every installed copy.
   const replyMetaInterval = startTelegramReplyMetaPatcher()
@@ -1344,6 +1349,7 @@ export function startWebServer(port = 3420): http.Server {
     if (appPageWatchInterval) clearInterval(appPageWatchInterval)
     stopBackupScheduler()
     clearInterval(skillSeederInterval)
+    contextWatch.stop()
     clearInterval(replyMetaInterval)
     if (availabilityInterval) clearInterval(availabilityInterval)
     if (liveUsageInterval) clearInterval(liveUsageInterval)

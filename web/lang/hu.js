@@ -4933,6 +4933,19 @@ window._i18n.hu = {
   'overview.card.activity':      'Aktivitás',
   'overview.meta.live':          'élő állapot',
   // --- Overview: upstream-sync widget (kanban 37489d5e) ---
+  'overview.ctxwatch.title': "Mit küldünk fel a felhőbe",
+  'overview.ctxwatch.what': "Minden kérésnél a teljes addigi beszélgetés (kontextus) újra felmegy. Itt az látszik, mennyi ment fel az elmúlt 48 órában, és ebből mi a fölösleg.",
+  'overview.ctxwatch.measured': "{n} perce mérve",
+  'overview.ctxwatch.not_yet': "Még nem volt mérés. Az első a Marveen indulása után kb. 6 perccel fut le, utána félóránként.",
+  'overview.ctxwatch.none': "A mérés lefutott, de az elmúlt 48 órából egyetlen Claude Code munkamenet-naplót sem talált.",
+  'overview.ctxwatch.failed': "A mérés eredményét nem sikerült lekérdezni: {error}",
+  'overview.ctxwatch.totals': "Összesen {sessions} munkamenet, {requests} kérés, {created} ezer újonnan feldolgozott token. A legnagyobb kontextus: {peak} ezer token.",
+  'overview.ctxwatch.top': "A legtöbbet fogyasztó munkamenetek (legfeljebb 5):",
+  'overview.ctxwatch.session': "{requests} kérés, {created} ezer új token, legnagyobb kontextus {peak} ezer token",
+  'overview.ctxwatch.finding_context': "Fölösleg: a kontextus {n} ezer tokenig nőtt (200 ezer fölött minden kérés drága).",
+  'overview.ctxwatch.finding_tools': "Fölösleg: az eszközök eredményei {n} ezer karaktert tesznek ki (400 ezer fölött soknak számít); ebből {big} darab különösen nagy.",
+  'overview.ctxwatch.finding_repeat': "Fölösleg: ugyanaz a szabályszöveg ({name}) {runs} alkalommal ment fel, pedig csak {distinct} különböző volt ({n} ezer karakter).",
+  'overview.ctxwatch.no_waste': "Nem látszik fölösleg.",
   'overview.upstream.title':     'Upstream szinkron',
   // A "(commit)" nem szőrözés: a Boss 2026-08-19-én pont ezen akadt fenn --
   // "63 fejlesztésből 110 tisztán áthúzható??? fizikailag lehetetlen". Nem az
