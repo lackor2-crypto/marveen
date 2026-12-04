@@ -124,7 +124,9 @@ export function yearKeyInfo(slot: string, now = Date.now()): YearKeyInfo | null 
   return r ? toInfo(slot, r, now) : null
 }
 
-/** Store a freshly created key. It arrives switched OFF. */
+/** Store a freshly created key. #1007: it arrives switched ON (the owner's
+ *  default for every agent); the caller tries it out and switches it off again
+ *  only when Claude clearly rejects it. */
 export function saveYearKey(slot: string, token: string, opts: { approvedEmail?: string | null; now?: number } = {}): YearKeyInfo {
   const now = opts.now ?? Date.now()
   const path = yearKeyTokenPath(slot)
