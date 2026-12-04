@@ -116,10 +116,14 @@ def main():
     if not inject:
         sys.exit(0)  # nothing to replay
 
+    session = payload.get("session_id")
+    echo = cp.echoed_by_compact(agent, session, source, inject)
     folder = cp.state_dir("replay-pending")
     full_file = os.path.join(folder, "%s.txt" % agent)
     total = len(cp.split(inject))
     slots = 0
+    if echo and part > 1:
+        sys.exit(0)  # the parts are already there from the /compact output
     if part > 1 and part < total:
         try:
             slots = cp.registered_slots("taskstate-replay.py", payload.get("cwd") or "")
@@ -136,22 +140,26 @@ def main():
             os.makedirs(os.path.dirname(full_file), exist_ok=True)
             with open(full_file, "w", encoding="utf-8") as f:
                 f.write(inject)
-            copies = []
-            for i, chunk in enumerate(cp.split(inject, cp.FILE_MAX), 1):
-                copies.append(os.path.join(folder, "%s-%d.txt" % (agent, i)))
-                with open(copies[-1], "w", encoding="utf-8") as f:
+            copies = cp.copy_paths(agent, inject)
+            for path, chunk in zip(copies, cp.split(inject, cp.FILE_MAX)):
+                with open(path, "w", encoding="utf-8") as f:
                     f.write(chunk)
             cp.write_json(os.path.join(folder, "%s.json" % agent), {
-                "session": payload.get("session_id"), "created": int(time.time()),
+                "session": session, "created": int(time.time()), "mode": "echo" if echo else "reload",
                 "sha": cp.digest(inject), "total": total, "chars": len(inject),
                 "file": full_file, "copies": copies})
         except Exception:
             pass  # the parts still go up
 
     # The files named in the head and tail are the ones the Read tool can take whole.
-    names = ", ".join(os.path.join(folder, "%s-%d.txt" % (agent, i))
-                      for i in range(1, len(cp.split(inject, cp.FILE_MAX)) + 1))
-    text = cp.render(inject, part, names, slots)
+    names = ", ".join(cp.copy_paths(agent, inject))
+    if echo:
+        # The checkpoint stays in the conversation ONCE: a pointer, not a copy.
+        text = ("=== TASK-FOLYTATAS (NEM uj feladat) ===\nA teljes ellenorzopont (%d resz) fentebb van, a "
+                "/compact parancs kimeneteben: az az ervenyes allapot, onnan folytasd. Ha nem latod mind a %d "
+                "reszt, olvasd be: %s" % (total, total, names))
+    else:
+        text = cp.render(inject, part, names, slots)
     if text is None:
         sys.exit(0)
     cp.wait_turn(part, started)

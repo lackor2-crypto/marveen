@@ -194,6 +194,58 @@ def write_json(path, value, indent=None):
     os.replace(tmp, path)
 
 
+def session_agent(transcript, root, main_agent):
+    """Whose session this is, from where its transcript lives -- fixed for the
+    whole session, unlike the cwd (a worktree there lost the checkpoint, #1055).
+    None when the transcript does not belong to this install."""
+    if not transcript:
+        return None
+    path = os.path.abspath(transcript)
+    agents = os.path.join(root, "agents")
+    if path.startswith(agents + os.sep):
+        return path[len(agents) + 1:].split(os.sep)[0]
+    flat = lambda p: re.sub(r"[^A-Za-z0-9]", "-", p)
+    started = os.path.basename(os.path.dirname(path))  # the start directory, flattened
+    if started == flat(root):
+        return main_agent
+    if started.startswith(flat(agents) + "-"):
+        name = started[len(flat(agents)) + 1:]
+        if os.path.isdir(os.path.join(agents, name)):
+            return name
+    return None
+
+
+def snapshot_path(agent):
+    return os.path.join(state_dir("precompact-snapshot"), "%s.snapshot.json" % agent)
+
+
+def load_snapshot(agent):
+    try:
+        with open(snapshot_path(agent), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def copy_paths(agent, text):
+    """The files a too long (or missing) reload is read from, in order."""
+    folder = state_dir("replay-pending")
+    return [os.path.join(folder, "%s-%d.txt" % (agent, i)) for i in range(1, len(split(text, FILE_MAX)) + 1)]
+
+
+# A manual /compact keeps the PreCompact output in the conversation; an auto one
+# does not. Older than this, the saved text is not taken to be that output.
+ECHO_MAX_AGE_SECONDS = 900
+
+
+def echoed_by_compact(agent, session, source, text):
+    """Is `text` already in the conversation, left there by the manual /compact?"""
+    snap = load_snapshot(agent)
+    return bool(snap and source == "compact" and snap.get("trigger") == "manual"
+                and snap.get("session") == session and snap.get("replay") == text
+                and time.time() - snap.get("ts", 0) < ECHO_MAX_AGE_SECONDS)
+
+
 def one_line(text):
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
@@ -207,15 +259,31 @@ def item_quote(item):
     return TAG_RE.sub("", one_line(item))[:60].strip()
 
 
-def compaction_instructions(constraints, automated, next_action):
-    """What the summarizer gets: the saved checkpoint the validator checks against."""
-    lines = [
+def _rules(constraints):
+    return [
         "ELLENORZOPONT A TOMORITONEK (mentett, hiteles forras; a tomorites utani ellenor ugyanebbol dolgozik).",
         "Az osszefoglaloban KOTELEZO egy '## KIKOTESEK' szakasz, benne MINDEN alabbi kikoteshez pontosan egy sor:",
         'KIKOTES <azonosito> | "<a megadott idezet szo szerint>" | <mit kovetel; a benne levo MINDEN szam, '
         "utvonal es azonosito szo szerint>",
         "Ha barmelyik kikotes hianyzik, a tomorites sikertelennek szamit. Osszesen %d kikotes van." % len(constraints),
     ]
+
+
+def compaction_rules(constraints):
+    """What the summarizer must do with the checkpoint that follows in parts.
+
+    Only ids and opening words: the full text is in the parts, and is there once."""
+    lines = _rules(constraints)
+    lines.extend('KIKOTES %s | idezet: "%s"' % (item_id(i), item_quote(i)) for i in constraints)
+    lines.append("A teljes ellenorzopont a kovetkezo, szamozott reszekben van. Az automatikus es csapattars-"
+                 "feladatok NEM a tulajdonos kikotesei: kulon '## AUTOMATIKUS' szakaszba valok.")
+    return "\n".join(lines)
+
+
+def compaction_instructions(constraints, automated, next_action):
+    """What the summarizer gets when the reload text cannot be fetched: built
+    from the saved record the validator checks against."""
+    lines = _rules(constraints)
     for item in constraints:
         lines.append('\n--- KIKOTES %s | idezet: "%s" ---\n%s' % (item_id(item), item_quote(item), one_line(item)))
     lines.append("\n=== AUTOMATIKUS ES CSAPATTARS-FELADATOK (NEM a tulajdonos kikotese; kulon '## AUTOMATIKUS' "

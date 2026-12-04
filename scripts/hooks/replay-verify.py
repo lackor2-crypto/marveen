@@ -9,6 +9,7 @@ Fails open on any error of its own -- it must never lock a session up (#1055).
 """
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -19,10 +20,23 @@ import ledger_lib  # noqa: E402
 
 TAIL_BYTES = 6 * 1024 * 1024
 NOTE_TTL_SECONDS = 3600
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def hook_blocks(transcript):
-    """The hook texts added to the context since the last compaction."""
+def echo_blocks(row):
+    """The PreCompact output a manual /compact left in the conversation: the
+    terminal's colour codes removed, and also with its "<" escaping undone."""
+    content = (row.get("message") or {}).get("content")
+    if row.get("type") != "user" or not isinstance(content, str):
+        return []
+    if not content.startswith("<local-command-stdout>") or "PreCompact [" not in content:
+        return []
+    clean = ANSI.sub("", content)
+    return [clean]
+
+
+def hook_blocks(transcript, unescape=False):
+    """The checkpoint texts in the context since the last compaction."""
     blocks = []
     with open(transcript, "rb") as f:
         f.seek(0, os.SEEK_END)
@@ -34,7 +48,10 @@ def hook_blocks(transcript):
         if "ELLENORZOPONT RESZ" not in line:
             continue
         try:
-            att = json.loads(line).get("attachment") or {}
+            row = json.loads(line)
+            att = row.get("attachment") or {}
+            for block in echo_blocks(row):
+                blocks.append(block.replace("&lt;", "<") if unescape else block)
         except Exception:
             continue
         if att.get("type") != "hook_additional_context":
@@ -97,10 +114,12 @@ def main():
         return 0
     with open(note["file"], encoding="utf-8", newline="") as f:
         original = f.read()
-    complete, in_order, missing = cp.verify(hook_blocks(payload.get("transcript_path") or ""),
-                                            original, note["total"])
+    transcript = payload.get("transcript_path") or ""
+    complete, in_order, missing = cp.verify(hook_blocks(transcript), original, note["total"])
+    if not complete:
+        complete = cp.verify(hook_blocks(transcript, unescape=True), original, note["total"])[0]
     if complete:
-        finish(note_path, agent, note, "parts", in_order)
+        finish(note_path, agent, note, "echo" if note.get("mode") == "echo" else "parts", in_order)
         return 0
     if payload.get("hook_event_name") != "PreToolUse":
         return 0

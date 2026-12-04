@@ -774,22 +774,34 @@ def self_test():
     print("precompact-checkpoint self-test: OK")
 
 
-def _snapshot_path(agent):
-    return os.path.join(checkpoint_parts.state_dir("precompact-snapshot"), "%s.json" % agent)
-
-
 def _instruction_text(snapshot):
     return checkpoint_parts.compaction_instructions(
         snapshot.get("constraints") or [], snapshot.get("automated") or [], snapshot.get("nextAction") or "")
 
 
+def _parts_needed(snapshot):
+    """How many registered hooks this checkpoint takes."""
+    if snapshot.get("replay"):
+        return len(checkpoint_parts.split(snapshot["replay"])) + 1  # part 1: the rules
+    return len(checkpoint_parts.split(_instruction_text(snapshot)))
+
+
 def _print_instructions(snapshot, part, agent, started):
     """Part `part` of what the summarizer is given (stdout of a PreCompact hook
-    is added to the compaction instructions; over 10,000 characters it is cut)."""
-    framed = checkpoint_parts.render(_instruction_text(snapshot), part, _snapshot_path(agent))
-    if framed:
+    is added to the compaction instructions; over 10,000 characters it is cut).
+
+    After a manual /compact the same stdout stays in the conversation, so it is
+    the reload text itself, character for character: it is then not sent twice."""
+    replay = snapshot.get("replay")
+    if not replay:
+        out = checkpoint_parts.render(_instruction_text(snapshot), part, checkpoint_parts.snapshot_path(agent))
+    elif part == 1:
+        out = checkpoint_parts.compaction_rules(snapshot.get("constraints") or [])
+    else:
+        out = checkpoint_parts.render(replay, part - 1, ", ".join(checkpoint_parts.copy_paths(agent, replay)))
+    if out:
         checkpoint_parts.wait_turn(part, started)
-        print(framed)
+        print(out)
 
 
 def _wait_for_snapshot(agent, session, since, seconds=12):
@@ -797,7 +809,7 @@ def _wait_for_snapshot(agent, session, since, seconds=12):
     deadline = time.time() + seconds
     while time.time() < deadline:
         try:
-            with open(_snapshot_path(agent), encoding="utf-8") as f:
+            with open(checkpoint_parts.snapshot_path(agent), encoding="utf-8") as f:
                 snap = json.load(f)
             if snap.get("session") == session and snap.get("ts", 0) >= since:
                 return snap
@@ -820,7 +832,9 @@ def main():
         sys.exit(0)
 
     cwd = hook_input.get("cwd") or os.getcwd()
-    agent = _agent_id_from_cwd(cwd)
+    agent = (checkpoint_parts.session_agent(hook_input.get("transcript_path") or "", _project_root(),
+                                            _env_value("MAIN_AGENT_ID", "marveen"))
+             or _agent_id_from_cwd(cwd))
     if not agent:
         sys.exit(0)
     token = _token()
@@ -862,10 +876,16 @@ def main():
     except Exception:
         sys.exit(0)  # dashboard unavailable -> stay quiet, never block
 
-    snapshot = {"session": session, "ts": time.time(), "constraints": payload["constraints"],
+    snapshot = {"session": session, "ts": time.time(), "trigger": trigger, "constraints": payload["constraints"],
                 "automated": payload["automated"], "nextAction": payload["nextAction"]}
     try:
-        checkpoint_parts.write_json(_snapshot_path(agent), snapshot)
+        # The exact text the reload after this compaction would send.
+        answer = _call("GET", "/api/agent-taskstate/%s/replay?source=compact" % agent, token)
+        snapshot["replay"] = (answer or {}).get("additionalContext") or ""
+    except Exception:
+        snapshot["replay"] = ""  # the instructions are then built from the record
+    try:
+        checkpoint_parts.write_json(checkpoint_parts.snapshot_path(agent), snapshot)
     except Exception:
         pass  # only the later parts need it
 
@@ -887,10 +907,10 @@ def main():
     print("Checkpoint mentve tomorites elott: %d fajl, %d kikotes, kovetkezo akcio %s.%s"
           % (len(payload["filesChanged"]), len(payload["constraints"]),
              "megvan" if payload["nextAction"] else "nincs", memory_note))
-    needed = len(checkpoint_parts.split(_instruction_text(snapshot)))
+    needed = _parts_needed(snapshot)
     try:
         carried = checkpoint_parts.ensure_slots("precompact-checkpoint.py", needed, cwd)
-        checkpoint_parts.ensure_slots("taskstate-replay.py", needed + 1, cwd)
+        checkpoint_parts.ensure_slots("taskstate-replay.py", needed, cwd)
     except Exception:
         carried = None
     if carried is not None and needed > carried:

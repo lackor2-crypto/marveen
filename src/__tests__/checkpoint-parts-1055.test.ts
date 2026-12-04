@@ -48,6 +48,7 @@ async function withDashboard(
       MARVEEN_CHECKPOINT_DIR: join(dir, 'state'),
       MARVEEN_INJECTED_PROMPTS: join(dir, 'injected.jsonl'),
       MARVEEN_AGENT_ID: 'tester',
+      MAIN_AGENT_ID: 'tester', // the saving and the reloading hook must name the same agent
       CLAUDE_CONFIG_DIR: join(dir, 'config'), // never the real settings
       TELEGRAM_STATE_DIR: dir,
     }, dir)
@@ -150,6 +151,84 @@ describe('the checkpoint travels in numbered parts (#1055)', () => {
     )
   }, 40000)
 
+  it('after a manual /compact the checkpoint stays in the conversation once, and is still verified', async () => {
+    let consumed = 0
+    const reload = '=== TASK-FOLYTATAS (NEM uj feladat) ===\n' + RELOAD + '\n<local-command-stdout> es </jel>'
+    await withDashboard(
+      (method, url) => {
+        if (url.includes('/consume')) { consumed++; return { ok: true } }
+        if (url.includes('/replay')) return { additionalContext: reload }
+        return method === 'GET' ? { constraints: ['[tulajdonos Telegramon] A hatar 217000.'], automated: [] } : { ok: true }
+      },
+      async (env, dir) => {
+        const transcript = join(dir, 't.jsonl')
+        writeFileSync(transcript, '')
+        const many = (script: string, payload: object) => Promise.all(
+          Array.from({ length: 8 }, (_, i) => run(script, i ? ['--part', String(i + 1)] : [], payload, env)))
+        const compact = (trigger: string) => many('precompact-checkpoint.py',
+          { session_id: 'e1', cwd: ROOT, transcript_path: transcript, trigger })
+        const start = { session_id: 'e1', source: 'compact', cwd: ROOT }
+        const reloaded = async () => (await many('taskstate-replay.py', start))
+          .filter((r) => r.out.trim()).map((r) => JSON.parse(r.out).hookSpecificOutput.additionalContext as string)
+
+        // What Claude Code keeps after /compact: each hook's output, coloured line by line.
+        const outputs = (await compact('manual')).map((r) => r.out.trim()).filter(Boolean)
+        const echo = '<local-command-stdout>' + ['Compacted', ...outputs.map((o) =>
+          `PreCompact [python3 x] completed successfully: ${o}`)].join('\n')
+          .split('\n').map((l) => `\u001b[2m${l}\u001b[22m`).join('\n') + '</local-command-stdout>'
+        const row = (content: string) => JSON.stringify({ type: 'user', message: { role: 'user', content } })
+        const pointer = await reloaded()
+        expect(pointer.length).toBe(1)
+        expect(pointer[0]).not.toContain('árvíztűrő')
+        expect(pointer[0].length).toBeLessThan(900)
+
+        const tool = { session_id: 'e1', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, transcript_path: transcript }
+        const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary' })
+        // The echo missing or changed: not a success.
+        writeFileSync(transcript, boundary)
+        expect((await run('replay-verify.py', [], tool, env)).code).toBe(2)
+        writeFileSync(transcript, [boundary, row(echo.replace('árvíz', 'arvíz'))].join('\n'))
+        expect((await run('replay-verify.py', [], tool, env)).code).toBe(2)
+        // The echo as written, with the escaping Claude Code applies to some tags.
+        writeFileSync(transcript, [boundary, row('<local-command-stdout>' + echo.slice(22, -23).replaceAll('<', '&lt;') + '</local-command-stdout>')].join('\n'))
+        expect((await run('replay-verify.py', [], tool, env)).code).toBe(0)
+        expect(consumed).toBe(1)
+
+        // An auto compaction keeps no echo: the whole text is sent again.
+        await compact('auto')
+        const full = await reloaded()
+        expect(full.map((t) => PART.exec(t)![3]).join('')).toBe(reload)
+        // So is a restart after a manual one.
+        await compact('manual')
+        const resumed = await many('taskstate-replay.py', { ...start, source: 'resume' })
+        expect(resumed.filter((r) => r.out.trim()).length).toBe(full.length)
+      },
+    )
+  }, 60000)
+
+  it('a session standing in a worktree still saves and checks its own checkpoint', async () => {
+    const seen: string[] = []
+    await withDashboard(
+      (method, url) => { seen.push(`${method} ${url}`); return { constraints: ['A hatar 217000.'], nextAction: 'x' } },
+      async (env, dir) => {
+        const transcript = join(dir, 'projects', ROOT.replace(/[^A-Za-z0-9]/g, '-'), 's.jsonl')
+        mkdirSync(join(transcript, '..'), { recursive: true })
+        writeFileSync(transcript, '')
+        const payload = { session_id: 'w1', cwd: join(ROOT, '.worktrees', 'x'), transcript_path: transcript, trigger: 'manual' }
+        await run('precompact-checkpoint.py', [], payload, { ...env, MAIN_AGENT_ID: 'fo' })
+        expect(seen).toContain('POST /api/agent-taskstate/fo')
+        seen.length = 0
+        await run('compaction-validator.py', [], { ...payload, compact_summary: 'semmi' },
+          { ...env, MAIN_AGENT_ID: 'fo', MARVEEN_COMPACTION_LOG: join(dir, 'q.jsonl') })
+        expect(seen.some((s) => s.includes('/api/agent-taskstate/fo'))).toBe(true)
+        // Another project's session is not mistaken for this install's agent.
+        seen.length = 0
+        await run('precompact-checkpoint.py', [], { ...payload, cwd: dir, transcript_path: join(dir, 'projects', '-srv-other', 's.jsonl') }, env)
+        expect(seen).toEqual([])
+      },
+    )
+  }, 40000)
+
   it('the validator checks each requirement and fails the compaction when one is missing', async () => {
     const items = ['[tulajdonos Telegramon] A vezek legyen 217 000 tokennel.', '[tulajdonos Telegramon] A Drive maradjon valtozatlan.']
     const id = (s: string) => createHash('sha1').update(s).digest('hex').slice(0, 8)
@@ -213,7 +292,9 @@ describe('the checkpoint travels in numbered parts (#1055)', () => {
         const total = Number(given[0]![2])
         expect(total).toBeGreaterThanOrEqual(14)
         expect(given.map((m) => Number(m![1]))).toEqual(Array.from({ length: total }, (_, i) => i + 1))
-        expect(given.map((m) => m![3]).join('').match(/--- KIKOTES [0-9a-f]{8} /g)!.length).toBe(8)
+        expect(given.map((m) => m![3]).join('')).toBe(reload)
+        expect(second[0].out.match(/^KIKOTES [0-9a-f]{8} \| idezet/gm)!.length).toBe(8)
+        for (const r of second) expect(r.out.length).toBeLessThan(10000)
 
         // The reload after it already has enough registrations for every part.
         const reloaded = await fire('SessionStart', { session_id: 's3', source: 'compact', cwd: ROOT })

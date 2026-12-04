@@ -145,7 +145,9 @@ def main():
 
     summary = payload.get("compact_summary") or ""
     trigger = payload.get("trigger") or "?"
-    agent = _agent_id_from_cwd(payload.get("cwd") or os.getcwd())
+    agent = (checkpoint_parts.session_agent(payload.get("transcript_path") or "", _project_root(),
+                                            _env_value("MAIN_AGENT_ID", "marveen"))
+             or _agent_id_from_cwd(payload.get("cwd") or os.getcwd()))
     if not agent:
         sys.exit(0)
     token = _token()
