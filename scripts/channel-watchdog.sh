@@ -226,7 +226,7 @@ fi
 AUTOCOMPACT_FLAG=""
 if [ -f "$INSTALL_DIR/scripts/lib/autocompact-flag.sh" ]; then
   . "$INSTALL_DIR/scripts/lib/autocompact-flag.sh"
-  AUTOCOMPACT_FLAG="$(autocompact_flag "$INSTALL_DIR" "$CLAUDE")"
+  AUTOCOMPACT_FLAG="$(autocompact_flag "$INSTALL_DIR" "$CLAUDE" 100000)"
 fi
 
 # Full PATH with .bun/bin -- without it the respawned bun telegram bridge does

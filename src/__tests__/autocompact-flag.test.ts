@@ -90,14 +90,14 @@ describe('every launch path carries the flag', () => {
 })
 
 describe('the shell helper follows the same rule as src/config.ts', () => {
-  const run = (env: string | null, help = '  --autocompact <tokens>') => {
+  const run = (env: string | null, help = '  --autocompact <tokens>', fallback = '') => {
     const dir = mkdtempSync(join(tmpdir(), 'ac-'))
     try {
       if (env !== null) writeFileSync(join(dir, '.env'), env)
       const bin = join(dir, 'claude')
       writeFileSync(bin, `#!/bin/sh\necho '${help}'\n`, { mode: 0o755 })
-      return execFileSync('bash', ['-c', 'set -euo pipefail; . "$1"; autocompact_flag "$2" "$3"', '_',
-        join(ROOT, 'scripts/lib/autocompact-flag.sh'), dir, bin], { encoding: 'utf8' })
+      return execFileSync('bash', ['-c', 'set -euo pipefail; . "$1"; autocompact_flag "$2" "$3" "$4"', '_',
+        join(ROOT, 'scripts/lib/autocompact-flag.sh'), dir, bin, fallback], { encoding: 'utf8' })
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }
   it('unset => 250000, a value is clamped, empty/0/nonsense => no flag', () => {
@@ -107,6 +107,16 @@ describe('the shell helper follows the same rule as src/config.ts', () => {
     expect(run('AUTOCOMPACT_TOKENS=5\n')).toBe('--autocompact 100000 ')
     expect(run('AUTOCOMPACT_TOKENS=9000000\n')).toBe('--autocompact 1000000 ')
     for (const v of ['', '0', 'abc']) expect(run(`AUTOCOMPACT_TOKENS=${v}\n`)).toBe('')
+  })
+  it('the two watchdogs keep their earlier handling: unset or empty => 100000, no clamp', () => {
+    const wd = (env: string | null) => run(env, '  --autocompact <tokens>', '100000')
+    for (const env of [null, 'AUTOCOMPACT_TOKENS=\n']) expect(wd(env)).toBe('--autocompact 100000 ')
+    expect(wd('AUTOCOMPACT_TOKENS=250000\n')).toBe('--autocompact 250000 ')
+    expect(wd('AUTOCOMPACT_TOKENS=5\n')).toBe('--autocompact 5 ')
+    expect(wd('AUTOCOMPACT_TOKENS=0\n')).toBe('')
+    for (const s of ['scripts/watchdog.sh', 'scripts/channel-watchdog.sh']) {
+      expect(read(s)).toMatch(/autocompact_flag "\$INSTALL_DIR" "\$CLAUDE(_BIN)?" 100000\)/)
+    }
   })
   it('an older CLI without the option gets no flag', () => {
     expect(run(null, '  --model <m>')).toBe('')

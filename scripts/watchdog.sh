@@ -237,7 +237,7 @@ for AGENT_DIR in "$INSTALL_DIR/agents"/*/; do
 AUTOCOMPACT_FLAG=""
 if [ -f "$INSTALL_DIR/scripts/lib/autocompact-flag.sh" ]; then
   . "$INSTALL_DIR/scripts/lib/autocompact-flag.sh"
-  AUTOCOMPACT_FLAG="$(autocompact_flag "$INSTALL_DIR" "$CLAUDE_BIN")"
+  AUTOCOMPACT_FLAG="$(autocompact_flag "$INSTALL_DIR" "$CLAUDE_BIN" 100000)"
 fi
 
   ISO_ENV="$(agent_launch_env "$AGENT_DIR")"
