@@ -202,3 +202,127 @@ test('narrow screen: a redraw while the chat field has the focus does not jump t
   expect(Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThanOrEqual(80)
   expect(errors).toEqual([])
 })
+
+// A long document, the page lines on, "Bulk 120" right under the toolbar: that is where the owner is reading.
+async function readingInLongDocument(page: Page, request: APIRequestContext) {
+  await pageLines(page, request)
+  const opened = await open(page)
+  const auth = { Authorization: 'Bearer ' + dashboardToken() }
+  const url = '/api/workbench/items/' + liveIds().itemId + '/outline'
+  const sec = (await (await request.get(url, { headers: auth })).json()).outline.sections[0]
+  if (!sec.blocks.some((b: { text: string }) => b.text.startsWith('Bulk 120 '))) {
+    const blocks: unknown[] = sec.blocks.map((b: { id: string }) => ({ id: b.id }))
+    for (let i = 0; i < 200; i++) blocks.push({ text: 'Bulk ' + i + ' ' + 'szoveg '.repeat(20), kind: 'paragraph' })
+    const saved = await request.post(url + '/page', { headers: auth, data: { sections: [{ id: sec.id, title: sec.title, blocks }], known: [sec.id, ...sec.blocks.map((b: { id: string }) => b.id)] } })
+    expect(saved.status()).toBeLessThan(300)
+    await openItem(page)
+  }
+  const pages = page.locator('[data-wb-act="dp-pages-toggle"]').first()
+  if (await pages.getAttribute('aria-pressed') !== 'true') await pages.evaluate((e: HTMLElement) => e.click())
+  await expect.poll(() => page.locator('.wb-dp-pagebreak').count(), { timeout: 60_000 }).toBeGreaterThan(3)
+  /** Distance of the line from the top of what can be seen of the document; null while another view covers it. */
+  const reading = (scrollThere: boolean) => page.evaluate((go) => {
+    const el = Array.from(document.querySelectorAll('.wb-dp-page .wb-dp-block')).find((e) => (e.textContent || '').startsWith('Bulk 120 ')) as HTMLElement | undefined
+    if (!el) return null
+    let box = el.parentElement as HTMLElement
+    while (box && !(box.scrollHeight - box.clientHeight > 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement as HTMLElement
+    const edge = () => {
+      const top = box.getBoundingClientRect().top
+      const r = (document.querySelector('.wb-dp-toolbar') as HTMLElement).getBoundingClientRect()
+      return r.bottom > top && r.top <= top + 40 ? r.bottom : top
+    }
+    if (go) { for (let n = 0; n < 3; n++) box.scrollTop += el.getBoundingClientRect().top - edge() - 4 }
+    return Math.round(el.getBoundingClientRect().top - edge())
+  }, scrollThere)
+  const settle = async () => {
+    await reading(true)
+    await page.waitForTimeout(2500)
+    await reading(true)
+    await page.waitForTimeout(1000)
+    return (await reading(false)) as number
+  }
+  const press = async (selector: string) => {
+    await page.locator(selector).first().click()
+    await page.waitForTimeout(2500)
+  }
+  return { ...opened, reading, settle, press }
+}
+
+for (const [name, act] of [['the debate', 'db-open'], ['the technical details', 'sh-more']] as const) {
+  test(`coming back from ${name} shows the line that was being read`, async ({ page, request }) => {
+    test.setTimeout(240_000)
+    const { errors, reading, settle, press } = await readingInLongDocument(page, request)
+    const before = await settle()
+    await press(`[data-wb-act="${act}"]`)
+    expect(await reading(false), 'the other view covers the document').toBeNull()
+    await press(`[data-wb-act="${act}"]`)
+    const after = await reading(false)
+    expect(after).not.toBeNull()
+    expect(Math.abs((after as number) - before)).toBeLessThanOrEqual(6)
+    expect(errors).toEqual([])
+  })
+}
+
+test('hiding and showing the chat, and switching the view and back, keep the line being read', async ({ page, request }) => {
+  test.setTimeout(240_000)
+  const { errors, reading, settle, press } = await readingInLongDocument(page, request)
+  // The page is drawn narrower or wider (the whole sheet scales), so "the same place" is: the line is still at the top.
+  const before = await settle()
+  for (const [away, back] of [
+    ['[data-wb-act="fr-chat"]', '[data-wb-act="fr-chat"]'],
+    ['[data-wb-act="view-set"][data-wb-view="manual"]', '[data-wb-act="view-set"][data-wb-view="simple"]'],
+  ]) {
+    await press(away)
+    expect(Math.abs((await reading(false)) as number), away + ' lost the line').toBeLessThanOrEqual(60)
+    await press(back)
+    expect(Math.abs(((await reading(false)) as number) - before), back + ' did not bring the line back').toBeLessThanOrEqual(8)
+  }
+  expect(errors).toEqual([])
+})
+
+test('words the server refused are still on the page after another view covered it', async ({ page, request }) => {
+  test.setTimeout(180_000)
+  const { errors, original: ORIGINAL } = await open(page)
+  const SAVE = /\/outline\/page(\?|$)/
+  await page.route(SAVE, (route) => route.abort())
+  const failed = page.waitForEvent('requestfailed', (r) => SAVE.test(r.url()))
+  await typeAtEnd(page, ' MEGMARAD')
+  await failed
+  await page.waitForTimeout(500)
+  await page.locator('[data-wb-act="db-open"]').first().click()
+  await expect(block(page)).toHaveCount(0)
+  await page.locator('[data-wb-act="db-open"]').first().click()
+  await expect(block(page)).toHaveText(ORIGINAL + ' MEGMARAD')
+  await page.unroute(SAVE)
+  await typeAtEnd(page, ' IS')
+  await expect.poll(() => storedText(request), { timeout: 15_000 }).toContain(ORIGINAL + ' MEGMARAD IS')
+  await undo(page)
+  expect(errors).toEqual([])
+})
+
+test('words the server refused survive a visit to another work item, and never land in it', async ({ page, request }) => {
+  test.setTimeout(180_000)
+  const { errors, original: ORIGINAL } = await open(page)
+  const { letterId } = liveIds()
+  const letter = async () => JSON.stringify((await (await request.get('/api/workbench/items/' + letterId + '/outline', { headers: { Authorization: 'Bearer ' + dashboardToken() } })).json()).outline.sections)
+  const letterBefore = await letter()
+  const SAVE = /\/outline\/page(\?|$)/
+  await page.route(SAVE, (route) => route.abort())
+  const failed = page.waitForEvent('requestfailed', (r) => SAVE.test(r.url()))
+  await typeAtEnd(page, ' ATVALT')
+  await failed
+  await page.waitForTimeout(500)
+  await page.locator('[data-wb-act="fr-tab"][data-wb-tab="projects"]').first().click()
+  const item = (name: RegExp) => page.locator('.wb-fr-panel .wb-item', { hasText: name }).last()
+  await item(/Hivatalos level/).click()
+  await expect(page.locator('.wb-dp-page').first()).toContainText('Minijob-Zentrale')
+  await page.unroute(SAVE)
+  await item(/◆\s*Level/).click()
+  await expect(block(page)).toHaveText(ORIGINAL + ' ATVALT')
+  await typeAtEnd(page, ' VEGE')
+  await expect.poll(() => storedText(request), { timeout: 15_000 }).toContain(ORIGINAL + ' ATVALT VEGE')
+  expect(await letter()).toBe(letterBefore)
+  await undo(page)
+  await expect.poll(() => storedText(request), { timeout: 15_000 }).not.toContain('VEGE')
+  expect(errors).toEqual([])
+})

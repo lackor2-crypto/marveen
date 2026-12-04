@@ -97,7 +97,7 @@ describe('a page that was changed since it was drawn is not kept', () => {
       style: { minHeight: '2000px', removeProperty: (k: string) => { delete props[k] } },
     }
     const paint = run(slice('function dpPagesPaint()', '/** FIXED A4 PAGES') + '\nreturn dpPagesPaint', {
-      WB: {}, dpPagesRoot: () => page, dpPagesOn: () => false, readingSpot: () => null, readingKeep: () => {},
+      WB: {}, dpPagesRoot: () => page, dpPagesOn: () => false, readingSpot: () => null, readingKeep: () => {}, pageFit: () => {},
     })
     paint()
     expect(page.style.minHeight).toBe('')
@@ -120,7 +120,7 @@ describe('the line being read stays where it is (a scroll number alone does not 
       document: { querySelector: () => page, getElementById: (id: string) => lines.find((l) => l.id === id), scrollingElement: windowScrolls ? box : null },
       window: { getComputedStyle: () => ({ overflowY: windowScrolls ? 'visible' : 'auto' }) },
     })
-    return { state, box, lines, ...api }
+    return { state, box, lines, page, ...api }
   }
 
   it('blank paper added above is scrolled past', () => {
@@ -142,6 +142,17 @@ describe('the line being read stays where it is (a scroll number alone does not 
     expect(l.box.scrollTop).toBe(5800)
   })
 
+  it('a toolbar that sticks only once scrolled is allowed for (a page drawn from the top)', () => {
+    const l = layout(5030)
+    const spot = l.readingSpot()
+    const bar = { getBoundingClientRect: () => (l.box.scrollTop > 0 ? { top: 0, bottom: 200 } : { top: 300, bottom: 500 }) }
+    l.page.parentElement = { querySelector: () => bar } as any
+    for (const line of l.lines as any[]) line.closest = () => l.page
+    l.box.scrollTop = 0
+    l.readingKeep(spot)
+    expect(l.lines[50].getBoundingClientRect().top - 200).toBe(spot.top)
+  })
+
   it('at the top of the document nothing is moved', () => {
     expect(layout(0).readingSpot()).toBeNull()
   })
@@ -149,12 +160,91 @@ describe('the line being read stays where it is (a scroll number alone does not 
   it('render() and the page lines both use it', () => {
     // the type size first: on a new page node it would otherwise change after the place was measured
     expect(bodyOf('render')).toMatch(/pageFit\(\)\n\s+dpPagesAfterRender\(\)\n\s+readingKeep\(spot\)/)
-    expect(slice('function dpPagesPaint()', '/** FIXED A4 PAGES')).toMatch(/dpPagesFixLayout\(page, d\.pages\)\n\s+readingKeep\(spot\)/)
+    // ... and the paper margins before it: they decide the text width, so the type size follows before the place is put back
+    expect(slice('function dpPagesPaint()', '/** FIXED A4 PAGES')).toMatch(/dpPagesFixLayout\(page, d\.pages\)\n(?:\s*\/\/.*\n)*\s+pageFit\(\)\n\s+readingKeep\(spot\)/)
+  })
+
+  it('a half-scrolled line keeps the same share above the edge when the sheet is drawn smaller', () => {
+    const l = layout(5030) // line 50: 100 px tall, 30 px of it above the edge
+    const spot = l.readingSpot()
+    l.lines[50].getBoundingClientRect = () => ({ top: 2000 - l.box.scrollTop, bottom: 2040 - l.box.scrollTop }) // now 40 px tall
+    l.readingKeep(spot)
+    expect(l.lines[50].getBoundingClientRect().top).toBe(-12)
   })
 })
 
 describe('a redraw gives the focus back without scrolling to it', () => {
   it('the remembered field is focused with preventScroll (on a narrow screen the chat stands under the document)', () => {
     expect(bodyOf('render')).toMatch(/cell\.focus\(\{ preventScroll: true \}\)/)
+  })
+})
+
+describe('another view covers the document and brings it back', () => {
+  const code = slice('function dpCovered(shown, drawn, spot)', '/** #1050: a page the server refused lives only') + '\nreturn dpCovered'
+  const make = () => {
+    const WB: Record<string, any> = { selectedId: 'a', dpFreshItem: 'a' }
+    return { WB, covered: run(code, { WB }) }
+  }
+  const spot = { id: 'wbDpB_1', top: 3, height: 20 }
+
+  it('the place being read waits through the redraws of the other view', () => {
+    const { covered } = make()
+    expect(covered(true, false, spot)).toBeNull()
+    expect(covered(false, false, null)).toBeNull() // the other view redraws itself
+    expect(covered(false, true, null)).toEqual(spot)
+    expect(covered(true, true, spot)).toBeNull() // given back once
+  })
+
+  it('nothing is given back to another document', () => {
+    const { WB, covered } = make()
+    covered(true, false, spot)
+    WB.selectedId = 'b'
+    WB.dpFreshItem = 'b'
+    expect(covered(false, true, null)).toBeNull()
+  })
+
+  it('render() asks for it before the old page node is looked at', () => {
+    expect(bodyOf('render')).toMatch(/spot = dpCovered\(!!dpKeep, !!dpFresh, spot\) \|\| spot[\s\S]*dpKeep !== dpFresh && rawPage == null/)
+  })
+})
+
+describe('a page the server refused is kept for its own item', () => {
+  const code = slice('function dpUnsaved()', '/** Something on the page changed') + slice('function dpPageSave()', '/** The old per-field entry points') + '\nreturn dpPageSave'
+
+  it('a page that now shows another item is never saved under the first item', async () => {
+    const WB: Record<string, any> = { dpItem: 'a', dpFreshItem: 'b', selectedId: 'b', dpDirty: true, dpFailed: true, detail: { outline: null } }
+    const sent: string[] = []
+    const save = run(code, {
+      WB, dpRoot: () => ({ innerHTML: '<p>b</p>' }), archived: () => false,
+      api: (_m: string, url: string) => { sent.push(url); return Promise.resolve({ ok: true }) },
+    })
+    await save()
+    expect(sent).toEqual([])
+    expect(WB.dpDirty).toBe(false)
+  })
+
+  it('the refused page is remembered although another item is open when the answer comes, and forgotten once saved', async () => {
+    const WB: Record<string, any> = { dpItem: 'a', dpFreshItem: 'a', selectedId: 'a', dpDirty: true, detail: { outline: null } }
+    let ok = false
+    const save = run(code, {
+      WB, dpRoot: () => ({ innerHTML: '<p>typed</p>' }), archived: () => false, dpPageModel: () => ({ sections: [] }), dpKnownIds: () => [],
+      api: () => { const answer = { ok, data: { outline: {} } }; WB.selectedId = 'b'; return Promise.resolve(answer) },
+    })
+    await save()
+    expect(WB.dpUnsaved).toEqual({ a: '<p>typed</p>' })
+    ok = true
+    Object.assign(WB, { selectedId: 'a', dpDirty: true })
+    await save()
+    expect(WB.dpUnsaved).toEqual({})
+  })
+
+  it('render() keeps it before the screen is replaced, and puts it back when that item is drawn again', () => {
+    const render = bodyOf('render')
+    expect(render).toMatch(/WB\.dpFailed && dpPending\(\) && WB\.dpItem === WB\.dpFreshItem\) dpUnsaved\(\)\[WB\.dpItem\] = dpRoot\(\)\.innerHTML/)
+    expect(render).toMatch(/rawPage = dpUnsaved\(\)\[WB\.selectedId\]/)
+  })
+
+  it('Undo / Redo drops it: the server state replaces the page', () => {
+    expect(bodyOf('docStep')).toMatch(/delete dpUnsaved\(\)\[id\]/)
   })
 })
