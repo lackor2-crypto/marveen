@@ -16,7 +16,7 @@ import { refreshAccountsInBackground, machineIdentityAsync } from './web/claude-
 import { getEffectiveSettingValue } from './settings-store.js'
 import { sweepExpiredDeviceKeys } from './web/auth-device-keys.js'
 import { isBlockedCrossOriginWrite, originMatchesServedHost } from './web/csrf-origin.js'
-import { json } from './web/http-helpers.js'
+import { json, readBody } from './web/http-helpers.js'
 import { detectLanIp, detectTailscaleServeUrl } from './web/network-info.js'
 import { AGENTS_BASE_DIR, listAgentNames, CorruptConfigError } from './web/agent-config.js'
 import { startDashboardBackup } from './backup/dashboard.js'
@@ -186,6 +186,7 @@ import type { RouteContext } from './web/routes/types.js'
 import { isMalformedBodyError, isBodyShapeError } from './web/malformed-body.js'
 import { gatedInterval, gateStats } from './background-gate.js'
 import { readContextWatch, startContextWatch } from './web/context-watch.js'
+import { readContextTrim, writeContextTrim } from './web/context-trim.js'
 import { currentPressure, machineBusy, pressureLimits } from './machine-pressure.js'
 
 const WEB_DIR = join(PROJECT_ROOT, 'web')
@@ -312,6 +313,13 @@ export function startWebServer(port = 3420): http.Server {
 
     // #1044: what went up to the cloud, per session (the latest background run; null before the first one).
     if (path === '/api/context-watch' && method === 'GET') return json(res, { snapshot: readContextWatch() })
+    if (path === '/api/context-trim' && method === 'GET') return json(res, readContextTrim())
+    if (path === '/api/context-trim' && method === 'POST') {
+      let body: { ruleReminder?: unknown }
+      try { body = JSON.parse((await readBody(req)).toString() || '{}') } catch { return json(res, { error: 'invalid JSON' }, 400) }
+      if (typeof body?.ruleReminder !== 'boolean') return json(res, { error: 'ruleReminder must be true or false' }, 400)
+      return json(res, writeContextTrim({ ruleReminder: body.ruleReminder }))
+    }
 
     if (path === '/api/perf/slow-fs' && method === 'GET') return json(res, { ...slowFsReport(), listing_cache: listingCacheStats() })
 

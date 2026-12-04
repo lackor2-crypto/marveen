@@ -20,17 +20,79 @@ import tempfile
 import time
 
 
-def already_said_for_this_prompt():
+SHORT = (
+    "[KOTELEZO SZABALY, roviden -- a teljes szoveg a beszelgetes elejen es tomorites utan jon] "
+    "Friss telepitesen es a feluletrol is mukodjon; nincs rejtett korlat; gyokerok + regresszios teszt; "
+    "nem fagyaszt; athelyezes nem torol; iratot nem kuld; a vegen 5+1 onellenorzes."
+)
+
+
+def reminder_enabled():
+    """#1055: the Overview switch (store/context-trim.json); on when the file is absent."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        with open(os.path.join(root, "store", "context-trim.json"), encoding="utf-8") as f:
+            return json.load(f).get("ruleReminder") is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def state_file(sid):
+    folder = os.path.join(tempfile.gettempdir(), "marveen-rule-state")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, hashlib.sha1(sid.encode("utf-8", "replace")).hexdigest()[:20])
+
+
+def conversation_started(sid):
+    """SessionStart (start, resume, clear, compaction): the text is gone from the
+    context, so the next message gets it in full again."""
+    try:
+        path = state_file(sid)
+        folder = os.path.dirname(path)
+        for name in os.listdir(folder):
+            old = os.path.join(folder, name)
+            try:
+                if time.time() - os.path.getmtime(old) > 7 * 86400:
+                    os.unlink(old)
+            except OSError:
+                pass
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("fresh")
+    except OSError:
+        pass
+
+
+def short_is_enough(sid):
+    """True only when the full text was already printed since the last
+    SessionStart. No state = SessionStart is not wired for this session (or the
+    temp folder was cleared): then the full text, every time."""
+    if not sid or not reminder_enabled():
+        return False
+    try:
+        path = state_file(sid)
+        with open(path, encoding="utf-8") as f:
+            state = f.read()
+        if state == "fresh":
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("said")
+        return state == "said"
+    except OSError:
+        return False
+
+
+def read_event():
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def already_said_for_this_prompt(data):
     """#1044: the same rule is registered in more than one settings file (user level and project level), and every
     registration prints it: the model got the whole text twice per message. The first run of a prompt claims it
     (an exclusive marker file, so two parallel runs cannot both win); the others print nothing. A prompt that cannot
     be read (no stdin, no session) is never skipped: saying it twice is better than not at all."""
-    try:
-        data = json.loads(sys.stdin.read() or "{}")
-    except Exception:
-        return False
-    if not isinstance(data, dict):  # a JSON list / number / string is no prompt: say the rule, never fail
-        return False
     sid = str(data.get("session_id") or "")
     prompt = str(data.get("prompt") or "")
     if not sid:
@@ -56,7 +118,17 @@ def already_said_for_this_prompt():
         return False
 
 
-if already_said_for_this_prompt():
+# A JSON list / number / string is no event: say the rule, never fail.
+event = read_event()
+session = str(event.get("session_id") or "")
+if event.get("hook_event_name") == "SessionStart":
+    if session:
+        conversation_started(session)
+    sys.exit(0)
+if already_said_for_this_prompt(event):
+    sys.exit(0)
+if short_is_enough(session):
+    print(SHORT)
     sys.exit(0)
 
 print("""[KOTELEZO SZABALY -- minden feladatnal]

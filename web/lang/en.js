@@ -4867,6 +4867,10 @@ window._i18n.en = {
   'overview.card.activity':      'Activity',
   'overview.meta.live':          'live status',
   // --- Overview: upstream-sync widget (kanban 37489d5e) ---
+  'overview.ctxtrim.rule': 'Send the mandatory rule text in full only once',
+  'overview.ctxtrim.rule_help': 'On: the full text goes up at the start of a conversation and after every compaction, with a short reminder in between. Off: the full text with every message.',
+  'overview.ctxtrim.on': 'Saved: a short reminder goes up in between.',
+  'overview.ctxtrim.off': 'Saved: the full text goes up with every message.',
   'overview.ctxwatch.title': "What we send to the cloud",
   'overview.ctxwatch.what': "Every request sends the whole conversation so far (the context) up again. This shows how much went up in the last 48 hours, and what of it is waste.",
   'overview.ctxwatch.measured': "measured {n} min ago",
