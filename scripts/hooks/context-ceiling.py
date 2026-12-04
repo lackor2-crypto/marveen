@@ -23,6 +23,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checkpoint_parts  # noqa: E402
 import ledger_lib  # noqa: E402
 
 TIMEOUT_S = 5
@@ -61,7 +62,10 @@ def main():
     except (ValueError, OSError):
         payload = {}
 
-    agent = ledger_lib.agent_id_from_cwd(payload.get("cwd") or os.getcwd())
+    # Whose session it is comes from the transcript, not from where the shell stands (#1055).
+    agent = (checkpoint_parts.session_agent(payload.get("transcript_path") or "", _install_dir(),
+                                            ledger_lib.main_agent_id())
+             or ledger_lib.agent_id_from_cwd(payload.get("cwd") or os.getcwd()))
     if not agent:
         return
 

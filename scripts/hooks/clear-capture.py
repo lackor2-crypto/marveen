@@ -36,7 +36,7 @@ def main():
     if (payload.get("reason") or "") != "clear":
         sys.exit(0)
 
-    agent = clearstate_lib.agent_id_from_cwd(payload.get("cwd"))
+    agent = clearstate_lib.agent_id_for(payload)
     if not agent:
         sys.exit(0)  # not one of our agents (the main hooks are user-global)
 

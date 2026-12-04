@@ -25,6 +25,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checkpoint_parts  # noqa: E402
 import ledger_lib  # noqa: E402  (main_agent_id / owner_name resolution)
 
 # How many of the owner's most recent prompts to carry across the clear. The
@@ -94,6 +95,15 @@ def agent_id_from_cwd(cwd):
     if norm == install or norm.startswith(install + os.sep):
         return ledger_lib.main_agent_id()
     return None
+
+
+def agent_id_for(payload):
+    """The session's agent: from its transcript, which stays put for the whole
+    session, and only then from the cwd (#1055: a sub-agent standing in a
+    worktree was taken for the main agent)."""
+    return (checkpoint_parts.session_agent(payload.get("transcript_path") or "", _install_dir(),
+                                           ledger_lib.main_agent_id())
+            or agent_id_from_cwd(payload.get("cwd")))
 
 
 def _sanitize(agent):
