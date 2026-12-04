@@ -62,6 +62,9 @@ LIST_MAX = 25
 # characters a longer request lost the conditions it listed. 4096 is a whole
 # Telegram message.
 OWNER_ITEM_MAX = 4096
+# OWNER_ITEM_MAX is the message itself; the source label in front of it must not
+# eat into it (CONSTRAINT_ITEM_MAX in agent-taskstate.ts mirrors this).
+OWNER_STORED_MAX = OWNER_ITEM_MAX + 64
 # How many hook-captured owner messages stay pinned, and how many automated or
 # teammate items, and temporary (scratch) files, are carried beside them.
 OWNER_KEEP = 8
@@ -274,7 +277,7 @@ def _raw_user_content(entry):
     return _entry_text(entry)
 
 
-def _channel_instruction(entry):
+def _channel_instructions(entry):
     """The owner's message when this entry is a --channels delivery, else None.
 
     Measured, and it corrects an assumption written into this file's first
@@ -297,10 +300,11 @@ def _channel_instruction(entry):
         return None
     bodies = [b for b in (_clean(x, OWNER_ITEM_MAX) for x in CHANNEL_RE.findall(raw))
               if _is_instruction_text(b)]
-    # Same tag as the archive path, so a message that arrives through BOTH
-    # (a sub-agent running with --channels and a drain hook) dedups in
-    # merge_list instead of being carried twice.
-    return TELEGRAM_TAG + _clean(" ".join(bodies), OWNER_ITEM_MAX) if bodies else None
+    # One item per message: joined, a delivery of two messages was cut at the
+    # limit of ONE and the second was lost. Same tag as the archive path, so a
+    # message that arrives through BOTH (a sub-agent running with --channels and
+    # a drain hook) dedups in merge_list instead of being carried twice.
+    return [TELEGRAM_TAG + b for b in bodies] or None
 
 
 def _as_user_entry(entry):
@@ -319,7 +323,8 @@ def _as_user_entry(entry):
 
 
 def _instruction(entry, injected=frozenset()):
-    """A tagged instruction line from this entry, or None.
+    """A tagged instruction line from this entry, or None; for a channel
+    delivery, the list of its messages.
 
     Returns the peer-message body when the entry is an agent handover (the
     fixed safety preamble stripped), otherwise the plain text -- unless it
@@ -335,7 +340,7 @@ def _instruction(entry, injected=frozenset()):
     if kind not in (None, "channel", "human"):
         return None
     if kind != "human":
-        channel = _channel_instruction(entry)
+        channel = _channel_instructions(entry)
         if channel:
             return channel
     raw = _raw_user_content(entry)
@@ -442,7 +447,7 @@ def scan_transcript(path, injected=frozenset()):
                     continue
                 t = _instruction(entry, injected)
                 if t:
-                    instructions.append(t)
+                    instructions.extend(t if isinstance(t, list) else [t])
                     # Keep only the tail; an unbounded list would hold the whole
                     # conversation in memory on a long session, for nothing.
                     if len(instructions) > USER_MSG_KEEP * 12:
@@ -503,7 +508,7 @@ def owner_constraints(existing, new, injected=frozenset()):
     newest OWNER_KEEP stay (the old merge kept the OLDEST and dropped new ones)."""
     merged = []
     for item in _keep_still_valid(existing, injected) + list(new):
-        s = str(item).strip()[:OWNER_ITEM_MAX]
+        s = str(item).strip()[:OWNER_STORED_MAX]
         if s and s not in merged:
             merged.append(s)
     captured = [s for s in merged if s.startswith(OWNER_TAGS)]
@@ -693,7 +698,7 @@ def self_test():
     ch = ('<channel source="plugin:telegram:telegram" chat_id="1" ts="x">'
           'szia, folytasd a felbehagyott munkat</channel>')
     check("channel", _instruction(entry(ch, meta=True)),
-          TELEGRAM_TAG + "szia, folytasd a felbehagyott munkat")
+          [TELEGRAM_TAG + "szia, folytasd a felbehagyott munkat"])
 
     # 2. Machine wake-ups are not instructions. This was the ONLY line the
     #    checkpoint kept from the main agent's transcript.

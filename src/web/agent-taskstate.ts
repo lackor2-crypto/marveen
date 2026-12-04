@@ -101,7 +101,9 @@ const STATE_ITEM_MAX = 300
 const STATE_LIST_MAX = 25
 // The owner's own wording gets more room: cut at one line, a longer request lost
 // the very conditions it listed (#1055). Mirrored by precompact-checkpoint.py.
-const CONSTRAINT_ITEM_MAX = 4096
+// 4096 for the message itself plus room for its source label (OWNER_STORED_MAX
+// in precompact-checkpoint.py).
+const CONSTRAINT_ITEM_MAX = 4096 + 64
 
 function asStateList(v: unknown, itemMax: number = STATE_ITEM_MAX): string[] {
   if (!Array.isArray(v)) return []
