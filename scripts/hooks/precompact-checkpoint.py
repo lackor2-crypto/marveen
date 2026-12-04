@@ -778,13 +778,17 @@ def _snapshot_path(agent):
     return os.path.join(checkpoint_parts.state_dir("precompact-snapshot"), "%s.json" % agent)
 
 
-def _print_instructions(snapshot, part, agent):
+def _instruction_text(snapshot):
+    return checkpoint_parts.compaction_instructions(
+        snapshot.get("constraints") or [], snapshot.get("automated") or [], snapshot.get("nextAction") or "")
+
+
+def _print_instructions(snapshot, part, agent, started):
     """Part `part` of what the summarizer is given (stdout of a PreCompact hook
     is added to the compaction instructions; over 10,000 characters it is cut)."""
-    text = checkpoint_parts.compaction_instructions(
-        snapshot.get("constraints") or [], snapshot.get("automated") or [], snapshot.get("nextAction") or "")
-    framed = checkpoint_parts.render(text, part, _snapshot_path(agent))
+    framed = checkpoint_parts.render(_instruction_text(snapshot), part, _snapshot_path(agent))
     if framed:
+        checkpoint_parts.wait_turn(part, started)
         print(framed)
 
 
@@ -826,10 +830,9 @@ def main():
     part = checkpoint_parts.part_arg(sys.argv)
     session = hook_input.get("session_id") or ""
     if part > 1:
-        time.sleep((part - 1) * checkpoint_parts.STAGGER_SECONDS)
         snapshot = _wait_for_snapshot(agent, session, started - 10)
         if snapshot:
-            _print_instructions(snapshot, part, agent)
+            _print_instructions(snapshot, part, agent, started)
         sys.exit(0)
 
     transcript = hook_input.get("transcript_path") or ""
@@ -884,7 +887,19 @@ def main():
     print("Checkpoint mentve tomorites elott: %d fajl, %d kikotes, kovetkezo akcio %s.%s"
           % (len(payload["filesChanged"]), len(payload["constraints"]),
              "megvan" if payload["nextAction"] else "nincs", memory_note))
-    _print_instructions(snapshot, 1, agent)
+    needed = len(checkpoint_parts.split(_instruction_text(snapshot)))
+    try:
+        carried = checkpoint_parts.ensure_slots("precompact-checkpoint.py", needed, cwd)
+        checkpoint_parts.ensure_slots("taskstate-replay.py", needed + 1, cwd)
+    except Exception:
+        carried = None
+    if carried is not None and needed > carried:
+        # Never summarise from part of the checkpoint: hold this compaction once.
+        # The added registrations carry all of it at the next attempt.
+        sys.stderr.write("Tomorites most visszatartva: az ellenorzopont %d reszes, %d volt bejegyezve. "
+                         "A reszek bovitve, a kovetkezo probalkozas mar mindet atadja.\n" % (needed, carried))
+        sys.exit(2)
+    _print_instructions(snapshot, 1, agent, started)
     sys.exit(0)
 
 

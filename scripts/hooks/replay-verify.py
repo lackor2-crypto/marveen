@@ -106,20 +106,26 @@ def main():
         return 0
     tool = payload.get("tool_name") or ""
     args = payload.get("tool_input") or {}
-    if tool == "Read" and args.get("file_path") == note["file"]:
+    copies = note.get("copies") or [note["file"]]
+    if tool == "Read" and args.get("file_path") in copies:
         if not args.get("offset") and not args.get("limit"):
-            finish(note_path, agent, note, "file", in_order)
+            read = sorted(set(note.get("read") or []) | {args["file_path"]})
+            if len(read) == len(copies):
+                finish(note_path, agent, note, "file", in_order)
+            else:
+                cp.write_json(note_path, dict(note, read=read))
         return 0
     if tool == "ToolSearch" or tool.endswith("__reply"):
         return 0
     if not note.get("failureLogged"):
         log_check(agent, note, "failed", in_order, missing)
-        cp.write_json(note_path, dict(note, failureLogged=True))
+        note = dict(note, failureLogged=True)
+        cp.write_json(note_path, note)
     sys.stderr.write(
         "Az ellenorzopont NEM jott vissza teljesen (hianyzo reszek: %s a %d-bol). Elobb olvasd be egeszben "
-        "a Read eszkozzel, offset es limit nelkul: %s\n"
+        "a Read eszkozzel, offset es limit nelkul, MINDEGYIK fajlt: %s\n"
         % (", ".join(map(str, missing)) or ("rossz sorrend" if not in_order else "a szoveg elter"),
-           note["total"], note["file"]))
+           note["total"], ", ".join(p for p in copies if p not in (note.get("read") or []))))
     return 2
 
 

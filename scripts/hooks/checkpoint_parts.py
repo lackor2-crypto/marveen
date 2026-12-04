@@ -10,15 +10,20 @@ import hashlib
 import json
 import os
 import re
+import time
 
 # Characters of the text itself per part; with its frame a part stays under 8000.
 CHUNK_MAX = 7500
-# Registered hooks per event (templates/settings.json.template). A longer text is
-# NOT cut: the last part names the file holding all of it, and the gate keeps
-# work stopped until that file was read.
-SLOTS = 8
+# Hooks registered per event to start with (templates/settings.json.template).
+# This is NOT a limit: ensure_slots() adds more as the checkpoint grows.
+BASE_SLOTS = 8
+# Always this many registered beyond what the last checkpoint needed.
+SPARE_SLOTS = 8
 # Parallel hooks land in the order they FINISH, so each part starts a bit later.
-STAGGER_SECONDS = 0.7
+STAGGER_SECONDS = 0.5
+# The Read tool refuses very large files, so the fallback copy is split too.
+FILE_MAX = 30000
+SLOT_SCRIPTS = ("taskstate-replay.py", "precompact-checkpoint.py")
 
 PART_RE = re.compile(
     r"=== ELLENORZOPONT RESZ (\d+)/(\d+) \[([0-9a-f]{8})\] ===\n(.*?)\n=== RESZ \1/\2 VEGE ===",
@@ -55,20 +60,106 @@ def split(text, size=CHUNK_MAX):
     return [text[i:i + size] for i in range(0, len(text), size)]
 
 
-def render(text, part, full_file=""):
-    """The framed part number `part` (1-based) of `text`, or None."""
+def settings_files(cwd=""):
+    """Where this session's hooks can be registered."""
+    config = os.environ.get("CLAUDE_CONFIG_DIR", "").strip() or os.path.join(os.path.expanduser("~"), ".claude")
+    paths = [os.path.join(config, "settings.json")]
+    if cwd:
+        paths.append(os.path.join(cwd, ".claude", "settings.json"))
+    return paths
+
+
+def _slot_hooks(settings, script):
+    """{part number: (group, hook)} for every registration of `script` -- THIS
+    install's copy of it; another checkout's registrations are never touched."""
+    own = os.path.join(os.path.dirname(os.path.abspath(__file__)), script)
+    found = {}
+    for groups in (settings.get("hooks") or {}).values():
+        for group in groups:
+            for hook in group.get("hooks") or []:
+                command = hook.get("command") or ""
+                if own in command:
+                    m = re.search(r" --part (\d+)", command)
+                    found[int(m.group(1)) if m else 1] = (group, hook)
+    return found
+
+
+def ensure_slots(script, needed, cwd=""):
+    """Register `script` often enough for `needed` parts (plus spare ones).
+
+    Returns how many parts the hooks registered BEFORE this call could carry,
+    or None when no registration was found. A running session picks up the new
+    entries from the next event on."""
+    for path in settings_files(cwd):
+        try:
+            with open(path, encoding="utf-8") as f:
+                settings = json.load(f)
+        except Exception:
+            continue
+        found = _slot_hooks(settings, script)
+        if 1 not in found:
+            continue
+        before = 0
+        while before + 1 in found:
+            before += 1
+        want = needed + SPARE_SLOTS
+        if needed > before or (needed > BASE_SLOTS and want > before):
+            group, first = found[1]
+            command = first["command"]
+            for k in range(2, want + 1):
+                if k in found:
+                    continue
+                if command.startswith("bash -c"):
+                    new = command.replace(script + ";", "%s --part %d;" % (script, k))
+                else:
+                    new = "%s --part %d" % (command, k)
+                if new == command:
+                    return before
+                group["hooks"].append(dict(first, command=new, timeout=20 + k))
+            write_json(path, settings, indent=2)
+        return before
+    return None
+
+
+def registered_slots(script, cwd=""):
+    """How many consecutive parts of `script` are registered (0: none found)."""
+    for path in settings_files(cwd):
+        try:
+            with open(path, encoding="utf-8") as f:
+                found = _slot_hooks(json.load(f), script)
+        except Exception:
+            continue
+        count = 0
+        while count + 1 in found:
+            count += 1
+        if count:
+            return count
+    return 0
+
+
+def wait_turn(part, started):
+    """Land after the parts before this one."""
+    delay = started + (part - 1) * STAGGER_SECONDS - time.time()
+    if delay > 0:
+        time.sleep(delay)
+
+
+def render(text, part, full_file="", slots=0):
+    """The framed part number `part` (1-based) of `text`, or None.
+
+    `slots`: how many parts are registered right now (0: all of them)."""
     chunks = split(text)
     total = len(chunks)
-    if part > total or part > SLOTS:
+    if part > total:
         return None
     head = ""
     if part == 1 and total > 1:
         head = ("Az ellenorzopont %d reszben erkezik. Csak akkor folytasd a munkat, ha mind a %d reszt "
                 "latod; ha barmelyik hianyzik, olvasd be a teljes szoveget: %s\n" % (total, total, full_file))
     tail = ""
-    if part == SLOTS and total > SLOTS:
-        tail = ("\nA %d-%d. resz NEM fert bele a reszekbe. Olvasd be a TELJES szoveget: %s"
-                % (SLOTS + 1, total, full_file))
+    if slots and part == slots and total > slots:
+        tail = ("\nA %d-%d. resz meg nem jott meg ezzel a visszatoltessel. Olvasd be a TELJES szoveget: %s"
+                % (slots + 1, total, full_file))
     return "%s=== ELLENORZOPONT RESZ %d/%d [%s] ===\n%s\n=== RESZ %d/%d VEGE ===%s" % (
         head, part, total, digest(text)[:8], chunks[part - 1], part, total, tail)
 
@@ -95,11 +186,11 @@ def verify(blocks, original, total):
     return success, in_order, missing
 
 
-def write_json(path, value):
+def write_json(path, value, indent=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = "%s.%d.tmp" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(value, f, ensure_ascii=False)
+        json.dump(value, f, ensure_ascii=False, indent=indent)
     os.replace(tmp, path)
 
 

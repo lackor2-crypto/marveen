@@ -269,7 +269,9 @@ export function upgradeLegacyHookCommands(
     if (!Array.isArray(existEntries)) continue
     // One script may be registered several times on purpose (the checkpoint
     // parts, #1055): a command that already IS a template form is never rewritten.
-    const current = new Set((tplEntries as HookEntry[]).flatMap((e) => (e.hooks ?? []).map((h) => h.command)))
+    // The hooks add further parts as the checkpoint grows; those stay too.
+    const anyPart = (c?: string) => (c ?? '').replace(/ --part \d+/, '')
+    const current = new Set((tplEntries as HookEntry[]).flatMap((e) => (e.hooks ?? []).map((h) => anyPart(h.command))))
     for (const tplEntry of tplEntries as HookEntry[]) {
       for (const tplHook of tplEntry.hooks ?? []) {
         if (!tplHook.command || isUnsafeHookCommand(tplHook.command)) continue
@@ -279,7 +281,7 @@ export function upgradeLegacyHookCommands(
           for (const existHook of existEntry.hooks ?? []) {
             if (!existHook.command) continue
             const existBn = _hookScriptBasename(existHook.command)
-            if (existBn === tplBn && !current.has(existHook.command)) {
+            if (existBn === tplBn && !current.has(anyPart(existHook.command))) {
               existHook.command = tplHook.command
               if (tplHook.timeout != null) existHook.timeout = tplHook.timeout
               changed = true

@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -48,6 +48,7 @@ async function withDashboard(
       MARVEEN_CHECKPOINT_DIR: join(dir, 'state'),
       MARVEEN_INJECTED_PROMPTS: join(dir, 'injected.jsonl'),
       MARVEEN_AGENT_ID: 'tester',
+      CLAUDE_CONFIG_DIR: join(dir, 'config'), // never the real settings
       TELEGRAM_STATE_DIR: dir,
     }, dir)
   } finally {
@@ -85,7 +86,6 @@ describe('the checkpoint travels in numbered parts (#1055)', () => {
         expect(joined).toBe(RELOAD)
         expect(consumed).toBe(0) // not used up until every part is verified
 
-        const fullFile = join(env.MARVEEN_CHECKPOINT_DIR, 'tester.txt')
         const note = join(env.MARVEEN_CHECKPOINT_DIR, 'tester.json')
         expect(readFileSync(note, 'utf-8')).toContain(createHash('sha1').update(RELOAD).digest('hex'))
         const transcript = join(dir, 't.jsonl')
@@ -94,9 +94,10 @@ describe('the checkpoint travels in numbered parts (#1055)', () => {
         writeFileSync(transcript, texts.slice(1).map(attachment).join('\n'))
         const refused = await run('replay-verify.py', [], tool, env)
         expect(refused.code).toBe(2)
-        expect(refused.err).toContain(fullFile)
+        expect(refused.err).toContain(join(env.MARVEEN_CHECKPOINT_DIR, 'tester-1.txt'))
         // Reading only a slice of the file does not count; the whole read does.
-        expect((await run('replay-verify.py', [], { ...tool, tool_name: 'Read', tool_input: { file_path: fullFile, limit: 5 } }, env)).code).toBe(0)
+        const copy = join(env.MARVEEN_CHECKPOINT_DIR, 'tester-1.txt')
+        expect((await run('replay-verify.py', [], { ...tool, tool_name: 'Read', tool_input: { file_path: copy, limit: 5 } }, env)).code).toBe(0)
         expect(existsSync(note)).toBe(true)
 
         // All there but out of order, or one character different: not a success.
@@ -165,6 +166,103 @@ describe('the checkpoint travels in numbered parts (#1055)', () => {
         expect(one.out).toContain('TOMORITES SIKERTELEN: 1 kikotes a 2-bol')
         expect(one.out).toContain(id(items[1]))
         expect((await check(all.replaceAll('217 000', '217').replaceAll('217000', '217'))).out).toContain('hianyzo szamok')
+      },
+    )
+  })
+
+  it('twelve and more parts: registrations grow with the text, nothing goes through cut', async () => {
+    const owner = Array.from({ length: 8 }, (_, i) =>
+      `[tulajdonos Telegramon] Hosszu kikotes ${i + 1}, hatar ${2000 + i}. ` + `reszlet${i} `.repeat(1650))
+    const reload = owner.join('\n') + '\nZARO-SOR'
+    let consumed = 0
+    await withDashboard(
+      (method, url) => {
+        if (url.includes('/consume')) { consumed++; return { ok: true } }
+        if (url.includes('/replay')) return { additionalContext: reload }
+        return method === 'GET' ? { constraints: owner, automated: [] } : { ok: true }
+      },
+      async (env, dir) => {
+        const settingsFile = join(env.CLAUDE_CONFIG_DIR, 'settings.json')
+        mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true })
+        const entries = (s: string) => Array.from({ length: 8 }, (_, i) =>
+          ({ type: 'command', command: `python3 ${hook(s)}${i ? ` --part ${i + 1}` : ''}`, timeout: 15 }))
+        writeFileSync(settingsFile, JSON.stringify({ hooks: {
+          SessionStart: [{ hooks: entries('taskstate-replay.py') }],
+          PreCompact: [{ hooks: entries('precompact-checkpoint.py') }],
+        } }))
+        // Run what is registered, the way Claude Code does.
+        const fire = (event: string, payload: object) => {
+          const hooks = JSON.parse(readFileSync(settingsFile, 'utf-8')).hooks[event][0].hooks as { command: string }[]
+          return Promise.all(hooks.map((h) => {
+            const m = / --part (\d+)/.exec(h.command)
+            const script = /([\w-]+\.py)/.exec(h.command)![1]
+            return run(script, m ? ['--part', m[1]] : [], payload, env)
+          }))
+        }
+        const transcript = join(dir, 't.jsonl')
+        writeFileSync(transcript, '')
+        const compact = { session_id: 's3', cwd: ROOT, transcript_path: transcript, trigger: 'auto' }
+
+        // First attempt: 8 registered, more needed -> held once, registrations grow.
+        const first = await fire('PreCompact', compact)
+        expect(first[0].code).toBe(2)
+        expect(first[0].err).toContain('visszatartva')
+        const second = await fire('PreCompact', compact)
+        expect(second[0].code).toBe(0)
+        const given = second.map((r) => PART.exec(r.out)).filter(Boolean)
+        const total = Number(given[0]![2])
+        expect(total).toBeGreaterThanOrEqual(14)
+        expect(given.map((m) => Number(m![1]))).toEqual(Array.from({ length: total }, (_, i) => i + 1))
+        expect(given.map((m) => m![3]).join('').match(/--- KIKOTES [0-9a-f]{8} /g)!.length).toBe(8)
+
+        // The reload after it already has enough registrations for every part.
+        const reloaded = await fire('SessionStart', { session_id: 's3', source: 'compact', cwd: ROOT })
+        const texts = reloaded.filter((r) => r.out.trim()).map((r) => JSON.parse(r.out).hookSpecificOutput.additionalContext as string)
+        expect(texts.length).toBeGreaterThanOrEqual(10)
+        expect(texts.map((t) => PART.exec(t)![3]).join('')).toBe(reload)
+        writeFileSync(transcript, texts.map(attachment).join('\n'))
+        const tool = { session_id: 's3', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, transcript_path: transcript }
+        expect((await run('replay-verify.py', [], tool, env)).code).toBe(0)
+        expect(consumed).toBe(1)
+
+        // The fallback for a very long text: every file has to be read.
+        await fire('SessionStart', { session_id: 's4', source: 'compact', cwd: ROOT })
+        writeFileSync(transcript, '')
+        const note = JSON.parse(readFileSync(join(env.MARVEEN_CHECKPOINT_DIR, 'tester.json'), 'utf-8'))
+        expect(note.copies.length).toBeGreaterThan(1)
+        expect(note.copies.map((p: string) => readFileSync(p, 'utf-8')).join('')).toBe(reload)
+        const t4 = { ...tool, session_id: 's4' }
+        for (const [i, file] of (note.copies as string[]).entries()) {
+          expect((await run('replay-verify.py', [], t4, env)).code).toBe(2)
+          expect((await run('replay-verify.py', [], { ...t4, tool_name: 'Read', tool_input: { file_path: file } }, env)).code).toBe(0)
+          if (i < note.copies.length - 1) expect(consumed).toBe(1)
+        }
+        expect((await run('replay-verify.py', [], t4, env)).code).toBe(0)
+        expect(consumed).toBe(2)
+
+        // The dashboard's hook sync leaves the added parts alone.
+        const live = JSON.parse(readFileSync(settingsFile, 'utf-8')).hooks
+        const count = live.PreCompact[0].hooks.length
+        expect(count).toBeGreaterThan(12)
+        upgradeLegacyHookCommands(live, { PreCompact: [{ hooks: entries('precompact-checkpoint.py') }] })
+        expect(live.PreCompact[0].hooks.length).toBe(count)
+      },
+    )
+  }, 90000)
+
+  it('never touches the registrations of another checkout', async () => {
+    // A test run once added parts to the live install's settings (#1055).
+    await withDashboard(
+      () => ({ additionalContext: 'sor '.repeat(20000) }),
+      async (env) => {
+        const settingsFile = join(env.CLAUDE_CONFIG_DIR, 'settings.json')
+        mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true })
+        const other = JSON.stringify({ hooks: { SessionStart: [{ hooks: [
+          { type: 'command', command: 'python3 /srv/other-install/scripts/hooks/taskstate-replay.py' },
+        ] }] } })
+        writeFileSync(settingsFile, other)
+        await run('taskstate-replay.py', [], { session_id: 's5', source: 'compact', cwd: ROOT }, env)
+        expect(readFileSync(settingsFile, 'utf-8')).toBe(other)
       },
     )
   })

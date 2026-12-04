@@ -55,6 +55,8 @@ async function runHook(entries: object[], injected: string[], stored: object | n
           MARVEEN_DASHBOARD_TOKEN: 'test',
           MARVEEN_INJECTED_PROMPTS: join(dir, INJECTED_PROMPTS_FILE),
           TELEGRAM_STATE_DIR: dir,
+          CLAUDE_CONFIG_DIR: join(dir, 'config'), // never the real settings
+          MARVEEN_CHECKPOINT_DIR: join(dir, 'state'),
         },
         stdio: ['pipe', 'ignore', 'inherit'],
       })

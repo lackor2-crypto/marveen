@@ -105,7 +105,7 @@ def main():
         sys.exit(0)
 
     part = cp.part_arg(sys.argv)
-    time.sleep((part - 1) * cp.STAGGER_SECONDS)
+    started = time.time()
 
     # READ: ask the dashboard whether to replay (it applies source/consumed/TTL/empty).
     try:
@@ -116,23 +116,45 @@ def main():
     if not inject:
         sys.exit(0)  # nothing to replay
 
-    full_file = os.path.join(cp.state_dir("replay-pending"), "%s.txt" % agent)
+    folder = cp.state_dir("replay-pending")
+    full_file = os.path.join(folder, "%s.txt" % agent)
+    total = len(cp.split(inject))
+    slots = 0
+    if part > 1 and part < total:
+        try:
+            slots = cp.registered_slots("taskstate-replay.py", payload.get("cwd") or "")
+        except Exception:
+            pass
     if part == 1:
+        # Grow the registrations for next time; `slots` is what carries NOW.
+        try:
+            slots = cp.ensure_slots("taskstate-replay.py", total, payload.get("cwd") or "") or 0
+        except Exception:
+            pass
         # Written before printing: the full text and what the gate must find.
         try:
             os.makedirs(os.path.dirname(full_file), exist_ok=True)
             with open(full_file, "w", encoding="utf-8") as f:
                 f.write(inject)
-            cp.write_json(os.path.join(cp.state_dir("replay-pending"), "%s.json" % agent), {
+            copies = []
+            for i, chunk in enumerate(cp.split(inject, cp.FILE_MAX), 1):
+                copies.append(os.path.join(folder, "%s-%d.txt" % (agent, i)))
+                with open(copies[-1], "w", encoding="utf-8") as f:
+                    f.write(chunk)
+            cp.write_json(os.path.join(folder, "%s.json" % agent), {
                 "session": payload.get("session_id"), "created": int(time.time()),
-                "sha": cp.digest(inject), "total": len(cp.split(inject)),
-                "chars": len(inject), "file": full_file})
+                "sha": cp.digest(inject), "total": total, "chars": len(inject),
+                "file": full_file, "copies": copies})
         except Exception:
             pass  # the parts still go up
 
-    text = cp.render(inject, part, full_file)
+    # The files named in the head and tail are the ones the Read tool can take whole.
+    names = ", ".join(os.path.join(folder, "%s-%d.txt" % (agent, i))
+                      for i in range(1, len(cp.split(inject, cp.FILE_MAX)) + 1))
+    text = cp.render(inject, part, names, slots)
     if text is None:
         sys.exit(0)
+    cp.wait_turn(part, started)
     # INJECT: emit the SessionStart additionalContext.
     print(json.dumps({
         "hookSpecificOutput": {
