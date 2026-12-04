@@ -6,6 +6,7 @@ import { join } from 'node:path'
 const dir = vi.hoisted(() => require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'ctxw-')) as string)
 vi.mock('../config.js', async (orig) => ({ ...(await orig<typeof import('../config.js')>()), STORE_DIR: dir }))
 
+import { classifyStoreEntry } from '../backup/inventory.js'
 import { summarize, runContextWatch, readContextWatch, type WatchSession } from '../web/context-watch.js'
 
 const row = (n: number, cc: number): WatchSession => ({
@@ -32,5 +33,12 @@ describe('runContextWatch', () => {
     expect(existsSync(join(dir, 'context-watch.json.tmp'))).toBe(false)
     await expect(runContextWatch(vi.fn().mockResolvedValue('not json'), 2)).rejects.toThrow()
     expect(JSON.parse(readFileSync(join(dir, 'context-watch.json'), 'utf8')).at).toBe(snap.at)
+  })
+})
+
+describe('backup inventory', () => {
+  it('knows the snapshot file and its temp twin: regenerable, left out of the backup', () => {
+    expect(classifyStoreEntry('context-watch.json')).toBe('exclude')
+    expect(classifyStoreEntry('context-watch.json.tmp')).toBe('exclude')
   })
 })
