@@ -57,7 +57,7 @@ import {
   type CodeTaskStatus, type CodeTaskOrigin, type CodeTab,
 } from '../code-bridge-store.js'
 import {
-  getCodeProjectSettings, saveCodeProjectSettings, projectPermissionMode, projectDispatchModel,
+  getCodeProjectSettings, saveCodeProjectSettings, projectPermissionMode, projectDispatchModel, sharedBotSaveError,
   type CodeProjectSettings, type CodeProjectSettingsPatch,
 } from '../code-bridge-project-settings.js'
 import { readCodeConversation, statCodeConversation, locateLocalTranscript } from '../code-conversation.js'
@@ -533,6 +533,13 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       'CODE_BRIDGE_ENABLED', 'CODE_PERMISSION_MODE', 'CODE_MODEL', 'CODE_BOT_TOKEN',
       'CODE_BOT_ALLOWED_CHAT_IDS', 'CODE_BOT_PROJECT',
     ]
+    // #1049: the shared setting is a save path too. Asked before anything is written, so a refused form saves nothing.
+    // As below: an empty secret field keeps the token, null clears it.
+    const taken = sharedBotSaveError({
+      token: body['CODE_BOT_TOKEN'] === null ? '' : String(body['CODE_BOT_TOKEN'] ?? '').trim() || undefined,
+      project: 'CODE_BOT_PROJECT' in body ? String(body['CODE_BOT_PROJECT'] ?? '') : undefined,
+    })
+    if (taken) { json(res, taken, 400); return true }
     const saved: string[] = []
     // Only a value that really CHANGED can ask for a restart: the page posts every field of a form at once.
     const changed: string[] = []
