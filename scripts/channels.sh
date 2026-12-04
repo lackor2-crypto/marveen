@@ -788,6 +788,14 @@ TMUX="$(command -v tmux)"
 [ -z "$CLAUDE" ] && echo "ERROR: claude not found on PATH" >&2 && exit 1
 [ -z "$TMUX" ]   && echo "ERROR: tmux not found on PATH" >&2 && exit 1
 
+# #1063: the MAIN session needs the mid-turn ceiling too; it was launched
+# without it and reached 341000 tokens.
+AUTOCOMPACT_FLAG=""
+if [ -f "$INSTALL_DIR/scripts/lib/autocompact-flag.sh" ]; then
+  . "$INSTALL_DIR/scripts/lib/autocompact-flag.sh"
+  AUTOCOMPACT_FLAG="$(autocompact_flag "$INSTALL_DIR" "$CLAUDE")"
+fi
+
 # MCP startup-batch tuning for the MAIN session (2026-06-26).
 #
 # The --channels telegram plugin registers as a stdio MCP server. Claude Code
@@ -1175,7 +1183,7 @@ $TMUX set-environment -g DISABLE_AUTOUPDATER 1 2>/dev/null || true
 # otherwise new-session below fails with "duplicate session".
 $TMUX kill-session -t "=$SESSION:" 2>/dev/null || true
 env -u "$STATE_ENV_VAR" $TMUX new-session -d -s "$SESSION" -x 80 -y 60 -c "$INSTALL_DIR" \
-  "${STATE_DIR_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+  "${STATE_DIR_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${AUTOCOMPACT_FLAG}${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
 # A server polluted by an earlier launch (before this fix) is cleaned here; the pane got the var from its own export.
 $TMUX set-environment -g -u "$STATE_ENV_VAR" 2>/dev/null || true
 # remain-on-exit: without this, if the pane's claude process dies for ANY
@@ -1276,7 +1284,7 @@ while [ "$i" -lt "$_boot_guard_s" ]; do
         # entry); see the PR description / card 7EB18437.
         [ -e "$INSTALL_DIR/CLAUDE.md" ] && ln -sf "$INSTALL_DIR/CLAUDE.md" "$_CHANNELS_STARTDIR/CLAUDE.md" 2>/dev/null || true
         env -u "$STATE_ENV_VAR" $TMUX new-session -d -s "$SESSION" -x 80 -y 60 -c "$_CHANNELS_STARTDIR" \
-          "${STATE_DIR_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+          "${STATE_DIR_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${AUTOCOMPACT_FLAG}${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
         # See the primary new-session above: remain-on-exit keeps the pane
         # (and session) alive if claude dies early, so the scheduled relaunch
         # can always find it. This is the /tmp-fallback launch path, same fix.

@@ -280,6 +280,12 @@ run_guard() {
   # W4: %q-quote the claude path so a path with spaces/specials can't break out
   # of the respawn command string.
   CLAUDE_Q="$(printf '%q' "$CLAUDE")"
+  # #1063: a respawned main session keeps the mid-turn ceiling.
+  local AUTOCOMPACT_FLAG=""
+  if [ -f "$INSTALL_DIR/scripts/lib/autocompact-flag.sh" ]; then
+    . "$INSTALL_DIR/scripts/lib/autocompact-flag.sh"
+    AUTOCOMPACT_FLAG="$(autocompact_flag "$INSTALL_DIR" "$CLAUDE")"
+  fi
   # W2: %q-quote the (config-overridable) plugin id, same treatment as the model.
   local PLUGIN_Q; PLUGIN_Q="$(printf '%q' "$RESPAWN_PLUGIN")"
 
@@ -342,7 +348,7 @@ run_guard() {
   local STATE_DIR_ENV=""
   [ -f "$INSTALL_DIR/.claude/channels/$_sprov/.env" ] && STATE_DIR_ENV="export ${_senv}='$INSTALL_DIR/.claude/channels/$_sprov' && "
 
-  local RESPAWN_CMD="export PATH=\"/opt/homebrew/bin:\$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:\$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\" && ${STATE_DIR_ENV}${CFG_ENV}$CLAUDE_Q --dangerously-skip-permissions ${MODEL_FLAG}--channels $PLUGIN_Q"
+  local RESPAWN_CMD="export PATH=\"/opt/homebrew/bin:\$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:\$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\" && ${STATE_DIR_ENV}${CFG_ENV}$CLAUDE_Q --dangerously-skip-permissions ${AUTOCOMPACT_FLAG}${MODEL_FLAG}--channels $PLUGIN_Q"
 
   log "stuck modal not cleared by Escape -- respawn-pane $SESSION (respawn #$((count+1)))"
   # G: alert ONLY after the respawn-pane actually succeeds, so a failed respawn

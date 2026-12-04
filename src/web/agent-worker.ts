@@ -2,6 +2,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { agentLoginMissing } from './agent-login-missing.js'
 import { listAgentNames } from './agent-config.js'
 import { agentSpawnConfigDir } from './agent-process.js'
+import { autocompactFlag } from './autocompact-flag.js'
 import { yearKeyShellExport, activeYearKeyFile } from './claude-year-key.js'
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync, appendFileSync, readdirSync, lstatSync, symlinkSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -593,7 +594,7 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
     yearKeyShellExport(workerAccountDir()) +
     `export CLAUDE_CONFIG_DIR=${shArg(ctx.configDir)}; ` +
     `cd ${shArg(ctx.home)} && ` +
-    `${shArg(claudeLaunchBin)} --dangerously-skip-permissions --model ${shArg(WORKER_MODEL)}`
+    `${shArg(claudeLaunchBin)} --dangerously-skip-permissions ${autocompactFlag()}--model ${shArg(WORKER_MODEL)}`
   execFileSync(TMUX(), ['new-session', '-d', '-s', ctx.session, '-c', ctx.home, 'bash', '-lc', launch], { timeout: 8000 })
   logger.info({ session: ctx.session, cwd: ctx.home }, 'agent-worker: launched interactive worker session')
   logWorkerClaudeVersion(ctx)
