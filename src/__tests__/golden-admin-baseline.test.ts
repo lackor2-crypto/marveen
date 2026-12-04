@@ -2,8 +2,9 @@
 // It records what the CURRENT administrative behaviour produces -- work item listing and creation, the trigger
 // document rule, Context/To-do side of the item folder, the decision log, the Kanban creation rules and their
 // refusal texts, project archive and merge, the assistant context -- on an empty in-memory database and a fresh
-// depot, with ids and times normalised. The recorded file (golden/admin-baseline.json) was written on commit
-// f98cc72d2 BEFORE any workspace code existed. If this test goes red, the administrative behaviour CHANGED.
+// depot, with ids and times normalised (they differ run to run). The recorded file (golden/admin-baseline.json) was
+// written on commit f98cc72d2 BEFORE any workspace code existed. If this test goes red, the administrative behaviour
+// CHANGED. The last test is the RAW half (#1054): the same data read before and after the model, nothing normalised.
 // Re-record only on purpose: GOLDEN_RECORD=1 npx vitest run src/__tests__/golden-admin-baseline.test.ts
 import { describe, it, expect, vi } from 'vitest'
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
@@ -35,7 +36,7 @@ function normalise(value: unknown, depot: string): string {
     return seen.get(m)!
   }
   const text = JSON.stringify(value, (k, v) => {
-    if (typeof v === 'number' && (/_at$/.test(k) || k === 'ts' || k === 'since')) return '<ts>'
+    if (typeof v === 'number' && (/_at$/.test(k) || k === 'at' || k === 'ts' || k === 'since')) return '<ts>'
     return v
   }, 2)
   return text
@@ -60,8 +61,31 @@ function stableEvents(text: string): string {
 
 function cols(table: string): unknown {
   const rows = getDb().prepare(`PRAGMA table_info(${table})`).all() as { name: string; type: string; notnull: number; dflt_value: unknown; pk: number }[]
-  // phase 1 adds exactly one nullable column here; the golden compares everything else.
   return rows.map((r) => ({ name: r.name, type: r.type, notnull: r.notnull, dflt: r.dflt_value, pk: r.pk }))
+}
+
+/** Every administrative read of the data `scenario` left behind, as it comes: no id, time or key is touched. */
+async function adminReads(): Promise<string> {
+  const db = getDb()
+  const out: Record<string, unknown> = {}
+  const projects = listProjects({ includeArchived: true })
+  out['projects'] = projects
+  for (const p of projects) {
+    const items = listWorkItems(p.id)
+    out[`project_${p.id}`] = {
+      items, trash: listDeletedWorkItems(p.id), count: countWorkItems(p.id),
+      one_by_one: items.map((x) => ({ item: getWorkItem(x.id), versions: listWorkItemVersions(x.id) })),
+      decisions: listDecisions(p.id, { includeRevoked: true }), decision_context: decisionsForContext(p.id),
+      route_list: (await callWorkbench(`/api/workbench/items?project=${p.id}`, 'GET')).body,
+    }
+    for (const lang of ['hu', 'en'] as const) {
+      for (const x of items) out[`context_${x.id}_${lang}`] = await buildContext(p, getWorkItem(x.id)!, lang)
+    }
+  }
+  for (const t of ['projects', 'work_items', 'work_item_versions', 'workbench_decisions', 'kanban_cards', 'project_links']) {
+    out[`table_${t}`] = { columns: db.prepare(`PRAGMA table_info(${t})`).all(), rows: db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all() }
+  }
+  return JSON.stringify(out, null, 2)
 }
 
 async function scenario(depot: string, withWorkspaceModel = false): Promise<Record<string, unknown>> {
@@ -126,7 +150,13 @@ async function scenario(depot: string, withWorkspaceModel = false): Promise<Reco
     (await callWorkbench('/api/workbench/items', 'POST', JSON.stringify({ project_id: pid, title: '' }), { 'content-type': 'application/json' })).body,
     (await callWorkbench('/api/workbench/items', 'POST', JSON.stringify({ project_id: 'nincs', title: 'X' }), { 'content-type': 'application/json' })).body,
   ]
-  out['route_list'] = (await callWorkbench(`/api/workbench/items?project_id=${pid}`, 'GET')).body
+  const listed = await callWorkbench(`/api/workbench/items?project=${pid}`, 'GET')
+  // A recorded error answer proves nothing about the list (#1054: `project_id=` recorded "project_required").
+  if (listed.status !== 200 || !listed.body.items?.length) throw new Error(`route_list is not a real list: ${listed.status}`)
+  // The marks map is keyed by random ids (an all-digit id even jumps to the front of an object): record it as pairs,
+  // in the order of the list itself.
+  const marks = listed.body.item_marks as Record<string, unknown>
+  out['route_list'] = { ...listed.body, item_marks: (listed.body.items as { id: string }[]).map((x) => [x.id, marks[x.id]]) }
   const ctxFile = join(depot, 'Projektek', 'Iroda', it.folder!)
   out['item_folder_files'] = [existsSync(ctxFile)]
 
@@ -207,14 +237,35 @@ describe('golden: the administrative behaviour of the Workbench and the Kanban',
     }
   }, 60_000)
 
-  // The AFTER half: the same scenario with the whole workspace model created (tables, triggers). The administrative
-  // output must equal the recording BYTE FOR BYTE: no filtering, no masking of any key.
-  it('is byte-for-byte unchanged with the workspace model in place', async () => {
+  // The AFTER half: the same scenario with the whole workspace model created (tables, triggers). The output must
+  // equal the recording with the same id/time placeholders as above and NO key filtered out.
+  it('matches the same recording with the workspace model in place (no key filtered)', async () => {
     const depot = mkdtempSync(join(tmpdir(), 'marveen-golden-after-'))
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T10:00:00Z') })
     try {
       const got = normalise(await scenario(depot, true), depot)
       expect(got + '\n').toBe(readFileSync(GOLDEN, 'utf-8'))
+    } finally {
+      vi.useRealTimers()
+      rmSync(depot, { recursive: true, force: true })
+      delete process.env['MARVEEN_DEPOT']
+    }
+  }, 60_000)
+
+  // RAW before/after (#1054, the owner's condition): one database, one depot, the model is created in between, and
+  // the two readings are compared character by character -- no placeholder, no mask, no sorting.
+  it('raw: the same data reads byte-for-byte the same before and after the workspace model', async () => {
+    const depot = mkdtempSync(join(tmpdir(), 'marveen-golden-raw-'))
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T10:00:00Z') })
+    try {
+      await scenario(depot)
+      await adminReads() // a first reading may create things lazily; it must not count as a difference
+      const before = await adminReads()
+      expect(await adminReads()).toBe(before) // the reading itself is stable, so a difference below is the model's
+      expect(before).toContain('Osszevont level') // not an empty comparison
+      expect(before).not.toContain('"error": "project_required"') // the list route answered with the list
+      ensureWorkspaceModel()
+      expect(await adminReads()).toBe(before)
     } finally {
       vi.useRealTimers()
       rmSync(depot, { recursive: true, force: true })
