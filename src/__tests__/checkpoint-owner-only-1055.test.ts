@@ -73,7 +73,7 @@ async function runHook(
       p.stdin!.end(JSON.stringify({ cwd: ROOT, transcript_path: transcript, trigger: 'auto' }))
     })
   } finally {
-    const log = join(dir, 'state', 'replay-pending', 'verify.log')
+    const log = join(dir, 'state', 'verify.log')
     seen.log = existsSync(log) ? readFileSync(log, 'utf-8') : ''
     server.close()
     rmSync(dir, { recursive: true, force: true })
