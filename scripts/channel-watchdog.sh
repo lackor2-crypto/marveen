@@ -222,18 +222,11 @@ if [ -n "$NODE_BIN" ] && [ -f "$INSTALL_DIR/dist/web/agent-process.js" ]; then
 fi
 
 
-# Claude Code's own auto-compaction window (--autocompact). The only ceiling
-# that can act mid-turn: everything the dashboard does needs an idle agent, and
-# an agent working for an hour straight is never idle in that hour (Boss watched
-# a session reach 354000 tokens against an 80000 setting, 2026-08-12).
-# Probed, never assumed: an unknown flag would stop the agent from starting at
-# all, and a convenience must not be able to do that. Empty AUTOCOMPACT_TOKENS
-# or an older CLI simply means no flag.
+# Mid-turn ceiling; one rule for every launch path (scripts/lib/autocompact-flag.sh).
 AUTOCOMPACT_FLAG=""
-_ac_tokens="$(grep -E '^AUTOCOMPACT_TOKENS=' "$INSTALL_DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' ')"
-[ -z "$_ac_tokens" ] && _ac_tokens=100000
-if [ "$_ac_tokens" -gt 0 ] 2>/dev/null && "$CLAUDE" --help 2>/dev/null | grep -q -- '--autocompact'; then
-  AUTOCOMPACT_FLAG="--autocompact $_ac_tokens "
+if [ -f "$INSTALL_DIR/scripts/lib/autocompact-flag.sh" ]; then
+  . "$INSTALL_DIR/scripts/lib/autocompact-flag.sh"
+  AUTOCOMPACT_FLAG="$(autocompact_flag "$INSTALL_DIR" "$CLAUDE" 100000)"
 fi
 
 # Full PATH with .bun/bin -- without it the respawned bun telegram bridge does

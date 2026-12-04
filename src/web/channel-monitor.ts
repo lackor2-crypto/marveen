@@ -38,6 +38,7 @@ import {
   captureParkedInputViewAsync,
   capturePaneStrippedAsync,
 } from './agent-process.js'
+import { autocompactFlag } from './autocompact-flag.js'
 import { reapChannelOrphans, reapDetachedChannelClaudes, collectPollerEvidence } from './channel-poller-reap.js'
 import { probeTelegramConflict } from './channel-conflict-probe.js'
 import { schedulePluginUnlockAfterRespawn, wasPluginConfirmedAbsent, clearPluginAbsent } from './channel-plugin-unlock.js'
@@ -687,6 +688,12 @@ export function buildMainSessionRespawnCmd(opts: {
    */
   yearKeyFile?: string | null
   /**
+   * #1063: the "--autocompact <n> " launch flag (autocompactFlag()), parity
+   * with channels.sh. Without it a respawned main session has no mid-turn
+   * ceiling. Empty => no flag.
+   */
+  autocompactFlag?: string
+  /**
    * Secondary plugin ids to co-listen on alongside `pluginId`, from
    * readExtraChannelPluginIds(). Omitting them is what silently half-mutes every
    * non-primary channel after a recovery respawn -- see that helper's comment.
@@ -733,6 +740,7 @@ export function buildMainSessionRespawnCmd(opts: {
     '&&', opts.claudePath,
     ...(opts.continueSession ? ['--continue'] : []),
     '--dangerously-skip-permissions',
+    ...(opts.autocompactFlag?.trim() ? [opts.autocompactFlag.trim()] : []),
     // Escape the model id so a value like `claude-opus-4-8[1m]` is not
     // glob-expanded -- and so a hostile value cannot break out of the quote and
     // inject a command into the string the tmux respawn-pane shell runs. Same
@@ -785,6 +793,7 @@ export function respawnMainSessionFresh(): void {
     fleetToken: hasFleetOauthToken(),
     yearKeyFile: mainYearKeyFile(respawnCfg),
     stateDirEnv: mainChannelStateDirEnv(provider.type),
+    autocompactFlag: autocompactFlag(),
   })
   execFileSync(TMUX(), ['respawn-pane', '-k', '-t', exactTmuxTarget(MAIN_CHANNELS_SESSION), claudeCmd], { timeout: 15000 })
   // Stamp IMMEDIATELY after the respawn, before the scheduling follow-ups.
@@ -863,6 +872,7 @@ export async function resumeMarveenSession(): Promise<boolean> {
       fleetToken: hasFleetOauthToken(),
       yearKeyFile: mainYearKeyFile(respawnCfg),
       stateDirEnv: mainChannelStateDirEnv(provider.type),
+      autocompactFlag: autocompactFlag(),
     })
     execFileSync(TMUX(), ['respawn-pane', '-k', '-t', exactTmuxTarget(MAIN_CHANNELS_SESSION), claudeCmd], { timeout: 15000 })
 
@@ -1087,6 +1097,7 @@ function respawnMarveenSessionFresh(): boolean {
       fleetToken: hasFleetOauthToken(),
       yearKeyFile: mainYearKeyFile(respawnCfg),
       stateDirEnv: mainChannelStateDirEnv(provider.type),
+      autocompactFlag: autocompactFlag(),
     })
     execFileSync(TMUX(), ['respawn-pane', '-k', '-t', exactTmuxTarget(MAIN_CHANNELS_SESSION), claudeCmd], { timeout: 15000 })
     logger.warn({ provider: provider.type }, 'Hard restart: marveen session respawned fresh (no --continue)')
