@@ -83,6 +83,8 @@ const STORE_SETTINGS = [
   'auto-restart.json', 'norbert-personal.json', 'key-service-active.json', 'backup-rules.json',
   'git-readonly-kivetelek.json', 'email-attachment-flags.json', 'mt4-terminal-dir.txt',
   'marveen-avatar.png', 'backup-config.json',
+  // #1055: the owner's switch for what is shortened before it goes to the model.
+  'context-trim.json',
   // A celbirosag-profilok tulajdonos altal elfogadott szabalyverzioi es a figyelmeztetes ideje (#441, 7.4).
   'workbench-court-profiles.json',
   // A rajz sajat platformmeret-listaja (#441, K-2.8).

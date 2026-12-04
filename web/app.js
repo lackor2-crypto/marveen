@@ -25126,12 +25126,40 @@ function contextWatchHtml(snap) {
     + '<ul class="overview-ctxwatch-list">' + rows.join('') + '</ul>'
 }
 
+// #1055: the switch under the card. A failed read leaves it greyed out rather
+// than showing a state nobody confirmed.
+async function renderOverviewContextTrim() {
+  const box = document.getElementById('overviewContextTrimRule')
+  if (!box) return
+  box.disabled = true
+  box.onchange = async () => {
+    const wanted = box.checked
+    try {
+      const res = await fetch('/api/context-trim', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ruleReminder: wanted }),
+      })
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      showToast(t(wanted ? 'overview.ctxtrim.on' : 'overview.ctxtrim.off'))
+    } catch (err) {
+      box.checked = !wanted
+      showToast(`${t('common.error_save')}: ${err.message}`)
+    }
+  }
+  try {
+    const res = await fetch('/api/context-trim')
+    if (!res.ok) return
+    box.checked = (await res.json()).ruleReminder === true
+    box.disabled = false
+  } catch { /* stays greyed out */ }
+}
+
 async function renderOverviewContextWatch() {
   const card = document.getElementById('overviewContextWatch')
   if (!card) return
   const body = document.getElementById('overviewContextWatchBody')
   const meta = document.getElementById('overviewContextWatchMeta')
   card.hidden = false
+  renderOverviewContextTrim()
   try {
     const res = await fetch('/api/context-watch')
     if (!res.ok) throw new Error('HTTP ' + res.status)

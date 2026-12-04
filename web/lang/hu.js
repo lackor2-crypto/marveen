@@ -4934,6 +4934,10 @@ window._i18n.hu = {
   'overview.card.activity':      'Aktivitás',
   'overview.meta.live':          'élő állapot',
   // --- Overview: upstream-sync widget (kanban 37489d5e) ---
+  'overview.ctxtrim.rule': 'A kötelező szabályszöveg csak egyszer menjen fel teljesen',
+  'overview.ctxtrim.rule_help': 'Bekapcsolva a teljes szöveg a beszélgetés elején és minden tömörítés után megy fel, közben csak egy rövid emlékeztető. Kikapcsolva minden üzenetnél a teljes szöveg.',
+  'overview.ctxtrim.on': 'Mentve: ezentúl rövid emlékeztető megy a teljes szöveg között.',
+  'overview.ctxtrim.off': 'Mentve: minden üzenetnél a teljes szöveg megy fel.',
   'overview.ctxwatch.title': "Mit küldünk fel a felhőbe",
   'overview.ctxwatch.what': "Minden kérésnél a teljes addigi beszélgetés (kontextus) újra felmegy. Itt az látszik, mennyi ment fel az elmúlt 48 órában, és ebből mi a fölösleg.",
   'overview.ctxwatch.measured': "{n} perce mérve",
