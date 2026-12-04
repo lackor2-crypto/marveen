@@ -24,7 +24,6 @@
   "src/web/claude-auth-presence.ts": 1,
   "src/web/claude-credentials-guard.ts": 1,
   "src/web/claude-credentials.ts": 1,
-  "src/web/context-restart-gate-runner.ts": 7,
   "src/web/dashboard-settings.ts": 4,
   "src/web/git-remotes.ts": 4,
   "src/web/google-auth-runner.ts": 1,

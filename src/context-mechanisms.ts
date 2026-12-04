@@ -23,28 +23,28 @@
 // Cheapest and most deliberate first; the blunt instrument last, as a net that
 // should ideally never be touched.
 
-/** The measured ratio between the --autocompact setting and where it fires.
+/** How far below the --autocompact setting the CLI actually compacts.
  *
- *  Not documented by Claude Code; derived from 46 compactions in this install's
- *  transcripts, which fired at an average of 69207 tokens against a 100000
- *  setting. Treat it as approximate -- it is used to keep a SAFE MARGIN below
- *  the CLI, never to predict an exact token count.
+ *  Not documented by Claude Code; measured from this install's transcripts. It
+ *  is a fixed reserve, not a ratio: about 69k at a 100k setting (46
+ *  compactions, 2026-08-14) and 209-217k at a 250k setting (2026-12-04, #1055).
+ *  The earlier 69% ratio predicted 172k there and was wrong by 45k. Approximate:
+ *  it keeps a SAFE MARGIN below the CLI, it never predicts an exact count.
  */
-export const AUTOCOMPACT_TRIGGER_RATIO = 0.69
-
+export const AUTOCOMPACT_RESERVE_TOKENS = 33_000
 /** Claude Code's own hard floor for --autocompact: "auto, or 100k-1M tokens". */
 export const AUTOCOMPACT_MIN_TOKENS = 100_000
 export const AUTOCOMPACT_MAX_TOKENS = 1_000_000
 
 /** Roughly where `--autocompact <n>` actually fires. */
 export function effectiveAutocompactTokens(setting: number): number {
-  return Math.round(setting * AUTOCOMPACT_TRIGGER_RATIO)
+  return Math.max(0, setting - AUTOCOMPACT_RESERVE_TOKENS)
 }
 
 /**
  * The gate must stay clear of the CLI by more than rounding noise, or the CLI
  * silently takes over again. 15% of the CLI's firing point is enough to absorb
- * the ratio being approximate without wasting much of the window.
+ * the reserve being approximate without wasting much of the window.
  */
 export const GATE_HEADROOM_RATIO = 0.15
 

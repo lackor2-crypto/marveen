@@ -234,6 +234,12 @@ export function decideGate(
         reason: `quota-blocked (every turn rejected: ${which} limit, reopens ${when} -- agent cannot work, NOT a measurement fault)`,
       }
     }
+    // No pane AND no size: the agent is simply not running. There is nothing to
+    // compact and nothing stuck, so it must never turn into an alert (#1055:
+    // switching the gate on raised alarms for agents that were stopped).
+    if (inputs.paneState === null) {
+      return { action: 'block', reason: 'agent-not-running (no session to compact)' }
+    }
     const why = inputs.contextState === 'no-usage'
       ? 'context-tokens-unmeasurable (turns carry no token counts -- fail-closed)'
       : 'context-tokens-unmeasurable (fail-closed)'
@@ -340,6 +346,15 @@ function block(
   const elapsed = firstBlockedAt !== null ? nowMs - firstBlockedAt : 0
   const action: GateAction = elapsed >= cfg.persistentBlockAlertMs ? 'block-alert' : 'block'
   return { action, reason }
+}
+
+/** The persistent-block alert. Claims the threshold was reached only when a size was actually measured. */
+export function gateAlertText(name: string, blockedMin: number | string, reason: string,
+  contextTokens: number | null, thresholdTokens: number, childInfo = ''): string {
+  const size = contextTokens === null
+    ? `A kontextus meretet nem tudta megmerni (kuszob: ${Math.round(thresholdTokens / 1000)}k).`
+    : `A ${Math.round(thresholdTokens / 1000)}k tokenes kuszob fole ert (${Math.round(contextTokens / 1000)}k), de a kapu nem enged.`
+  return `[CONTEXT-RESTART-GATE] A(z) "${name}" agens kapuja ${blockedMin} perce folyamatosan blokkolt. Ok: ${reason}.${childInfo} ${size} Ellenorizd hogy nincs-e elakadt munka.`
 }
 
 // ---- Reclaim strategy: compact, or stop and let a human decide --------------

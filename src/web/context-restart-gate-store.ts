@@ -100,6 +100,13 @@ export function writeGateRunState(name: string, state: GateRunState): void {
   atomicWriteFileSync(STATE_PATH, JSON.stringify(raw, null, 2))
 }
 
+/** A switched-off gate is not "blocking": drop the streak, so switching it on again starts the clock from zero. */
+export function forgetBlockStreak(name: string): void {
+  const state = readGateRunState(name)
+  if (state.firstBlockedAt === null && state.lastAlertAt === null) return
+  writeGateRunState(name, { ...state, firstBlockedAt: null, lastAlertAt: null })
+}
+
 // ---- Live status (observability only, never an input to a decision) ---------
 //
 // The gate evaluates every few minutes and logs its decision at debug level,

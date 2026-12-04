@@ -24,13 +24,14 @@ const base: MechanismState = {
 
 describe('where autocompact actually fires', () => {
   it('is well below the setting, which is the whole trap', () => {
-    // 100000 in .env did not mean "compact at 100k". It meant ~69k.
-    expect(effectiveAutocompactTokens(100_000)).toBe(69_000)
-    expect(effectiveAutocompactTokens(250_000)).toBe(172_500)
+    // 100000 in .env did not mean "compact at 100k". Measured ~69k there, and
+    // 209-217k at 250000 (#1055): a fixed reserve, not 69% of the setting.
+    expect(effectiveAutocompactTokens(100_000)).toBe(67_000)
+    expect(effectiveAutocompactTokens(250_000)).toBe(217_000)
   })
 
   it('leaves the gate real headroom below it', () => {
-    expect(maxGateTokensFor(250_000)).toBe(146_625)
+    expect(maxGateTokensFor(250_000)).toBe(184_450)
     expect(maxGateTokensFor(250_000)).toBeLessThan(effectiveAutocompactTokens(250_000))
   })
 })
@@ -56,7 +57,7 @@ describe('findMechanismIssues reproduces the live breakage', () => {
     const [issue] = findMechanismIssues({ ...base, gateTokens: 200_000, autocompactTokens: 100_000 })
     expect(issue.mechanism).toBe('gate')
     expect(issue.severity).toBe('error')
-    expect(issue.params).toMatchObject({ gateK: 200, firesK: 69 })
+    expect(issue.params).toMatchObject({ gateK: 200, firesK: 67 })
   })
 })
 
@@ -72,7 +73,7 @@ describe('the cheap-but-wasteful combinations warn rather than block', () => {
   it('warns that turning the gate off leaves only the blunt mechanism', () => {
     const issues = findMechanismIssues({ ...base, gateEnabled: false })
     expect(issues).toEqual([{
-      mechanism: 'gate', severity: 'warning', messageKey: 'ctx.issue.gate_off', params: { firesK: 173 },
+      mechanism: 'gate', severity: 'warning', messageKey: 'ctx.issue.gate_off', params: { firesK: 217 },
     }])
   })
 

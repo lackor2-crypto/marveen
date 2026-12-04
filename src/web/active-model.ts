@@ -1,4 +1,5 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -84,19 +85,47 @@ function lastContentTimestampMs(path: string, size: number): number | null {
  * the dashboard printed the word "unknown" as if the model were a mystery, while
  * the very next transcript in the ranking named it.
  */
-function rankedTranscripts(dir: string): string[] {
-  return readdirSync(dir)
-    .filter(f => f.endsWith('.jsonl'))
-    .map(f => {
+// #1055: a project folder collects transcripts for months (1441 files, 2.2 GB on the install where this froze the
+// server for 7 seconds). Listing and stat-ing them synchronously, once a minute from the compaction gate, is what
+// held the main thread. Callers on a timer prime this first, off the main thread.
+const PRIMED_TTL_MS = 15_000
+const primed = new Map<string, { list: string[]; expiresAt: number }>()
+const STAT_BATCH = 32
+
+export async function primeTranscriptRanking(dir: string): Promise<void> {
+  const names = (await readdir(dir)).filter(f => f.endsWith('.jsonl'))
+  const files: Array<{ path: string; mtime: number; size: number }> = []
+  for (let i = 0; i < names.length; i += STAT_BATCH) {
+    await Promise.all(names.slice(i, i + STAT_BATCH).map(async (f) => {
       const p = join(dir, f)
-      const st = statSync(p)
-      return { path: p, mtime: st.mtimeMs, size: st.size }
-    })
+      try {
+        const st = await stat(p)
+        files.push({ path: p, mtime: st.mtimeMs, size: st.size })
+      } catch { /* removed between the listing and the stat */ }
+    }))
+  }
+  primed.set(dir, { list: rankByContent(files), expiresAt: Date.now() + PRIMED_TTL_MS })
+}
+
+function rankByContent(files: Array<{ path: string; mtime: number; size: number }>): string[] {
+  return files
     .sort((a, b) => b.mtime - a.mtime)
     .slice(0, CANDIDATE_LIMIT)
     .map(f => ({ path: f.path, rank: lastContentTimestampMs(f.path, f.size) ?? f.mtime }))
     .sort((a, b) => b.rank - a.rank)
     .map(f => f.path)
+}
+
+function rankedTranscripts(dir: string): string[] {
+  const ready = primed.get(dir)
+  if (ready && ready.expiresAt > Date.now()) return ready.list
+  return rankByContent(readdirSync(dir)
+    .filter(f => f.endsWith('.jsonl'))
+    .map(f => {
+      const p = join(dir, f)
+      const st = statSync(p)
+      return { path: p, mtime: st.mtimeMs, size: st.size }
+    }))
 }
 
 // Walk a transcript's lines from the END backwards, reading it in chunks, and
@@ -318,7 +347,7 @@ export function foldTranscript<S>(key: string, path: string, fold: TranscriptFol
 }
 
 /** Csak teszthez. */
-export function _resetScanMemoForTest(): void { tracked.clear(); scanBytesRead = 0 }
+export function _resetScanMemoForTest(): void { tracked.clear(); primed.clear(); scanBytesRead = 0 }
 /** Csak teszthez: how many transcript bytes the scans have read so far. */
 export function _scanBytesReadForTest(): number { return scanBytesRead }
 /** Csak teszthez: resolves when no background walk is running. */
@@ -512,6 +541,12 @@ const ctxCache = new Map<string, { value: ContextReading; expiresAt: number }>()
 // real resident size after compaction). So when we reach that boundary while
 // scanning backward BEFORE finding any post-compaction usage, we return
 // postTokens instead of the stale pre-compaction figure.
+/** The same reading for callers on a timer: the folder is listed off the main thread first (#1055). */
+export async function readContextReadingAsync(workingDir: string, configDir?: string): Promise<ContextReading> {
+  try { await primeTranscriptRanking(projectsDirFor(workingDir, configDir)) } catch { /* no folder: the reader says so */ }
+  return readContextReadingFromProjectDir(workingDir, configDir)
+}
+
 export function readContextReadingFromProjectDir(workingDir: string, configDir?: string): ContextReading {
   const now = Date.now()
   const cacheKey = `${workingDir}:${configDir ?? ''}`

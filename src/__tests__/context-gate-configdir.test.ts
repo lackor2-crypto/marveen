@@ -42,7 +42,7 @@ describe('context readers are account-aware', () => {
       // Either reader is fine (the gate uses the state-carrying one so it can
       // tell a fresh session from a broken measurement), but neither may be
       // called without the config root.
-      const calls = [...src.matchAll(/readContext(?:Tokens|Reading)FromProjectDir\(([^)]*)\)/g)].map((m) => m[1])
+      const calls = [...src.matchAll(/readContext(?:(?:Tokens|Reading)FromProjectDir|ReadingAsync)\(([^)]*)\)/g)].map((m) => m[1])
       expect(calls.length).toBeGreaterThan(0)
       for (const args of calls) {
         expect(args).toContain(',')
