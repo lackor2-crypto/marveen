@@ -747,8 +747,243 @@
     }
   ],
   "route_list": {
-    "error": "project_required",
-    "message": "Nincs megadva, melyik projekt Munkapadját nyitod meg."
+    "project": {
+      "id": "<id11>",
+      "name": "Iroda fejlesztese",
+      "archived": false,
+      "sensitive": false
+    },
+    "sensitive_items": [],
+    "folder_moves": {
+      "moved": [],
+      "lost": []
+    },
+    "work_folders": {
+      "box": "Munkadarabok",
+      "folders": [
+        "Munkadarabok/Masodik",
+        "Munkadarabok/Masodik/Agent",
+        "Munkadarabok/Masodik/Elkészített anyagok",
+        "Munkadarabok/Masodik/Feladási bizonylatok",
+        "Munkadarabok/Masodik/Feltöltések",
+        "Munkadarabok/Masodik/Kiváltó irat",
+        "Munkadarabok/Masodik/Mellékletek",
+        "Munkadarabok/Masodik/Vitáztatás",
+        "Munkadarabok/Valasz",
+        "Munkadarabok/Valasz/Agent",
+        "Munkadarabok/Valasz/Elkészített anyagok",
+        "Munkadarabok/Valasz/Feladási bizonylatok",
+        "Munkadarabok/Valasz/Feltöltések",
+        "Munkadarabok/Valasz/Kiváltó irat",
+        "Munkadarabok/Valasz/Mellékletek",
+        "Munkadarabok/Valasz/Vitáztatás"
+      ],
+      "truncated": false,
+      "files": {
+        "Munkadarabok/Valasz/Kiváltó irat": [
+          {
+            "name": "Hianypotlas.pdf",
+            "size": 1,
+            "at": "<ts>",
+            "rel": "Projektek/Iroda/Munkadarabok/Valasz/Kiváltó irat/Hianypotlas.pdf"
+          }
+        ]
+      },
+      "outside": {
+        "folders": [],
+        "files": {},
+        "truncated": false,
+        "lazy": {},
+        "linked": {}
+      },
+      "root_name": "Iroda",
+      "own_folders": [
+        "Munkadarabok/Masodik",
+        "Munkadarabok/Valasz"
+      ],
+      "item_links": {}
+    },
+    "items": [
+      {
+        "id": "<id14>",
+        "project_id": "<id11>",
+        "type": "document",
+        "title": "Level",
+        "status": "in_progress",
+        "source_path": null,
+        "editor_type": "document",
+        "current_version_id": "<id5>",
+        "created_at": "<ts>",
+        "updated_at": "<ts>",
+        "created_by": "teszt",
+        "pinned_at": "<ts>",
+        "folder": null,
+        "deleted_at": null,
+        "seq": 2,
+        "parent_item_id": null,
+        "container_folder": null,
+        "no_trigger": 1,
+        "internal": null,
+        "chat_key": "<id14>"
+      },
+      {
+        "id": "<id13>",
+        "project_id": "<id11>",
+        "type": "note",
+        "title": "Jegyzet alap",
+        "status": "draft",
+        "source_path": null,
+        "editor_type": "text",
+        "current_version_id": "<id1>",
+        "created_at": "<ts>",
+        "updated_at": "<ts>",
+        "created_by": null,
+        "pinned_at": null,
+        "folder": null,
+        "deleted_at": null,
+        "seq": 1,
+        "parent_item_id": null,
+        "container_folder": null,
+        "no_trigger": null,
+        "internal": 1,
+        "chat_key": "<id13>"
+      },
+      {
+        "id": "<id15>",
+        "project_id": "<id11>",
+        "type": "internal",
+        "title": "Belso",
+        "status": "draft",
+        "source_path": null,
+        "editor_type": "text",
+        "current_version_id": "<id3>",
+        "created_at": "<ts>",
+        "updated_at": "<ts>",
+        "created_by": null,
+        "pinned_at": null,
+        "folder": null,
+        "deleted_at": null,
+        "seq": 3,
+        "parent_item_id": null,
+        "container_folder": null,
+        "no_trigger": null,
+        "internal": 1,
+        "chat_key": "<id15>"
+      },
+      {
+        "id": "<id17>",
+        "project_id": "<id11>",
+        "type": "document",
+        "title": "Valasz",
+        "status": "draft",
+        "source_path": null,
+        "editor_type": "document",
+        "current_version_id": "<id6>",
+        "created_at": "<ts>",
+        "updated_at": "<ts>",
+        "created_by": "teszt",
+        "pinned_at": null,
+        "folder": "Munkadarabok/Valasz",
+        "deleted_at": null,
+        "seq": 4,
+        "parent_item_id": null,
+        "container_folder": "Munkadarabok/Valasz",
+        "no_trigger": 1,
+        "internal": null,
+        "chat_key": "<id17>"
+      },
+      {
+        "id": "<id18>",
+        "project_id": "<id11>",
+        "type": "note",
+        "title": "Masodik",
+        "status": "draft",
+        "source_path": null,
+        "editor_type": "text",
+        "current_version_id": "<id7>",
+        "created_at": "<ts>",
+        "updated_at": "<ts>",
+        "created_by": "teszt",
+        "pinned_at": null,
+        "folder": "Munkadarabok/Masodik",
+        "deleted_at": null,
+        "seq": 5,
+        "parent_item_id": null,
+        "container_folder": "Munkadarabok/Masodik",
+        "no_trigger": null,
+        "internal": null,
+        "chat_key": "<id18>"
+      }
+    ],
+    "item_marks": [
+      [
+        "<id14>",
+        {
+          "sent": false,
+          "finished": false,
+          "sent_on": null,
+          "sent_via": null,
+          "due": null
+        }
+      ],
+      [
+        "<id13>",
+        {
+          "sent": false,
+          "finished": false,
+          "sent_on": null,
+          "sent_via": null,
+          "due": null
+        }
+      ],
+      [
+        "<id15>",
+        {
+          "sent": false,
+          "finished": false,
+          "sent_on": null,
+          "sent_via": null,
+          "due": null
+        }
+      ],
+      [
+        "<id17>",
+        {
+          "sent": false,
+          "finished": false,
+          "sent_on": null,
+          "sent_via": null,
+          "due": null
+        }
+      ],
+      [
+        "<id18>",
+        {
+          "sent": false,
+          "finished": false,
+          "sent_on": null,
+          "sent_via": null,
+          "due": null
+        }
+      ]
+    ],
+    "deleted": [],
+    "types": [
+      "document",
+      "image",
+      "graphic",
+      "video",
+      "presentation",
+      "note",
+      "composite",
+      "internal"
+    ],
+    "statuses": [
+      "draft",
+      "in_progress",
+      "review",
+      "done"
+    ]
   },
   "item_folder_files": [
     true
