@@ -2,7 +2,7 @@
 // of them is written into each one once, so nothing changes in how they work and nothing is lost.
 import { constants, copyFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { CODE_BOT_ALLOWED_CHAT_IDS, CODE_BOT_TOKEN, CODE_PERMISSION_MODE, STORE_DIR } from '../config.js'
+import { CODE_BOT_ALLOWED_CHAT_IDS, CODE_PERMISSION_MODE, STORE_DIR } from '../config.js'
 import { logger } from '../logger.js'
 import { getEffectiveSettingValue, getOverrideValue, setOverride } from '../settings-store.js'
 import { listCodeSessions } from './code-bridge-store.js'
@@ -10,12 +10,9 @@ import {
   codeBotKey, getCodeProjectSettings, saveCodeProjectSettings, PROJECT_MODEL_CLI_DEFAULT,
   type CodeProjectSettingsPatch,
 } from './code-bridge-project-settings.js'
-import { sharedBotProject } from './code-shared-bot.js'
+import { sharedBotProject, sharedBotToken } from './code-shared-bot.js'
 
-/** The bot token of the old shared bot, read live: once it has moved to its programmer it is empty at once. */
-export function sharedBotToken(): string {
-  return (getOverrideValue('CODE_BOT_TOKEN') ?? CODE_BOT_TOKEN).trim()
-}
+export { sharedBotToken }
 
 /** Only fills what a programmer does not have yet, so running it again changes nothing. */
 export function giveEveryProgrammerOwnSettings(): void {

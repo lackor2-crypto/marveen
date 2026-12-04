@@ -7,6 +7,10 @@
 import { createHash } from 'node:crypto'
 import { getDb } from '../db.js'
 import { getSettingDefinition, validateSettingValue } from '../config-registry.js'
+import { setOverride } from '../settings-store.js'
+import { logger } from '../logger.js'
+import { sharedBotProject, sharedBotToken } from './code-shared-bot.js'
+import { normalizeAlias } from './code-bridge-store.js'
 
 /** `model` value for "no --model switch, Claude Code picks" while the shared setting names a model. */
 export const PROJECT_MODEL_CLI_DEFAULT = 'cli'
@@ -77,6 +81,27 @@ export interface CodeProjectSettingsError {
   errorParams?: Record<string, string>
 }
 
+/** #1049: one bot, one programmer -- two of them reading the same bot would take each other's messages. Every save
+ *  path asks here. Answers the refusal when a programmer other than `project` has `token` as its own bot. */
+export function botTakenError(token: string, project: string): CodeProjectSettingsError | null {
+  const holder = token ? listCodeProjectSettings().find((o) => o.project !== project && o.botToken === token) : undefined
+  return holder ? botBelongsTo(holder.project) : null
+}
+
+/** The same question for the shared setting: `change` holds what a save is about to write (undefined = not touched).
+ *  Only a change is asked about, so posting a form back unchanged is never refused. */
+export function sharedBotSaveError(change: { token?: string; project?: string }): CodeProjectSettingsError | null {
+  if (change.token === undefined && change.project === undefined) return null
+  const before = { token: sharedBotToken(), project: sharedBotProject() }
+  const token = change.token ?? before.token
+  const project = change.project === undefined ? before.project : normalizeAlias(change.project)
+  return token !== before.token || project !== before.project ? botTakenError(token, project) : null
+}
+
+function botBelongsTo(project: string): CodeProjectSettingsError {
+  return { error: `that bot already belongs to "${project}"`, errorKey: 'cb.err.bot_token_in_use', errorParams: { project } }
+}
+
 /** What the shared CODE_MODEL setting accepts: the curated list plus the models measured from the installed Claude
  *  (#1012). The dropdown offers both, so the save of one programmer must take both. */
 export function isSharedCodeModel(model: string): boolean {
@@ -116,11 +141,11 @@ export function saveCodeProjectSettings(
       return { error: 'that does not look like a Telegram bot token', errorKey: 'cb.err.bot_token_shape' }
     }
     if (v) {
-      // One bot, one programmer: two of them reading the same bot would take each other's messages.
-      const holder = listCodeProjectSettings().find((o) => o.project !== project && o.botToken === v)
-      if (holder) {
-        return { error: `that bot already belongs to "${holder.project}"`, errorKey: 'cb.err.bot_token_in_use', errorParams: { project: holder.project } }
-      }
+      const taken = botTakenError(v, project)
+      if (taken) return taken
+      // The shared code bot is somebody's bot too.
+      const sharedOwner = v === sharedBotToken() ? sharedBotProject() : ''
+      if (sharedOwner && sharedOwner !== project) return botBelongsTo(sharedOwner)
     }
     next.botToken = v
   }
@@ -134,6 +159,11 @@ export function saveCodeProjectSettings(
     project, own: next.ownWorker ? 1 : 0, mode: next.permissionMode, model: next.model,
     token: next.botToken, chats: next.allowedChatIds, now,
   })
+  // A shared bot nobody owned goes to the programmer it was pasted into; otherwise that one would not hear it.
+  if (patch.botToken !== undefined && next.botToken && next.botToken === sharedBotToken() && !sharedBotProject()) {
+    const given = setOverride('CODE_BOT_PROJECT', project)
+    if (!given.ok) logger.warn({ error: given.error, project }, 'code-bot: the shared bot\'s programmer could not be saved')
+  }
   return next
 }
 

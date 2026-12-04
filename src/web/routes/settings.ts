@@ -14,6 +14,7 @@ import { readGateConfig, writeGateConfig, forgetBlockStreak } from '../context-r
 import { ensureSweepScheduled } from '../context-restart-gate-runner.js'
 import { BROKER_ROLE_IDS, assignRole, type BrokerRoleId } from '../../context-broker.js'
 import { getCodeSession } from '../code-bridge-store.js'
+import { sharedBotSaveError } from '../code-bridge-project-settings.js'
 import { clearRoleParticipants } from '../context-clear.js'
 import {
   listBrokerCandidates,
@@ -306,6 +307,10 @@ export async function tryHandleSettings(ctx: RouteContext): Promise<boolean> {
         json(res, { error: validation.error }, 400)
         return true
       }
+
+      // #1049: the shared code bot's programmer can be saved here too; one bot stays with one programmer.
+      const taken = key === 'CODE_BOT_PROJECT' ? sharedBotSaveError({ project: String(value) }) : null
+      if (taken) { json(res, taken, 400); return true }
 
       const resolvedActor = typeof actor === 'string' && actor ? actor : 'dashboard'
       setStoreWriteActor(resolvedActor)

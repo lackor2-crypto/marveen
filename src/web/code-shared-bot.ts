@@ -1,9 +1,15 @@
 // #1043 (Boss TG 11294 / 11300): a programmer writes to, and takes messages from, only the Telegram bot attached to it.
 // The shared code bot used to serve every programmer without a bot of its own, so a new programmer's answers landed in
 // the chat the owner used for another one. Now the shared bot belongs to ONE programmer (CODE_BOT_PROJECT).
-import { getEffectiveSettingValue, setOverride } from '../settings-store.js'
+import { CODE_BOT_TOKEN } from '../config.js'
+import { getEffectiveSettingValue, getOverrideValue, setOverride } from '../settings-store.js'
 import { listCodeSessions, normalizeAlias } from './code-bridge-store.js'
 import { logger } from '../logger.js'
+
+/** The bot token of the old shared bot, read live: once it has moved to its programmer it is empty at once. */
+export function sharedBotToken(): string {
+  return (getOverrideValue('CODE_BOT_TOKEN') ?? CODE_BOT_TOKEN).trim()
+}
 
 /** The programmer the shared code bot belongs to; '' = nobody (the owner chooses on the bot card). */
 export function sharedBotProject(): string {
