@@ -1418,7 +1418,7 @@
             <h1 data-i18n="approvals.page_title">Jóváhagyások</h1>
             <p class="subtitle" data-i18n="approvals.page_subtitle">Ágens-kérések jóváhagyása, előzmények és státusz</p>
           </div>
-          <button class="btn-secondary btn-compact" id="refreshApprovalsBtn">
+          <button class="btn-secondary btn-compact" id="refreshApprovalsBtn" data-i18n="common.btn.refresh">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
             </svg>
@@ -1432,11 +1432,11 @@
 
       <div class="approvals-toolbar" id="approvalsToolbar">
         <select class="input-sm" id="approvalsFilterStatus">
-          <option value="">Összes státusz</option>
-          <option value="pending">Várakozó</option>
-          <option value="approved">Jóváhagyott</option>
-          <option value="rejected">Elutasított</option>
-          <option value="timeout">Lejárt</option>
+          <option value="" data-i18n="approvals.filter.all_status">Összes státusz</option>
+          <option value="pending" data-i18n="approvals.status.pending">Várakozó</option>
+          <option value="approved" data-i18n="approvals.status.approved">Jóváhagyott</option>
+          <option value="rejected" data-i18n="approvals.status.rejected">Elutasított</option>
+          <option value="timeout" data-i18n="approvals.status.timeout">Lejárt</option>
           <option value="withdrawn" data-i18n="approvals.filter.status_withdrawn">Visszavonva</option>
         </select>
         <select class="input-sm" id="approvalsFilterAgent" style="min-width:130px">

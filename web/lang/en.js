@@ -2393,6 +2393,7 @@ window._i18n.en = {
   'approvals.stat.timeout':      'Timed out',
   'approvals.stat.withdrawn':    'Withdrawn',
   'approvals.filter.all_status': 'All statuses',
+  'approvals.reject_reason_prompt': 'Reason for rejecting (the requesting agent will receive it):',
   'approvals.filter.all_agents': 'All agents',
   'approvals.filter.all_cats':   'All categories',
   'approvals.filter.search':     'Search: card id, approval id, description...',
