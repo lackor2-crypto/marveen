@@ -239,12 +239,12 @@ describe('the checkpoint travels in numbered parts (#1055)', () => {
         const check = (summary: string) =>
           run('compaction-validator.py', [], { cwd: ROOT, trigger: 'auto', compact_summary: summary },
             { ...env, MARVEEN_COMPACTION_LOG: join(env.MARVEEN_CHECKPOINT_DIR + '-q.jsonl') })
-        const all = [line(items[0], 'vezek 217000'), line(items[1], 'Drive marad')].join('\n')
+        const all = [line(items[0], 'vezek 217000'), `ADAT ${id(items[0])}.1 = 217000`, line(items[1], 'Drive marad')].join('\n')
         expect((await check(all)).out).not.toContain('SIKERTELEN')
-        const one = await check(line(items[0], 'vezek 217000'))
+        const one = await check([line(items[0], 'vezek 217000'), `ADAT ${id(items[0])}.1 = 217000`].join('\n'))
         expect(one.out).toContain('TOMORITES SIKERTELEN: 1 kikotes a 2-bol')
         expect(one.out).toContain(id(items[1]))
-        expect((await check(all.replaceAll('217 000', '217').replaceAll('217000', '217'))).out).toContain('hianyzo vagy megvaltozott pontos adatok')
+        expect((await check(all.replaceAll('217 000', '217').replaceAll('217000', '217'))).out).toContain('217000 megvaltozott (217)')
       },
     )
   })

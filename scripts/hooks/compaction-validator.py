@@ -182,7 +182,9 @@ def main():
             gone = []
             for item in items:
                 ok, why = checkpoint_parts.check_constraint(str(item), summary)
-                checked.append({"id": checkpoint_parts.item_id(str(item)), "ok": ok, "why": why})
+                points = checkpoint_parts.data_points(str(item), summary)
+                checked.append({"id": checkpoint_parts.item_id(str(item)), "ok": ok, "why": why,
+                                "dataPoints": len(points), "bad": [p for p in points if p["status"] != "ok"]})
                 if not ok:
                     gone.append(item)
         else:

@@ -270,12 +270,13 @@ def _rules(constraints):
 
 
 def _must_keep(constraints):
-    """The exact data the validator will look for, told to the summarizer up front."""
-    lines = ["JELOLESEK %s (betu szerint a sajat KIKOTES soraban): %s" % (item_id(i), " ; ".join(t))
-             for i in constraints for t in [exact_tokens(i)] if t]
+    """The numbered data lines the validator will look for, given up front."""
+    lines = ["ADAT %s.%d = %s" % (item_id(i), n, t)
+             for i in constraints for n, t in enumerate(exact_tokens(i), 1)]
     if lines:
-        lines.insert(0, "Az alabbi pontos adatok mindegyike valtoztatas nelkul keruljon az adott KIKOTES sorba "
-                        "(a tartomanyt, pl. T1-T9, ne bontsd szet); egyetlen hianyzo adat is sikertelen tomorites.")
+        lines.insert(0, "A '## KIKOTESEK' szakaszban minden KIKOTES sor ALA masold be a hozza tartozo ADAT sorokat "
+                        "betu szerint, egy adat egy sorba (ne vonj ossze, ne szamozd at, ne hagyj ki). Egyetlen "
+                        "hianyzo, megvaltozott vagy felcserelt ADAT sor is sikertelen tomorites.")
     return lines
 
 
@@ -380,17 +381,28 @@ def constraint_line(item, summary):
     return ""
 
 
-def has_token(token, text):
-    """Is exactly this value in `text`? "50" is not in "T50", "150", "1-50" or
-    "2.50"; "T50-T58" is not in "T50 es T58". `text` is already normalised."""
-    if token.isdigit() and len(token) > 3:  # "150000" may come back as "150.000"
-        body = r"[.,_]?".join(token)
-    else:
-        body = re.escape(token)
-    head = r"(?<![A-Za-z0-9_])" + (r"(?<!\d[.,:/-])" if token[0].isdigit() else "")
-    tail = (r"(?![A-Za-z0-9_])" if token[-1].isdigit() else r"(?![A-Z0-9_])")
-    tail += r"(?![.,:/]\d)" + (r"(?!-\d)" if token[-1].isdigit() else "")
-    return re.search(head + body + tail, text) is not None
+def _value(text):
+    return _exact_norm(text).strip().strip("\"'„”“").rstrip(".,;:").strip().casefold()
+
+
+def data_points(item, summary):
+    """Each datum of the requirement, bound to its own numbered line
+    "ADAT <requirement id>.<n> = <value>". A value that only turns up somewhere
+    else does not count. Status: ok / hianyzik / megvaltozott / felcserelve."""
+    tokens = exact_tokens(item)
+    wanted = {_value(t) for t in tokens}
+    said = {}
+    mark = r"(?m)^\W{0,6}ADAT\W{0,4}%s\.(\d+)\W{0,4}=(.*)$" % item_id(item)
+    for n, value in re.findall(mark, re.sub(r"[`*]", "", str(summary or ""))):
+        said.setdefault(int(n), []).append(_value(value))
+    points = []
+    for n, token in enumerate(tokens, 1):
+        got = said.get(n) or []
+        wrong = [g for g in got if g != _value(token)]
+        status = ("hianyzik" if not got else "ok" if not wrong
+                  else "felcserelve" if wrong[0] in wanted else "megvaltozott")
+        points.append({"n": n, "value": token, "got": wrong[0] if wrong else "", "status": status})
+    return points
 
 
 def check_constraint(item, summary):
@@ -401,12 +413,9 @@ def check_constraint(item, summary):
         why.append("nincs KIKOTES sor")
     if _loose(item_quote(item)) not in _loose(summary):
         why.append("nincs meg a szo szerinti idezet")
-    # The quoted opening words are the checker's own text, handed to the summarizer:
-    # a value found only there was not carried over by the summary.
-    said = re.match(r"[^|]*\|[^|]*\|(.*)", line, re.S)
-    text = _exact_norm(said.group(1) if said else line.replace(item_quote(item), " "))
-    lost = [t for t in exact_tokens(item) if not has_token(t, text)]
-    if lost:
-        why.append("hianyzo vagy megvaltozott pontos adatok (%d): %s" % (len(lost), ", ".join(lost)))
+    bad = [p for p in data_points(item, summary) if p["status"] != "ok"]
+    if bad:
+        why.append("hibas adatpontok (%d): %s" % (len(bad), "; ".join(
+            "%d. %s %s%s" % (p["n"], p["value"], p["status"], " (%s)" % p["got"] if p["got"] else "") for p in bad)))
     return not why, "; ".join(why)
 
