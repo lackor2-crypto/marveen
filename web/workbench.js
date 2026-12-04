@@ -17305,6 +17305,8 @@
     // The column's picture is changed with the page's own handles; what changes is the island, saved with the translation.
     var twm = /^\/blocks\/(tw%3A\d+)$/.exec(sub)
     if (twm) { if (body && body.text != null) twPicApply(decodeURIComponent(twm[1]), body.text); return Promise.resolve(null) }
+    // The handles have already moved the thing on the screen; a refused change must not stay there (#1050).
+    dpPageTouched()
     var id = WB.selectedId
     if (!id || archived()) return Promise.resolve(null)
     // What is typed on the page is saved before another change goes out (the order is the owner's order).
@@ -17587,6 +17589,52 @@
     var label = t('workbench.dp.pagebreak', { n: m.page }) // #854: just "N. oldal", also where the paragraph goes on over the line
     return '<div class="wb-dp-pagebreak' + (m.inside ? ' is-inside' : '') + '" contenteditable="false" data-wb-pagebreak="' + m.page + '" role="separator" aria-label="' + escA(label) + '"><span>' + esc(label) + '</span></div>'
   }
+  // #1050: "where I am reading". A scroll NUMBER alone does not keep the place: the headings column re-wraps the lines and
+  // the page lines add or remove blank paper above, so the same number shows other text (measured: up to 2114 px). The first
+  // line standing in the document's window is remembered by its id and put back to the same height.
+  function readingScroller(el) {
+    for (var n = el.parentElement; n; n = n.parentElement) {
+      if (n.scrollHeight - n.clientHeight > 1 && /auto|scroll/.test(window.getComputedStyle(n).overflowY)) return n
+    }
+    return document.scrollingElement || null
+  }
+  /** The top of what can be SEEN of the document: the window's edge, or the foot of the toolbar stuck over it. */
+  function readingEdge(page, box) {
+    var edge = box === document.scrollingElement ? 0 : box.getBoundingClientRect().top
+    var bar = page.parentElement && page.parentElement.querySelector ? page.parentElement.querySelector('.wb-dp-toolbar') : null
+    var r = bar ? bar.getBoundingClientRect() : null
+    return r && r.bottom > edge && r.top <= edge + 40 ? r.bottom : edge
+  }
+  function readingSpot() {
+    var page = typeof document.querySelector === 'function' ? document.querySelector('.wb-dp-page') : null
+    if (!page || typeof page.getBoundingClientRect !== 'function') return null
+    var box = readingScroller(page)
+    if (!box || !(box.scrollTop > 0)) return null // at the top of the document: it stays at the top
+    var edge = readingEdge(page, box)
+    var lines = page.querySelectorAll('[id^="wbDpB_"], [id^="wbDpS_"]')
+    var lo = 0
+    var hi = lines.length
+    while (lo < hi) { // the lines follow each other downwards: halving finds the first one without measuring thousands
+      var mid = (lo + hi) >> 1
+      if (lines[mid].getBoundingClientRect().bottom > edge + 1) hi = mid
+      else lo = mid + 1
+    }
+    return lines[lo] ? { id: lines[lo].id, top: lines[lo].getBoundingClientRect().top - edge } : null
+  }
+  function readingKeep(spot) {
+    var el = spot ? document.getElementById(spot.id) : null
+    if (!el || typeof el.getBoundingClientRect !== 'function') return
+    var box = readingScroller(el)
+    var page = box && el.closest ? el.closest('.wb-dp-page') : null
+    if (!box) return
+    var d = el.getBoundingClientRect().top - readingEdge(page || el, box) - spot.top
+    if (!(Math.abs(d) >= 1)) return
+    // A zoomed scroller counts its position in its own pixels, not the screen's. The window's scroll (a narrow screen, no
+    // inner scroller) needs no such share: the root element's box is the whole document, not what is scrolled in.
+    var zoom = box !== document.scrollingElement && box.offsetWidth ? box.getBoundingClientRect().width / box.offsetWidth : 1
+    box.scrollTop += d / (zoom > 0.2 ? zoom : 1)
+  }
+
   /** The sheet the lines go on: the editable page, or the read-only one of the Preview tab (it must show the same PDF edge). */
   function dpPagesRoot() {
     return typeof document.querySelector === 'function' ? document.querySelector('.wb-dp-page') : null
@@ -17594,14 +17642,20 @@
   function dpPagesPaint() {
     var page = dpPagesRoot()
     if (!page) return
+    var spot = readingSpot() // #1050: the lines add / remove blank paper above the line being read
     Array.prototype.slice.call(page.querySelectorAll('.wb-dp-pagebreak-tr')).forEach(function (n) { n.remove() })
     Array.prototype.slice.call(page.querySelectorAll('.wb-dp-pagebreak')).forEach(function (n) { n.remove() })
+    // Switched off: the fixed paper height and margins go too -- the page node may live on across redraws (#1050).
+    if (!dpPagesOn() && page.style) {
+      page.style.minHeight = ''
+      if (page.style.removeProperty) ['--pg-pt', '--pg-pr', '--pg-pb', '--pg-pl', '--pg-gap'].forEach(function (k) { page.style.removeProperty(k) })
+    }
     var d = WB.dpPages
     // #937: a redraw after a change (resizing the signature, a Style change) used to find the measurement's hash stale and drew NO
     // lines and no fixed paper height until the new measurement came back (~2 s later): the sheet shrank, the content moved up,
     // and then everything jumped back.  The previous lines stay until the new measurement replaces them (dpPagesSoon is
     // already scheduled for the changed hash); a line whose block is gone is simply not drawn.
-    if (!dpPagesOn() || !d || d.item !== WB.selectedId) return
+    if (!dpPagesOn() || !d || d.item !== WB.selectedId) { readingKeep(spot); return }
     d.marks.forEach(function (m) {
       // A page that begins INSIDE a table: the mark id is `<block id>#r<row>`; the line goes in as a row of its own.
       var tr = /^(.+)#r(\d+)$/.exec(String(m.id))
@@ -17628,6 +17682,7 @@
       if (head) head.insertAdjacentHTML('beforebegin', dpPageMarkHtml(m))
     })
     dpPagesFixLayout(page, d.pages)
+    readingKeep(spot)
   }
   /** FIXED A4 PAGES (owner, 2026-11-09: "legyen egy fix meretu oldal es kesz, nem huzzuk mint a retes tesztat"; the same way the
    *  professional editors -- CKEditor 5 Pagination, Word Online -- draw it: pages of a fixed paper size, the content sits on
@@ -18054,8 +18109,14 @@
     })
   }
 
+  /** #1050: render() keeps the page node only while it still shows what was drawn into it. Everything that changes the page
+   *  without a redraw (typing, formatting, the picture / table handles, a typed page put back) says so here; else an Undo
+   *  that gives back exactly the drawn state would leave the changed page on the screen, to be saved again. */
+  function dpPageTouched() { WB.dpFreshHtml = null }
+
   /** Something on the page changed: save it soon (and at once when the cursor leaves the page). */
   function dpMarkDirty() {
+    dpPageTouched()
     if (!dpRoot() || archived()) return
     WB.dpDirty = true
     WB.dpItem = WB.selectedId
@@ -21664,7 +21725,9 @@
       return
     }
     // A save that failed leaves the page as typed: the redraw puts the typed page back, not the stored one.
-    var rawPage = WB.dpDirty && WB.dpFailed && dpRoot() ? dpRoot().innerHTML : null
+    // #1050: whatever is not on the server yet counts -- also while the save is on its way (a retry, or a second redraw
+    // that does not wait), else the stored page replaced the typed one and the next save wrote that.
+    var rawPage = dpPending() && WB.dpItem === WB.selectedId && WB.dpFreshItem === WB.selectedId ? dpRoot().innerHTML : null
     // A tablazat egy cellajaban all a kurzor: az ujrarajzolas utan ugyanoda
     // tesszuk vissza (a chat streamelese kozben is lehessen gepelni).
     var active = document.activeElement
@@ -21683,6 +21746,7 @@
       ? { src: oldVid.getAttribute('src'), at: oldVid.currentTime } : null
     var chatScroll = chatScrollSnapshot()
     var dpSnap = dpFocusSnapshot()
+    var spot = WB.dpFreshItem === WB.selectedId ? readingSpot() : null // #1050: same document, same place
     // A diasor-sav gorgetese: az ujrarajzolas uj elemet tesz a helyere, es a sav az elejere
     // ugrana -- a 8-9-10. dia utan a 11.-re kattintva (Boss, TG 7426) nem szabad elvesznie a helynek.
     var oldStrip = typeof document.querySelector === 'function' ? document.querySelector('.wb-fr-strip') : null
@@ -21741,8 +21805,10 @@
       else { WB.dpFreshHtml = dpFreshHtml; WB.dpFreshItem = WB.selectedId }
     }
     var pageRoot = dpRoot()
-    if (rawPage != null && pageRoot) pageRoot.innerHTML = rawPage
-    else if (pageRoot) WB.dpKnown = { item: WB.selectedId, ids: dpKnownIds() }
+    if (rawPage != null && pageRoot) {
+      pageRoot.innerHTML = rawPage
+      dpPageTouched()
+    } else if (pageRoot) WB.dpKnown = { item: WB.selectedId, ids: dpKnownIds() }
     genericScrollRestore(el, genScroll)
     restorePageScroll(el, pageKeep)
     restoreChatScroll(chatScroll)
@@ -21777,11 +21843,15 @@
     WB.rendering = false
     tableUniverAttach()
     dpFocusRestore(dpSnap)
+    // A NEW page node gets its type size here, not in the observer after this call: the place below is measured on it.
+    if (spot) pageFit()
     dpPagesAfterRender()
+    readingKeep(spot)
     if (keepCell) {
       var cell = document.getElementById(keepCell)
       if (cell && typeof cell.focus === 'function') {
-        cell.focus()
+        // #1050: giving the focus back must not scroll -- on a narrow screen it threw the document down to the chat.
+        cell.focus({ preventScroll: true })
         if (caret != null && typeof cell.setSelectionRange === 'function') { try { cell.setSelectionRange(caret, caret) } catch (_e) { /* nem baj */ } }
       }
     }
