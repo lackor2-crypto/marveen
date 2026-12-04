@@ -579,7 +579,7 @@ const SESSION_LIMIT_WINDOW_MS = 6 * 3600_000
 export function sessionLimitedNow(project: string, nowMs: number = Date.now()): boolean {
   try {
     const row = getDb().prepare(
-      `SELECT status, error, result, finished_at FROM code_tasks WHERE project = ? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1`,
+      `SELECT status, error, result, finished_at FROM code_tasks WHERE project = ? AND finished_at IS NOT NULL ORDER BY finished_at DESC, rowid DESC LIMIT 1`,
     ).get(project) as { status: string; error: string | null; result: string | null; finished_at: number } | undefined
     if (!row || row.status === 'done') return false
     if (nowMs - Number(row.finished_at) > SESSION_LIMIT_WINDOW_MS) return false
@@ -930,7 +930,7 @@ function lastComposerRun(task: { id: string; project: string }): CodeTask | null
   const row = getDb().prepare(
     `SELECT * FROM code_tasks WHERE project = ? AND id != ? AND origin = 'dashboard' AND requested_by = 'dashboard'
        AND target_session_id IS NULL AND prompt NOT LIKE '/%' AND status = 'done' AND COALESCE(workspace_path, '') != ''
-     ORDER BY finished_at DESC LIMIT 1`,
+     ORDER BY finished_at DESC, rowid DESC LIMIT 1`,
   ).get(task.project, task.id) as Record<string, unknown> | undefined
   return row ? getCodeTask(String(row['id'])) : null
 }
@@ -1441,7 +1441,7 @@ export function previousChatForProject(project: string, excludeTaskId: string, n
     .prepare(
       `SELECT id, prompt, result, summary, session_id, run_session_id FROM code_tasks
         WHERE project = ? AND id != ? AND origin = 'telegram' AND status = 'done' AND finished_at >= ?
-        ORDER BY finished_at DESC LIMIT 1`,
+        ORDER BY finished_at DESC, rowid DESC LIMIT 1`,
     )
     .get(project, excludeTaskId, now - PREVIOUS_CHAT_WINDOW_MS) as
     { id: string; prompt: string; result: string | null; summary: string | null; session_id: string | null; run_session_id: string | null } | undefined
@@ -3421,7 +3421,7 @@ export function codeBridgeActivity(now = Date.now()): CodeBridgeActivity {
     .prepare(
       `SELECT id, status, finished_at FROM code_tasks
        WHERE status IN ('error','done') AND finished_at IS NOT NULL
-       ORDER BY finished_at DESC LIMIT 1`,
+       ORDER BY finished_at DESC, rowid DESC LIMIT 1`,
     )
     .get() as Record<string, unknown> | undefined
   const lastTerminal = lastKey

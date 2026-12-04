@@ -77,6 +77,13 @@ describe('a dashboard message continues the conversation', () => {
     say('uj tema', { startFresh: true }); expect(run('cccccccc-0000-4000-8000-000000000001').startFresh).toBe(true)
     say('folytatas'); expect(run().sessionId).toBe('cccccccc-0000-4000-8000-000000000001')
   })
+  // The times are in milliseconds: two runs can close within the same one (seen in CI), and the later one must still win.
+  it('two runs that finished in the same millisecond: the one queued later is the one continued', () => {
+    say('elso'); run()
+    say('uj tema', { startFresh: true }); run('cccccccc-0000-4000-8000-000000000001')
+    getDb().prepare('UPDATE code_tasks SET finished_at = ?').run(Date.now())
+    say('folytatas'); expect(run().sessionId).toBe('cccccccc-0000-4000-8000-000000000001')
+  })
   it('never continues another sender, and an old unlisted conversation is not resumed', () => {
     say('elso'); run()
     enqueueCodeTask({ project: 'fo', prompt: 'ellenorzes', origin: 'dashboard', requestedBy: 'approvals' })
