@@ -45,6 +45,9 @@ import json
 import re
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import injected_prompts  # noqa: E402
+
 # Tool calls that actually change a file. A file the agent merely READ is not
 # state worth carrying: it can be read again, and listing it would push the
 # genuinely-changed files out of the capped list.
@@ -55,17 +58,31 @@ EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 # the local dedup compare the same strings the server will end up storing.
 ITEM_MAX = 300
 LIST_MAX = 25
+# The owner's own wording (CONSTRAINT_ITEM_MAX in agent-taskstate.ts): cut at 300
+# characters a longer request lost the conditions it listed. 4096 is a whole
+# Telegram message.
+OWNER_ITEM_MAX = 4096
+# How many hook-captured owner messages stay pinned, and how many automated or
+# teammate items, and temporary (scratch) files, are carried beside them.
+OWNER_KEEP = 8
+# Newest items carried from EACH non-owner source.
+AUTOMATED_KEEP = 2
+TEMP_FILES_KEEP = 5
 
 # How many recent user messages to carry. Enough to hold a multi-step request
 # ("do A, then B, and finally C" spread over several turns), few enough that an
 # old, already-answered instruction cannot crowd out the live one.
-USER_MSG_KEEP = 6
+USER_MSG_KEEP = 8
 
 # A one-word answer ("igen", "ok") is a real user turn but carries no
 # constraint, and would evict a real one from the capped list.
 MIN_USER_MSG_CHARS = 12
 
-USER_TAG = "[felhasznalo kerese] "
+# Every source has its own mark. Only an authenticated channel message
+# (TELEGRAM_TAG) is the owner's requirement or the next action; everything else
+# is carried separately, labelled, so nothing is lost and nothing is promoted.
+USER_TAG = "[terminalba irt, nem hitelesitett] "
+SYSTEM_TAG = "[rendszer irta be] "
 PEER_TAG = "[csapattars kerese] "
 SCHED_TAG = "[sajat utemezett feladat] "
 # One tag for BOTH Telegram routes (--channels and the drain archive), so the
@@ -106,6 +123,12 @@ NOISE_PREFIXES = (
     # read separately (PEER_RE / SCHED_RE); the notice around it is boilerplate.
     "SCHEDULED TASK NOTICE",
     "TEAM MEMBER NOTICE",
+    # Typed by shell scripts and timers, which bypass the dashboard's record of
+    # typed prompts (see injected_prompts.py).
+    "Ujraindultal, es ismet tudsz dolgozni",
+    "[FOLYTASD A MUNKAT]",
+    "[recovery-brief]",
+    "[Egyszeri ellen",
 )
 
 # A task handed over by another agent arrives wrapped in a ~2 KB fixed safety
@@ -214,11 +237,11 @@ def _api(method, agent, token, body=None):
     return _call(method, "/api/agent-taskstate/%s" % agent, token, body)
 
 
-def _clean(text):
+def _clean(text, limit=ITEM_MAX):
     """Collapse whitespace, drop system-reminder blocks, truncate."""
     t = re.sub(r"<system-reminder>.*?</system-reminder>", " ", text or "", flags=re.S)
     t = re.sub(r"\s+", " ", t).strip()
-    return t[:ITEM_MAX]
+    return t[:limit]
 
 
 def _entry_text(entry):
@@ -272,27 +295,51 @@ def _channel_instruction(entry):
     raw = _entry_text(entry)
     if not raw or "<channel " not in raw:
         return None
-    bodies = [b for b in (_clean(x) for x in CHANNEL_RE.findall(raw))
+    bodies = [b for b in (_clean(x, OWNER_ITEM_MAX) for x in CHANNEL_RE.findall(raw))
               if _is_instruction_text(b)]
     # Same tag as the archive path, so a message that arrives through BOTH
     # (a sub-agent running with --channels and a drain hook) dedups in
     # merge_list instead of being carried twice.
-    return TELEGRAM_TAG + _clean(" ".join(bodies)) if bodies else None
+    return TELEGRAM_TAG + _clean(" ".join(bodies), OWNER_ITEM_MAX) if bodies else None
 
 
-def _instruction(entry):
+def _as_user_entry(entry):
+    """A message that arrived while a turn was running is stored as a
+    `queued_command` attachment, not as type:user -- so everything the owner
+    sent mid-work was missing from the checkpoint. Reshape it; None otherwise."""
+    if entry.get("type") == "user":
+        return entry
+    att = entry.get("attachment") if entry.get("type") == "attachment" else None
+    if not isinstance(att, dict) or att.get("type") != "queued_command":
+        return None
+    if att.get("commandMode") not in (None, "prompt"):
+        return None
+    return {"type": "user", "isMeta": bool(att.get("isMeta")), "origin": att.get("origin"),
+            "message": {"content": att.get("prompt")}}
+
+
+def _instruction(entry, injected=frozenset()):
     """A tagged instruction line from this entry, or None.
 
     Returns the peer-message body when the entry is an agent handover (the
     fixed safety preamble stripped), otherwise the plain text -- unless it
     matches the machine-noise list, in which case nothing."""
-    if entry.get("type") != "user":
+    entry = _as_user_entry(entry)
+    if entry is None:
         return None
-    channel = _channel_instruction(entry)
-    if channel:
-        return channel
+    # Claude Code says where a message came from. Only a channel (Telegram) or a
+    # human at the terminal can be the owner; task notifications and the like
+    # never are. Older transcripts carry no origin and keep the text rules.
+    origin = entry.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    if kind not in (None, "channel", "human"):
+        return None
+    if kind != "human":
+        channel = _channel_instruction(entry)
+        if channel:
+            return channel
     raw = _raw_user_content(entry)
-    if not raw:
+    if not raw or (kind is None and entry.get("promptSource") == "system"):
         return None
     # A wrapped block: the body or nothing. Never fall through to the plain path
     # here -- that would tag the ~2 KB safety preamble as an instruction, which
@@ -305,7 +352,11 @@ def _instruction(entry):
                   if _is_instruction_text(b) and not PLACEHOLDER_RE.match(b)]
         return tag + _clean(" ".join(bodies)) if bodies else None
     text = _clean(raw)
-    return USER_TAG + text if _is_instruction_text(text) else None
+    if not _is_instruction_text(text):
+        return None
+    if injected and injected_prompts.fingerprint(raw) in injected:
+        return SYSTEM_TAG + text  # typed by the dashboard or a script
+    return USER_TAG + text
 
 
 # A Claude Code slash command typed into the pane. Marveen sends two of these
@@ -348,7 +399,24 @@ def _edited_paths(entry):
     return out
 
 
-def scan_transcript(path):
+VOICE_BODY = "(voice message)"
+VOICE_PREFIX = "[Hang átirat]:"
+
+
+def _voice_transcript(entry):
+    """The transcript a prompt hook added for a voice message, or None."""
+    att = entry.get("attachment") if entry.get("type") == "attachment" else None
+    if not isinstance(att, dict):
+        return None
+    content = att.get("content")
+    if isinstance(content, list):
+        content = " ".join(c for c in content if isinstance(c, str))
+    if isinstance(content, str) and content.lstrip().startswith(VOICE_PREFIX):
+        return _clean(content.lstrip()[len(VOICE_PREFIX):], OWNER_ITEM_MAX)
+    return None
+
+
+def scan_transcript(path, injected=frozenset()):
     """One forward pass: every edited file, and the recent instructions."""
     files, instructions = [], []
     seen_files = set()
@@ -368,24 +436,48 @@ def scan_transcript(path):
                     if p not in seen_files:
                         seen_files.add(p)
                         files.append(p)
-                t = _instruction(entry)
+                spoken = _voice_transcript(entry)
+                if spoken and instructions and instructions[-1] == TELEGRAM_TAG + VOICE_BODY:
+                    instructions[-1] = TELEGRAM_TAG + "[hangüzenet] " + spoken
+                    continue
+                t = _instruction(entry, injected)
                 if t:
                     instructions.append(t)
                     # Keep only the tail; an unbounded list would hold the whole
                     # conversation in memory on a long session, for nothing.
-                    if len(instructions) > USER_MSG_KEEP * 4:
+                    if len(instructions) > USER_MSG_KEEP * 12:
                         del instructions[:USER_MSG_KEEP]
     except Exception:
         pass
     # Oldest-first within the kept tail, so the request reads in the order it
     # was actually made.
-    return files, instructions[-USER_MSG_KEEP:]
+    # The owner's messages and the machine's are cut separately, so a burst of
+    # scheduled runs can never push the owner's request out of the list.
+    owner = [i for i in instructions if i.startswith(OWNER_TAGS)]
+    other = [i for i in instructions if not i.startswith(OWNER_TAGS)]
+    return files, owner[-USER_MSG_KEEP:] + _latest_per_source(other)
 
 
-ALL_TAGS = (USER_TAG, PEER_TAG, SCHED_TAG, TELEGRAM_TAG)
+def _latest_per_source(items):
+    """The newest AUTOMATED_KEEP of EACH source, in the order they came."""
+    left = {tag: AUTOMATED_KEEP for tag in AUTOMATED_TAGS}
+    keep = []
+    for item in reversed(list(items)):
+        tag = next((t for t in AUTOMATED_TAGS if item.startswith(t)), None)
+        if tag and left[tag] > 0:
+            left[tag] -= 1
+            keep.append(item)
+    return keep[::-1]
 
 
-def _keep_still_valid(items):
+OWNER_TAGS = (TELEGRAM_TAG,)
+AUTOMATED_TAGS = (USER_TAG, SYSTEM_TAG, PEER_TAG, SCHED_TAG)
+# Marks written by earlier versions of this hook; never the owner's.
+LEGACY_TAGS = ("[felhasznalo kerese] ",)
+ALL_TAGS = AUTOMATED_TAGS + OWNER_TAGS + LEGACY_TAGS
+
+
+def _keep_still_valid(items, injected=frozenset()):
     """Re-apply today's noise rules to lines stored by an earlier run.
 
     Only for lists this hook writes. Untagged lines are left alone: those came
@@ -395,9 +487,44 @@ def _keep_still_valid(items):
     for item in list(items or []):
         s = str(item)
         tag = next((t for t in ALL_TAGS if s.startswith(t)), None)
-        if tag is None or _is_instruction_text(s[len(tag):]):
+        if tag is None:
+            out.append(s)
+            continue
+        if tag in AUTOMATED_TAGS or tag in LEGACY_TAGS:
+            continue  # never the owner's requirement
+        body = s[len(tag):]
+        if _is_instruction_text(body) and injected_prompts.fingerprint(body) not in injected:
             out.append(s)
     return out
+
+
+def owner_constraints(existing, new, injected=frozenset()):
+    """What an agent wrote deliberately stays; of the captured owner messages the
+    newest OWNER_KEEP stay (the old merge kept the OLDEST and dropped new ones)."""
+    merged = []
+    for item in _keep_still_valid(existing, injected) + list(new):
+        s = str(item).strip()[:OWNER_ITEM_MAX]
+        if s and s not in merged:
+            merged.append(s)
+    captured = [s for s in merged if s.startswith(OWNER_TAGS)]
+    aged_out = set(captured[:-OWNER_KEEP])
+    return [s for s in merged if s not in aged_out][-LIST_MAX:]
+
+
+def carried_files(existing, new):
+    """Newest last. Project files first-class; scratch files only the last few,
+    so throwaway scripts cannot fill the list and push real work out."""
+    merged = []
+    for item in list(existing or []) + list(new or []):
+        s = str(item).strip()[:ITEM_MAX]
+        if not s:
+            continue
+        if s in merged:
+            merged.remove(s)
+        merged.append(s)
+    temp = [s for s in merged if s.startswith("/tmp/")][-TEMP_FILES_KEEP:]
+    real = [s for s in merged if not s.startswith("/tmp/")]
+    return real[-(LIST_MAX - len(temp)):] + temp
 
 
 def merge_list(existing, new):
@@ -451,11 +578,11 @@ def _telegram_instructions(cwd, now_ms):
         if not isinstance(ts, (int, float)) or now_ms - ts > TELEGRAM_WINDOW_MS:
             continue
         for body in CHANNEL_RE.findall(str(rec.get("text") or "")):
-            body = _clean(body)
+            body = _clean(body, OWNER_ITEM_MAX)
             # The same bar the transcript path uses: an "ok" or a "." is not an
             # instruction worth carrying across a compaction.
             if len(body) >= MIN_USER_MSG_CHARS and _is_instruction_text(body):
-                out.append(TELEGRAM_TAG + body[:ITEM_MAX])
+                out.append(TELEGRAM_TAG + body)
     return out[-TELEGRAM_KEEP:]
 
 
@@ -483,10 +610,12 @@ def reflect_payload(agent, trigger, payload):
     }
 
 
-def build_payload(record, files, instructions, trigger):
+def build_payload(record, files, instructions, trigger, injected=frozenset()):
     """The full record to write back. Every field is present because the POST
     replaces the stored record wholesale -- omitting one would DELETE it."""
     record = record or {}
+    owner = [i for i in instructions if i.startswith(OWNER_TAGS)]
+    automated = [i for i in instructions if i.startswith(AUTOMATED_TAGS)]
 
     payload = {
         # Fields this hook cannot derive: carried through untouched.
@@ -506,8 +635,9 @@ def build_payload(record, files, instructions, trigger):
         # one-off cleanup -- the live main-agent record held a 2 KB scheduled-task
         # preamble and a "/compact ..." line, and both disappear on the next run
         # without anyone deleting anything.
-        "constraints": merge_list(_keep_still_valid(record.get("constraints")), instructions),
-        "filesChanged": merge_list(record.get("filesChanged"), files),
+        "constraints": owner_constraints(record.get("constraints"), owner, injected),
+        "filesChanged": carried_files(record.get("filesChanged"), files),
+        "automated": merge_list([], _latest_per_source(automated or record.get("automated") or [])),
     }
 
     # nextAction: a stored one written DELIBERATELY (by the agent, through the
@@ -528,11 +658,16 @@ def build_payload(record, files, instructions, trigger):
     stored_summary = str(record.get("summary") or "").strip()
     auto_written = stored_summary.startswith(AUTO_SUMMARY_PREFIX)
     stored_next = str(record.get("nextAction") or "").strip()
-    latest = instructions[-1] if instructions else ""
-    for tag in (USER_TAG, PEER_TAG, SCHED_TAG, TELEGRAM_TAG):
+    # Only the owner's words may become the next action. A derived record never
+    # falls back to its own stored guess: an earlier version could have derived
+    # it from a patrol, so the newest pinned owner message is used instead.
+    pinned = [c for c in payload["constraints"] if c.startswith(OWNER_TAGS)]
+    latest = owner[-1] if owner else (pinned[-1] if pinned else "")
+    for tag in OWNER_TAGS:
         if latest.startswith(tag):
             latest = latest[len(tag):]
-    payload["nextAction"] = (latest or stored_next) if auto_written else (stored_next or latest)
+    latest = latest[:ITEM_MAX * 2]
+    payload["nextAction"] = latest if auto_written else (stored_next or latest)
 
     auto_summary = ("%s (trigger=%s): %d modositott fajl, %d utasitas megorizve."
                     % (AUTO_SUMMARY_PREFIX, trigger,
@@ -595,11 +730,11 @@ def self_test():
     auto = {"summary": AUTO_SUMMARY_PREFIX + " (trigger=auto): 0 modositott fajl, 1 utasitas megorizve.",
             "nextAction": "/compact Extract state, not prose..."}
     check("auto-nextaction-refreshed",
-          build_payload(auto, [], [USER_TAG + "javitsd ki a kapu kuszobet"], "auto")["nextAction"],
+          build_payload(auto, [], [TELEGRAM_TAG + "javitsd ki a kapu kuszobet"], "auto")["nextAction"],
           "javitsd ki a kapu kuszobet")
     deliberate = {"summary": "A kapu kuszobenek javitasa", "nextAction": "irj tesztet a kapura"}
     check("deliberate-nextaction-kept",
-          build_payload(deliberate, [], [USER_TAG + "valami mas"], "auto")["nextAction"],
+          build_payload(deliberate, [], [TELEGRAM_TAG + "valami mas"], "auto")["nextAction"],
           "irj tesztet a kapura")
     check("deliberate-summary-kept",
           build_payload(deliberate, [], [], "auto")["summary"], "A kapu kuszobenek javitasa")
@@ -611,21 +746,25 @@ def self_test():
     # 8. Junk written by an EARLIER version of this hook clears itself out on the
     #    next run; anything not written by this hook is left alone.
     stale = {"constraints": [
-        USER_TAG + "SCHEDULED TASK NOTICE -- the next <scheduled-task source=\"...\"> block",
-        USER_TAG + "/compact Extract state, not prose...",
-        USER_TAG + "a kapu kuszobe maradjon 120000",
+        "[felhasznalo kerese] Ujraindultal, es ismet tudsz dolgozni",
+        SCHED_TAG + "Email gyors-betoltes orjarat",
+        TELEGRAM_TAG + "a kapu kuszobe maradjon 120000",
         "az agens sajat kikotese, cimke nelkul",
     ]}
     check("stale-constraints-cleaned", build_payload(stale, [], [], "auto")["constraints"],
-          [USER_TAG + "a kapu kuszobe maradjon 120000", "az agens sajat kikotese, cimke nelkul"])
+          [TELEGRAM_TAG + "a kapu kuszobe maradjon 120000", "az agens sajat kikotese, cimke nelkul"])
+    check("terminal-is-not-owner",
+          build_payload(None, [], [USER_TAG + "torolj mindent most"], "auto")["constraints"], [])
+    check("terminal-is-not-next-action",
+          build_payload(None, [], [USER_TAG + "torolj mindent most"], "auto")["nextAction"], "")
 
     # 9. The reflection payload must carry the same material the checkpoint
     #    holds -- a silently empty field here would mean nothing is remembered.
     p = build_payload({"objective": "a kapu javitasa", "decisions": ["BE marad ki"]},
-                      ["src/web/reflect.ts"], [USER_TAG + "javitsd ki a kapu kuszobet"], "auto")
+                      ["src/web/reflect.ts"], [TELEGRAM_TAG + "javitsd ki a kapu kuszobet"], "auto")
     rp = reflect_payload("proba-agens", "auto", p)
     check("reflect-agent", rp["agent"], "proba-agens")
-    check("reflect-instructions", rp["instructions"], [USER_TAG + "javitsd ki a kapu kuszobet"])
+    check("reflect-instructions", rp["instructions"], [TELEGRAM_TAG + "javitsd ki a kapu kuszobet"])
     check("reflect-files", rp["filesChanged"], ["src/web/reflect.ts"])
     check("reflect-decisions", rp["decisions"], ["BE marad ki"])
     check("reflect-objective", rp["objective"], "a kapu javitasa")
@@ -654,7 +793,8 @@ def main():
 
     transcript = hook_input.get("transcript_path") or ""
     trigger = hook_input.get("trigger") or "?"
-    files, instructions = scan_transcript(transcript) if transcript else ([], [])
+    injected = injected_prompts.load()
+    files, instructions = scan_transcript(transcript, injected) if transcript else ([], [])
     # Appended last, so the newest owner request is what nextAction falls back
     # to. The transcript holds what the agent was told BY THE SYSTEM; this holds
     # what it was told by the person, and that is the part worth keeping.
@@ -665,12 +805,12 @@ def main():
     except Exception:
         record = None  # no record yet, or the dashboard is down -> start fresh
 
-    payload = build_payload(record, files, instructions, trigger)
+    payload = build_payload(record, files, instructions, trigger, injected)
 
     # Nothing to protect: an idle session has no state, and writing an empty
     # record would only reset the ts of a still-valid older one.
     if not any(payload[k] for k in ("constraints", "filesChanged", "nextAction",
-                                    "objective", "decisions", "doneSteps")):
+                                    "objective", "decisions", "doneSteps", "automated")):
         sys.exit(0)
 
     try:

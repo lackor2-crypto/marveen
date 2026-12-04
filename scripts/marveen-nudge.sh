@@ -106,6 +106,7 @@ sleep 3
 # kontextus (kotelezo direktiva + NYITOTT KERDES) hordozza. Ez csak a kivalto.
 MSG="Ujraindultal, es ismet tudsz dolgozni (${REASON}). A session-inditasi kontextusodban ott a legutobbi beszelgetes es a NYITOTT KERDES. Nezd at, valaszolj a tulajdonos megvalaszolatlan uzenetere, es folytasd a felbehagyott munkat. Ha tenyleg nincs semmi teendo, ne irj Telegramra."
 
+python3 "$INSTALL_DIR/scripts/hooks/injected_prompts.py" "$MSG" || true
 tmux send-keys -t "$SESSION" -l "$MSG" 2>/dev/null || { log "send-keys FAILED ($REASON)"; exit 1; }
 sleep 1
 tmux send-keys -t "$SESSION" Enter 2>/dev/null || { log "Enter FAILED ($REASON)"; exit 1; }

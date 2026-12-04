@@ -71,13 +71,14 @@ export interface AgentTaskState {
   filesChanged: string[]     // file + what changed (the file itself stays on disk)
   exactValues: string[]      // numbers/paths/ports/versions, verbatim, never rounded
   openQuestions: string[]    // unresolved, still needs an answer
+  automated: string[]        // peer / scheduled work: NOT the owner's requirements (#1055)
   ts: number                 // epoch ms, written at PreCompact
   consumed: boolean          // set true AFTER a successful replay injection
 }
 
 /** The content-bearing half of a record: what emptiness and replay are judged on. */
 export type TaskStateContent = Pick<AgentTaskState, 'doneSteps' | 'alreadyDelegated' | 'nextAction' | 'pendingDecision'> &
-  Partial<Pick<AgentTaskState, 'objective' | 'phase' | 'constraints' | 'decisions' | 'rejected' | 'filesChanged' | 'exactValues' | 'openQuestions' | 'summary'>>
+  Partial<Pick<AgentTaskState, 'objective' | 'phase' | 'constraints' | 'decisions' | 'rejected' | 'filesChanged' | 'exactValues' | 'openQuestions' | 'automated' | 'summary'>>
 
 function sanitizeAgent(agent: string): string {
   // Defense: the agent name becomes a filename. Allow only the safe charset.
@@ -98,11 +99,14 @@ function asStringArray(v: unknown): string[] {
 // fields are therefore capped per item and per list -- one line each, index-like.
 const STATE_ITEM_MAX = 300
 const STATE_LIST_MAX = 25
+// The owner's own wording gets more room: cut at one line, a longer request lost
+// the very conditions it listed (#1055). Mirrored by precompact-checkpoint.py.
+const CONSTRAINT_ITEM_MAX = 4096
 
-function asStateList(v: unknown): string[] {
+function asStateList(v: unknown, itemMax: number = STATE_ITEM_MAX): string[] {
   if (!Array.isArray(v)) return []
   return v
-    .map((x) => String(x).trim().replace(/\s+/g, ' ').slice(0, STATE_ITEM_MAX))
+    .map((x) => String(x).trim().replace(/\s+/g, ' ').slice(0, itemMax))
     .filter(Boolean)
     .slice(0, STATE_LIST_MAX)
 }
@@ -121,7 +125,8 @@ export function isEmptyTaskState(r: TaskStateContent): boolean {
     !(r.rejected?.length) &&
     !(r.constraints?.length) &&
     !(r.filesChanged?.length) &&
-    !(r.openQuestions?.length)
+    !(r.openQuestions?.length) &&
+    !(r.automated?.length)
   )
 }
 
@@ -176,6 +181,7 @@ export function buildTaskStateInjection(r: AgentTaskState): string {
   if (r.decisions?.length) lines.push('DONTESEK (es miert):\n' + bullets(r.decisions))
   if (r.exactValues?.length) lines.push('PONTOS ERTEKEK (szo szerint, SOHA ne kerekitsd):\n' + bullets(r.exactValues))
   if (r.filesChanged?.length) lines.push('ERINTETT FAJLOK (a fajl maga a lemezen van, olvasd ujra ha kell):\n' + bullets(r.filesChanged))
+  if (r.automated?.length) lines.push('AUTOMATIKUS ES CSAPATTARS-FELADATOK (NEM a tulajdonos kikotese):\n' + bullets(r.automated))
   if (r.openQuestions?.length) lines.push('NYITOTT KERDESEK:\n' + bullets(r.openQuestions))
   if (r.pendingDecision.trim()) lines.push(`NYITOTT DONTES / BLOKKOLO: ${r.pendingDecision.trim()}`)
   if (r.nextAction.trim()) lines.push(`KOVETKEZO AKCIO (innen folytasd): ${r.nextAction.trim()}`)
@@ -196,12 +202,13 @@ export function readTaskState(agent: string): AgentTaskState | null {
       summary: String(raw.summary ?? '').trim(),
       objective: String(raw.objective ?? '').trim(),
       phase: String(raw.phase ?? '').trim(),
-      constraints: asStateList(raw.constraints),
+      constraints: asStateList(raw.constraints, CONSTRAINT_ITEM_MAX),
       decisions: asStateList(raw.decisions),
       rejected: asStateList(raw.rejected),
       filesChanged: asStateList(raw.filesChanged),
       exactValues: asStateList(raw.exactValues),
       openQuestions: asStateList(raw.openQuestions),
+      automated: asStateList(raw.automated),
       ts: typeof raw.ts === 'number' ? raw.ts : 0,
       consumed: raw.consumed === true,
     }
@@ -228,12 +235,13 @@ export function writeTaskState(
     summary: String(fields.summary ?? '').trim(),
     objective: String(fields.objective ?? '').trim(),
     phase: String(fields.phase ?? '').trim(),
-    constraints: asStateList(fields.constraints),
+    constraints: asStateList(fields.constraints, CONSTRAINT_ITEM_MAX),
     decisions: asStateList(fields.decisions),
     rejected: asStateList(fields.rejected),
     filesChanged: asStateList(fields.filesChanged),
     exactValues: asStateList(fields.exactValues),
     openQuestions: asStateList(fields.openQuestions),
+    automated: asStateList(fields.automated),
     ts: nowMs,
     consumed: false,
   }

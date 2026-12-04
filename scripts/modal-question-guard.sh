@@ -108,6 +108,7 @@ sleep 3
 # Megmondjuk a fo agensnek, mi tortent es mit csinaljon maskepp.
 MSG="$(ol "A panelben feltett valasztos kerdesedet feloldottam, mert az BLOKKOLTA az egesz munkamenetet: a tulajdonos Telegramon van, oda a menu NEM megy ki, tehat o nem is latta a kerdest -- csak azt latta, hogy nem valaszolsz. A kerdest tovabbitottam neki Telegramon. Mostantol ha dontes kell tole, KERDEZD MEG A CSATORNADON (reply tool) szamozott lehetosegekkel, es addig folytasd azt, ami e nelkul is haladhat. Panel-menut ne nyiss." \
   "I closed the multiple-choice question you asked in the panel, because it BLOCKED the whole session: the owner is on Telegram, the menu does NOT go out there, so they never saw the question -- they only saw that you do not answer. I forwarded the question to them on Telegram. From now on, when you need a decision from them, ASK ON YOUR CHANNEL (reply tool) with numbered options, and meanwhile continue whatever can progress without it. Do not open a panel menu.")"
+python3 "$INSTALL_DIR/scripts/hooks/injected_prompts.py" "$MSG" || true
 tmux send-keys -t "$SESSION" -l "$MSG" 2>/dev/null
 sleep 1
 tmux send-keys -t "$SESSION" Enter 2>/dev/null
