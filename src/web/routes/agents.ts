@@ -85,7 +85,7 @@ import {
   revokeInvite,
   agentChannelDir,
 } from '../channel-invites.js'
-import { hardRestartMarveenChannels } from '../channel-monitor.js'
+import { hardRestartMarveenChannels, sendAlert } from '../channel-monitor.js'
 import { isMainChannelsAgent, MAIN_CHANNELS_SESSION, withoutMainAgent } from '../main-agent.js'
 import {
   getProvider,
@@ -122,6 +122,7 @@ import { readActiveModelFromProjectDir, readContextReadingAsync, readContextRead
 import { mainAgentModelNow } from '../main-agent-model.js'
 import { isCompactionInFlight, markCompactionStarted, settleCompaction } from '../compaction-inflight.js'
 import { followUpManualCompaction } from '../manual-compact-followup.js'
+import { queueCompactionRetry, cancelCompactionRetry, retryAlertText } from '../compaction-retry.js'
 import { COMPACT_COMMAND } from '../../context-compaction-instructions.js'
 import { countPendingInbox } from '../context-clear.js'
 import { readGateConfig, readGateRunState, writeGateRunState } from '../context-restart-gate-store.js'
@@ -1632,6 +1633,37 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       logger.warn({ err, agent: name }, 'context-ceiling: send failed')
       json(res, { ok: false, error: 'send failed' }, 500)
     }
+    return true
+  }
+
+  // POST /api/agents/:name/compaction-retry -- result of the post-compaction
+  // check (#1055): "retry" queues the one /compact, "give-up" tells the owner,
+  // "cleared" drops whatever was still queued.
+  const retryMatch = path.match(/^\/api\/agents\/([^/]+)\/compaction-retry$/)
+  if (retryMatch && method === 'POST') {
+    const name = decodeURIComponent(retryMatch[1])
+    const isMain = isMainChannelsAgent(name)
+    if (!isMain && !existsSync(agentDir(name))) { json(res, { error: 'Agent not found' }, 404); return true }
+    let body: { outcome?: unknown; failed?: unknown }
+    try { body = JSON.parse((await readBody(req)).toString() || '{}') } catch { json(res, { error: 'invalid JSON' }, 400); return true }
+    const failed = Array.isArray(body.failed) ? body.failed.map(String).slice(0, 20) : []
+    if (body.outcome === 'retry') {
+      const session = isMain ? MAIN_CHANNELS_SESSION : agentSessionName(name)
+      const host = isMain ? null : readAgentRemoteHost(name)
+      void queueCompactionRetry(name, failed, {
+        send: async () => (await sendPromptToSession(session, COMPACT_COMMAND, host, {
+          waitForIdle: true, onBusyTimeout: 'abort', idleTimeoutMs: 4000,
+        })) !== 'aborted-busy',
+        alert: sendAlert,
+      })
+    } else if (body.outcome === 'give-up') {
+      cancelCompactionRetry(name)
+      logger.warn({ agent: name, failed }, 'compaction-retry: the retry failed too, stopping')
+      sendAlert(retryAlertText(name, 'gave-up', failed))
+    } else if (body.outcome === 'cleared') {
+      cancelCompactionRetry(name)
+    } else { json(res, { error: 'unknown outcome' }, 400); return true }
+    json(res, { ok: true })
     return true
   }
 

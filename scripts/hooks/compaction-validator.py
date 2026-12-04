@@ -29,6 +29,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import checkpoint_parts  # noqa: E402
+import compaction_retry  # noqa: E402
 
 # Categories worth flagging, in the order they matter. The label is what the
 # operator reads, so it says what was lost, not which field name holds it.
@@ -195,7 +196,12 @@ def main():
     next_action = str(record.get("nextAction") or "").strip()
     next_lost = bool(next_action) and not _item_present(next_action, summary_norm, summary_numbers)
 
+    failed = [c for c in checked if not c["ok"]]
+    # Only a check of real requirements moves the retry state.
+    retry = compaction_retry.advance(os.path.dirname(_log_path()), agent, bool(failed), trigger) if checked else "none"
+
     _log({
+        "retry": retry,
         "ts": int(time.time()), "agent": agent, "trigger": trigger,
         "summaryChars": len(summary), "checkpoint": True,
         "missing": {label: gone for label, gone in missing},
@@ -203,7 +209,15 @@ def main():
         "constraints": checked,
         "success": all(c["ok"] for c in checked),
     })
-    failed = [c for c in checked if not c["ok"]]
+    if retry in ("retry", "give-up", "cleared"):
+        sent = _report_retry(agent, token, retry, [c["id"] for c in failed])
+        if retry == "retry":
+            print("Egy automatikus ujratomoritest kertem." if sent else
+                  "HIBA: az automatikus ujratomoritest nem sikerult kerni (a felulet nem erheto el).")
+        elif retry == "give-up":
+            print("HIBA: az ujratomorites is sikertelen. Erre a tomoritesre tobb automatikus probalkozas nem lesz.")
+    elif retry == "unsaved":
+        print("HIBA: az ujraprobalkozas allapota nem menthato, ezert nem kertem ujratomoritest.")
     if failed:
         print("TOMORITES SIKERTELEN: %d kikotes a %d-bol hianyzik az osszefoglalobol (%s)."
               % (len(failed), len(checked), "; ".join("%s: %s" % (c["id"], c["why"]) for c in failed)))
@@ -225,10 +239,28 @@ def main():
     sys.exit(0)
 
 
+def _log_path():
+    return os.environ.get("MARVEEN_COMPACTION_LOG") or os.path.join(
+        _project_root(), "store", "compaction-quality.jsonl")
+
+
+def _report_retry(agent, token, outcome, failed_ids):
+    """Tell the dashboard; it sends the one /compact, or alerts the owner."""
+    try:
+        url = "http://localhost:%s/api/agents/%s/compaction-retry" % (_env_value("WEB_PORT", "3420"), agent)
+        req = urllib.request.Request(url, data=json.dumps({"outcome": outcome, "failed": failed_ids}).encode(),
+                                     method="POST")
+        req.add_header("Authorization", "Bearer " + token)
+        req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=5):
+            return True
+    except Exception:
+        return False
+
+
 def _log(entry):
     try:
-        path = os.environ.get("MARVEEN_COMPACTION_LOG") or os.path.join(
-            _project_root(), "store", "compaction-quality.jsonl")
+        path = _log_path()
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:
