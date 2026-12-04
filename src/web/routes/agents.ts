@@ -1650,16 +1650,26 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     if (body.outcome === 'retry') {
       const session = isMain ? MAIN_CHANNELS_SESSION : agentSessionName(name)
       const host = isMain ? null : readAgentRemoteHost(name)
+      const dir = isMain ? PROJECT_ROOT : agentDir(name)
+      const cfgDir = resolveAgentConfigDirForRead(name) ?? undefined
       void queueCompactionRetry(name, failed, {
-        send: async () => (await sendPromptToSession(session, COMPACT_COMMAND, host, {
-          waitForIdle: true, onBusyTimeout: 'abort', idleTimeoutMs: 4000,
-        })) !== 'aborted-busy',
+        // Same in-flight mark as every other /compact, so the gate cannot send a second one on top.
+        send: async () => {
+          if (isCompactionInFlight(name)) return false
+          const tokens = (await readContextReadingAsync(dir, cfgDir)).tokens
+          const r = await sendPromptToSession(session, COMPACT_COMMAND, host, {
+            waitForIdle: true, onBusyTimeout: 'abort', idleTimeoutMs: 4000,
+          })
+          if (r === 'aborted-busy') return false
+          markCompactionStarted(name, tokens)
+          return true
+        },
         alert: sendAlert,
       })
     } else if (body.outcome === 'give-up') {
-      cancelCompactionRetry(name)
-      logger.warn({ agent: name, failed }, 'compaction-retry: the retry failed too, stopping')
-      sendAlert(retryAlertText(name, 'gave-up', failed))
+      const unsent = cancelCompactionRetry(name)
+      logger.warn({ agent: name, failed, unsent }, 'compaction-retry: a second compaction failed too, stopping')
+      sendAlert(retryAlertText(name, unsent ? 'failed-before-send' : 'gave-up', failed))
     } else if (body.outcome === 'cleared') {
       cancelCompactionRetry(name)
     } else { json(res, { error: 'unknown outcome' }, 400); return true }

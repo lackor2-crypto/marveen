@@ -19,10 +19,15 @@ export interface RetryDeps {
 // or cancels it, so a queued /compact can never outlive its reason.
 const open = new Map<string, symbol>()
 
-export type RetryProblem = 'gave-up' | 'not-sent'
+export type RetryProblem = 'gave-up' | 'not-sent' | 'failed-before-send'
 
 export function retryAlertText(agent: string, problem: RetryProblem, failed: string[], lang: OwnerLang = ownerLang()): string {
   const ids = failed.length ? ` (${failed.join(', ')})` : ''
+  if (problem === 'failed-before-send') {
+    return lang === 'hu'
+      ? `🔴 ${agent}: egy közben lefutott tömörítés is hiányos lett${ids}; a saját ismétlés még nem indult el, és már nem is fog. A követelmények szó szerinti szövege visszatöltődött.`
+      : `🔴 ${agent}: another compaction ran meanwhile and is incomplete too${ids}; the queued repeat had not started and will not. The verbatim requirements were reloaded.`
+  }
   if (lang === 'hu') {
     return problem === 'gave-up'
       ? `🔴 ${agent}: a beszélgetés tömörítése az újrapróbálkozás után is hiányos${ids}. Erre a tömörítésre több automatikus próbálkozás nem lesz. A követelmények szó szerinti szövege visszatöltődött.`
@@ -33,7 +38,8 @@ export function retryAlertText(agent: string, problem: RetryProblem, failed: str
     : `🔴 ${agent}: the repeat of the incomplete compaction could not be started${ids}. The verbatim requirements were reloaded.`
 }
 
-export function cancelCompactionRetry(agent: string): void { open.delete(agent) }
+/** True when a repeat was still waiting to be sent. */
+export function cancelCompactionRetry(agent: string): boolean { return open.delete(agent) }
 
 export async function queueCompactionRetry(agent: string, failed: string[], deps: RetryDeps): Promise<void> {
   const mine = Symbol(agent)

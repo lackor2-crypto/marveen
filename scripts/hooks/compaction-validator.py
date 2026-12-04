@@ -211,6 +211,8 @@ def main():
     })
     if retry in ("retry", "give-up", "cleared"):
         sent = _report_retry(agent, token, retry, [c["id"] for c in failed])
+        if retry == "retry" and not sent:
+            compaction_retry.forget(os.path.dirname(_log_path()), agent)
         if retry == "retry":
             print("Egy automatikus ujratomoritest kertem." if sent else
                   "HIBA: az automatikus ujratomoritest nem sikerult kerni (a felulet nem erheto el).")

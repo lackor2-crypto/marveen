@@ -3,7 +3,7 @@
 // compaction event starts clean (owner's decision).
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { queueCompactionRetry, cancelCompactionRetry, retryAlertText } from '../web/compaction-retry.js'
@@ -48,6 +48,12 @@ describe('one automatic re-compaction per event (#1055)', () => {
     const out = actions(Array.from({ length: 6 }, (_, i): Step => [true, i % 2 ? 'manual' : 'auto']))
     out.forEach((a, i) => expect(a).toBe(i % 2 ? 'give-up' : 'retry'))
   })
+  it('a request that was never run expires: no false "the retry failed" later', () => {
+    const stale = JSON.stringify({ status: 'pending', ts: Math.floor(Date.now() / 1000) - 41 * 60 })
+    expect(actions([[true, 'manual']], stale)).toEqual(['retry'])
+    const fresh = JSON.stringify({ status: 'pending', ts: Math.floor(Date.now() / 1000) - 60 })
+    expect(actions([[true, 'manual']], fresh)).toEqual(['give-up'])
+  })
   it('an unreadable state file cannot start a cycle', () => {
     expect(actions([[true, 'manual']], '{broken')).toEqual(['give-up'])
   })
@@ -79,7 +85,7 @@ describe('the dashboard half (#1055)', () => {
     expect(d.log.alerts[0]).toContain('1a2b')
   })
   it('the alert exists in both languages', () => {
-    for (const problem of ['gave-up', 'not-sent'] as const) {
+    for (const problem of ['gave-up', 'not-sent', 'failed-before-send'] as const) {
       expect(retryAlertText('m', problem, [], 'hu')).toContain('szó szerinti')
       expect(retryAlertText('m', problem, [], 'en')).toContain('verbatim')
     }
@@ -87,6 +93,18 @@ describe('the dashboard half (#1055)', () => {
 })
 
 describe('the validator reports the outcome to the dashboard (#1055)', () => {
+  it('a request that did not reach the dashboard leaves nothing open', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'retry-lost-'))
+    try {
+      const r = spawnSync('python3', ['-c',
+        `import sys, json\nsys.path.insert(0, ${JSON.stringify(HOOKS)})\nimport compaction_retry as c\n`
+        + 'd = sys.argv[1]\nc.advance(d, "a", True, "auto")\nc.forget(d, "a")\nprint(c.advance(d, "a", True, "manual"))', dir],
+      { encoding: 'utf-8' })
+      expect(r.stdout.trim()).toBe('retry')
+      expect(readFileSync(path.join(HOOKS, 'compaction-validator.py'), 'utf-8')).toContain('compaction_retry.forget(')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('posts retry, then give-up, with the failed requirement', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'retry-hook-'))
     try {

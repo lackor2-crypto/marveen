@@ -9,7 +9,8 @@
 // wiring so the hook cannot silently stop being registered fleet-wide.
 import { createHash } from 'node:crypto'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createServer, type Server } from 'node:http'
@@ -21,6 +22,8 @@ const ROOT = join(__dirname, '..', '..')
 const HOOK = join(ROOT, 'scripts', 'hooks', 'compaction-validator.py')
 const HELPER = join(ROOT, 'scripts', 'checkpoint-state.sh')
 const AGENT = 'vitest-compaction-probe'
+// The hook writes its log and retry state next to each other: never into the checkout.
+const SCRATCH = mkdtempSync(join(tmpdir(), 'compaction-validator-'))
 
 // The hook resolves the agent from cwd (agents/<name>), so a probe cwd names the
 // probe agent without needing a real agent dir on disk.
@@ -69,11 +72,12 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  rmSync(SCRATCH, { recursive: true, force: true })
   await new Promise<void>((resolve) => server.close(() => resolve()))
 })
 
 function stubEnv(): NodeJS.ProcessEnv {
-  return { ...process.env, WEB_PORT: String(stubPort), MARVEEN_DASHBOARD_TOKEN: STUB_TOKEN }
+  return { ...process.env, WEB_PORT: String(stubPort), MARVEEN_DASHBOARD_TOKEN: STUB_TOKEN, MARVEEN_COMPACTION_LOG: join(SCRATCH, 'quality.jsonl') }
 }
 
 async function runHook(summary: string, trigger = 'auto'): Promise<string> {

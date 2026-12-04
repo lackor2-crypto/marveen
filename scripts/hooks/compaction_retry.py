@@ -10,6 +10,9 @@ sent by the dashboard once the agent is idle. This file holds only the rule
   failed, pending, auto         -> "retry"    (a new event; it gets its own one)
   passed                        -> state cleared
 
+An open request expires after PENDING_TTL: the dashboard stops trying at 30
+minutes, so an older "pending" was never run (lost on restart, deadline).
+
 A retry is always a manual /compact, so its result can never ask for another:
 there is no cycle. After "give-up" the next event starts clean.
 """
@@ -18,9 +21,14 @@ import os
 import time
 
 
-def decide(state, failed, trigger):
+PENDING_TTL = 40 * 60
+
+
+def decide(state, failed, trigger, now=None):
     """(new_state, action). Pure."""
-    pending = (state or {}).get("status") == "pending"
+    state = state or {}
+    now = time.time() if now is None else now
+    pending = state.get("status") == "pending" and now - state.get("ts", now) < PENDING_TTL
     if not failed:
         return {}, "cleared" if pending else "none"
     if pending and trigger != "auto":
@@ -28,10 +36,22 @@ def decide(state, failed, trigger):
     return {"status": "pending"}, "retry"
 
 
+def _path(directory, agent):
+    return os.path.join(directory, "compaction-retry-%s.json" % agent)
+
+
+def forget(directory, agent):
+    """The request never reached the dashboard: nothing is open."""
+    try:
+        os.remove(_path(directory, agent))
+    except OSError:
+        pass
+
+
 def advance(directory, agent, failed, trigger):
     """Apply one check result to the agent's stored state and return the action.
     A state that cannot be stored never asks for a retry: it could loop."""
-    path = os.path.join(directory, "compaction-retry-%s.json" % agent)
+    path = _path(directory, agent)
     try:
         with open(path, encoding="utf-8") as fh:
             state = json.load(fh)
