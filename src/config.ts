@@ -339,7 +339,7 @@ export const WEB_HOST = env['WEB_HOST'] ?? '127.0.0.1'
 // 100k-1M; 0 or an empty value disables the flag entirely.
 const AUTOCOMPACT_MIN = 100_000
 const AUTOCOMPACT_MAX = 1_000_000
-const autocompactRaw = parseInt(env['AUTOCOMPACT_TOKENS'] ?? '100000', 10)
+const autocompactRaw = parseInt(env['AUTOCOMPACT_TOKENS'] ?? '250000', 10)
 export const AUTOCOMPACT_TOKENS = Number.isFinite(autocompactRaw) && autocompactRaw > 0
   ? Math.min(AUTOCOMPACT_MAX, Math.max(AUTOCOMPACT_MIN, autocompactRaw))
   : 0

@@ -35,24 +35,29 @@ if [ ! -f "$SETTINGS" ]; then
 fi
 
 # Patch settings.json idempotently via Python (handles JSON parse + dedup)
-python3 - "$SETTINGS" "$DEST_HOOK" <<'PYEOF'
-import json, sys
+python3 - "$SETTINGS" "$DEST_HOOK" "$(dirname "$REPO_HOOK")" <<'PYEOF'
+import json, os, sys
 
-settings_path, hook_path = sys.argv[1], sys.argv[2]
+settings_path, hook_path, src_dir = sys.argv[1:4]
+sys.path.insert(0, src_dir)
+sys.dont_write_bytecode = True
+from settings_hook_dedupe import keep_one
 with open(settings_path) as f:
     cfg = json.load(f)
 
 hooks = cfg.setdefault('hooks', {})
 pre = hooks.setdefault('PreToolUse', [])
 
-# Already installed?
-for matcher in pre:
-    if matcher.get('matcher') != 'Read':
-        continue
-    for h in matcher.get('hooks', []):
-        if h.get('command') == hook_path:
-            print(f"⊙ Already in settings.json — skipping")
-            sys.exit(0)
+# Already installed, in any command form? Extra copies are removed on the way.
+present, removed = keep_one(pre, os.path.basename(hook_path), matcher='Read')
+if present:
+    if removed:
+        with open(settings_path, 'w') as f:
+            json.dump(cfg, f, indent=2, ensure_ascii=False)
+        print(f"✓ Removed {removed} duplicate registration(s)")
+    else:
+        print(f"⊙ Already in settings.json — skipping")
+    sys.exit(0)
 
 # Insert
 read_matcher = None

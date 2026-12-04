@@ -82,7 +82,7 @@ $ErrorActionPreference = 'Stop'
 # felderitesi korrel, es ezert veti ossze Marveen a repoban levo fajlbol
 # kiolvasott vart verzioval (src/web/code-worker-version.ts). Ha itt valtozik
 # valami, amit a szervernek is tudnia kell, EZT A SORT is emelni kell.
-$script:WorkerVersion = '2026-11-29.1'
+$script:WorkerVersion = '2026-12-04.1'
 $script:HostId = $env:COMPUTERNAME
 if (-not $script:HostId) { $script:HostId = 'windows' }
 $script:Project = $Project.Trim()
@@ -262,6 +262,33 @@ function Get-WslDistros {
 
 # `\\wsl.localhost\Ubuntu\home\boss\marveen` -> @{ Distro='Ubuntu'; Posix='/home/boss/marveen' }
 # `$null`, ha az utvonal nem ilyen alaku (windowsos vagy meghajtobetus ut).
+# #1055: the conversation-size ceiling for a task run. The dashboard sends the
+# number (`autocompactTokens`); it is passed only to a claude that knows the
+# flag, because an unknown flag would fail every task. A failed --help is not
+# remembered, so one bad moment does not switch the ceiling off for good.
+$script:AutocompactSupport = @{}
+function Get-AutocompactArg($Wsl, $Tokens) {
+  $n = 0
+  if (-not [int]::TryParse([string]$Tokens, [ref]$n) -or $n -lt 100000) { return '' }
+  $key = if ($Wsl) { 'wsl:' + $Wsl.Distro } else { 'windows' }
+  if (-not $script:AutocompactSupport.ContainsKey($key)) {
+    try {
+      $help = if ($Wsl) {
+        & wsl.exe -d $Wsl.Distro --shell-type login -- claude --help | Out-String
+      } else {
+        & (Resolve-ClaudeExe) --help | Out-String
+      }
+      if ([string]::IsNullOrWhiteSpace($help)) { throw 'claude --help gave no output' }
+      $script:AutocompactSupport[$key] = $help.Contains('--autocompact')
+    } catch {
+      Write-Log ("could not ask claude whether it knows --autocompact: {0}" -f $_.Exception.Message) 'WARN'
+      return ''
+    }
+  }
+  if ($script:AutocompactSupport[$key]) { return ' --autocompact ' + $n }
+  return ''
+}
+
 function ConvertFrom-WslUncPath {
   param([string]$Path)
   if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
@@ -1291,6 +1318,7 @@ function Invoke-CodeTask {
   # kimenetet. NE vedd ki: nelkule a WSL-oldali sessionokbe NEM lehet feladatot
   # futtatni (a windowsos claude.exe agon nem kell, ott a PATH rendben van).
   $wsl = ConvertFrom-WslUncPath -Path $workspace
+  $claudeArgs += Get-AutocompactArg $wsl $Task.autocompactTokens
 
   # The child is started DIRECTLY -- no cmd.exe, no .bat in between.
   # A batch file is read in the OEM codepage, so a user folder with an accented

@@ -286,6 +286,28 @@ export function upgradeLegacyHookCommands(
       }
     }
   }
+  // #1055: two forms of one script both become the template form above, so the
+  // hook would run twice. One copy per matcher stays.
+  for (const [event, tplEntries] of Object.entries(tplHooks)) {
+    const existEntries = existingHooks[event]
+    if (!Array.isArray(existEntries)) continue
+    const ours = new Set((tplEntries as HookEntry[]).flatMap((e) => (e.hooks ?? []).map((h) => h.command).filter(Boolean)))
+    const seen = new Set<string>()
+    for (const entry of [...(existEntries as HookEntry[])]) {
+      const before = entry.hooks ?? []
+      const kept = before.filter((h) => {
+        if (!h.command || !ours.has(h.command)) return true
+        const key = `${(entry as { matcher?: string }).matcher ?? ''}\n${h.command}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      if (kept.length === before.length) continue
+      changed = true
+      if (kept.length === 0) existEntries.splice(existEntries.indexOf(entry), 1)
+      else entry.hooks = kept
+    }
+  }
   return changed
 }
 
