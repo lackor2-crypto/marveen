@@ -1,7 +1,8 @@
 // Workspaces of a project (#1053, phase 1: data model only; NO live code reads or writes this yet).
-// `project_workspaces` lists the workspaces of a project (type from workspace-types.ts); `work_items.workspace_id` is a
-// NULLABLE column nothing writes: NULL = the project's administrative workspace, exactly how every work item behaves
-// today (no data migration, no data moved). `ensureWorkspaceModel()` is the ONE call made at startup; it creates the
+// `project_workspaces` lists the workspaces of a project (type from workspace-types.ts). The work_items table is NOT
+// touched in phase 1 (owner's decision B, Telegram 8601): the `work_items.workspace_id` column comes in phase 2, with a
+// separate plan, when development workspaces start to use it. NULL / missing = the administrative workspace, exactly
+// how every work item behaves today. `ensureWorkspaceModel()` is the ONE call made at startup; it creates the
 // tables of all four new modules (workspaces, specification history, card links, owner model). It is idempotent.
 import type Database from 'better-sqlite3'
 import { getDb } from './db.js'
@@ -36,14 +37,22 @@ export function ensureWorkspaceTablesOn(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_project_workspaces_project ON project_workspaces (project_id);
   `)
-  const hasItems = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_items'").get()
-  if (hasItems) {
-    const cols = new Set((db.prepare('PRAGMA table_info(work_items)').all() as { name: string }[]).map((c) => c.name))
-    if (!cols.has('workspace_id')) db.exec('ALTER TABLE work_items ADD COLUMN workspace_id TEXT')
-  }
+  dropUnusedWorkspaceIdColumn(db)
   ensureSpecTables(db)
   ensureCardSpecTables(db)
   ensureOwnerTables(db)
+}
+
+/**
+ * An earlier build (#2033) added a nullable `work_items.workspace_id` that nothing wrote. It changes the shape of every
+ * `SELECT *` work item row, so it is removed again -- but ONLY while it holds no value at all (never lose data).
+ */
+export function dropUnusedWorkspaceIdColumn(db: Database.Database): void {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_items'").get()) return
+  const cols = (db.prepare('PRAGMA table_info(work_items)').all() as { name: string }[]).map((c) => c.name)
+  if (!cols.includes('workspace_id')) return
+  const used = db.prepare('SELECT COUNT(*) AS n FROM work_items WHERE workspace_id IS NOT NULL').get() as { n: number }
+  if (used.n === 0) db.exec('ALTER TABLE work_items DROP COLUMN workspace_id')
 }
 
 /** The single startup call. */

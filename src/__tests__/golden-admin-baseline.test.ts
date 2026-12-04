@@ -28,15 +28,13 @@ import { callWorkbench } from './helpers/workbench-route-call.js'
 const GOLDEN = join(dirname(fileURLToPath(import.meta.url)), 'golden', 'admin-baseline.json')
 
 /** ids and times differ run to run: map them to stable placeholders, in order of first appearance. */
-function normalise(value: unknown, depot: string, dropWorkspaceId = false): string {
+function normalise(value: unknown, depot: string): string {
   const seen = new Map<string, string>()
   const placeholder = (m: string): string => {
     if (!seen.has(m)) seen.set(m, `<id${seen.size + 1}>`)
     return seen.get(m)!
   }
   const text = JSON.stringify(value, (k, v) => {
-    // After phase 1 a work item row may carry the new nullable column; the 'after' run proves it is the ONLY difference.
-    if (dropWorkspaceId && k === 'workspace_id' && v === null) return undefined
     if (typeof v === 'number' && (/_at$/.test(k) || k === 'ts' || k === 'since')) return '<ts>'
     return v
   }, 2)
@@ -63,7 +61,7 @@ function stableEvents(text: string): string {
 function cols(table: string): unknown {
   const rows = getDb().prepare(`PRAGMA table_info(${table})`).all() as { name: string; type: string; notnull: number; dflt_value: unknown; pk: number }[]
   // phase 1 adds exactly one nullable column here; the golden compares everything else.
-  return rows.filter((r) => !(table === 'work_items' && r.name === 'workspace_id')).map((r) => ({ name: r.name, type: r.type, notnull: r.notnull, dflt: r.dflt_value, pk: r.pk }))
+  return rows.map((r) => ({ name: r.name, type: r.type, notnull: r.notnull, dflt: r.dflt_value, pk: r.pk }))
 }
 
 async function scenario(depot: string, withWorkspaceModel = false): Promise<Record<string, unknown>> {
@@ -209,13 +207,13 @@ describe('golden: the administrative behaviour of the Workbench and the Kanban',
     }
   }, 60_000)
 
-  // The AFTER half: the same scenario with the whole workspace model created (tables, triggers, the new column).
-  // The administrative output must equal the recording; the new nullable column is the one tolerated difference.
-  it('is unchanged with the workspace model in place (only the new empty column may appear)', async () => {
+  // The AFTER half: the same scenario with the whole workspace model created (tables, triggers). The administrative
+  // output must equal the recording BYTE FOR BYTE: no filtering, no masking of any key.
+  it('is byte-for-byte unchanged with the workspace model in place', async () => {
     const depot = mkdtempSync(join(tmpdir(), 'marveen-golden-after-'))
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T10:00:00Z') })
     try {
-      const got = normalise(await scenario(depot, true), depot, true)
+      const got = normalise(await scenario(depot, true), depot)
       expect(got + '\n').toBe(readFileSync(GOLDEN, 'utf-8'))
     } finally {
       vi.useRealTimers()
