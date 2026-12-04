@@ -46,6 +46,7 @@ import re
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checkpoint_parts
 import injected_prompts  # noqa: E402
 
 # Tool calls that actually change a file. A file the agent merely READ is not
@@ -58,13 +59,9 @@ EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 # the local dedup compare the same strings the server will end up storing.
 ITEM_MAX = 300
 LIST_MAX = 25
-# The owner's own wording (CONSTRAINT_ITEM_MAX in agent-taskstate.ts): cut at 300
-# characters a longer request lost the conditions it listed. 4096 is a whole
-# Telegram message.
-OWNER_ITEM_MAX = 4096
-# OWNER_ITEM_MAX is the message itself; the source label in front of it must not
-# eat into it (CONSTRAINT_ITEM_MAX in agent-taskstate.ts mirrors this).
-OWNER_STORED_MAX = OWNER_ITEM_MAX + 64
+# The owner's own words are never cut (agent-taskstate.ts keeps them whole too):
+# a long message or voice transcript travels in several reload parts instead.
+OWNER_ITEM_MAX = None
 # How many hook-captured owner messages stay pinned, and how many automated or
 # teammate items, and temporary (scratch) files, are carried beside them.
 OWNER_KEEP = 8
@@ -508,7 +505,7 @@ def owner_constraints(existing, new, injected=frozenset()):
     newest OWNER_KEEP stay (the old merge kept the OLDEST and dropped new ones)."""
     merged = []
     for item in _keep_still_valid(existing, injected) + list(new):
-        s = str(item).strip()[:OWNER_STORED_MAX]
+        s = str(item).strip()
         if s and s not in merged:
             merged.append(s)
     captured = [s for s in merged if s.startswith(OWNER_TAGS)]
@@ -777,7 +774,37 @@ def self_test():
     print("precompact-checkpoint self-test: OK")
 
 
+def _snapshot_path(agent):
+    return os.path.join(checkpoint_parts.state_dir("precompact-snapshot"), "%s.json" % agent)
+
+
+def _print_instructions(snapshot, part, agent):
+    """Part `part` of what the summarizer is given (stdout of a PreCompact hook
+    is added to the compaction instructions; over 10,000 characters it is cut)."""
+    text = checkpoint_parts.compaction_instructions(
+        snapshot.get("constraints") or [], snapshot.get("automated") or [], snapshot.get("nextAction") or "")
+    framed = checkpoint_parts.render(text, part, _snapshot_path(agent))
+    if framed:
+        print(framed)
+
+
+def _wait_for_snapshot(agent, session, since, seconds=12):
+    """The checkpoint part 1 has just saved; parts run in parallel with it."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            with open(_snapshot_path(agent), encoding="utf-8") as f:
+                snap = json.load(f)
+            if snap.get("session") == session and snap.get("ts", 0) >= since:
+                return snap
+        except Exception:
+            pass
+        time.sleep(0.2)
+    return None
+
+
 def main():
+    started = time.time()
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test":
         self_test()
         sys.exit(0)
@@ -794,6 +821,15 @@ def main():
         sys.exit(0)
     token = _token()
     if not token:
+        sys.exit(0)
+
+    part = checkpoint_parts.part_arg(sys.argv)
+    session = hook_input.get("session_id") or ""
+    if part > 1:
+        time.sleep((part - 1) * checkpoint_parts.STAGGER_SECONDS)
+        snapshot = _wait_for_snapshot(agent, session, started - 10)
+        if snapshot:
+            _print_instructions(snapshot, part, agent)
         sys.exit(0)
 
     transcript = hook_input.get("transcript_path") or ""
@@ -823,6 +859,13 @@ def main():
     except Exception:
         sys.exit(0)  # dashboard unavailable -> stay quiet, never block
 
+    snapshot = {"session": session, "ts": time.time(), "constraints": payload["constraints"],
+                "automated": payload["automated"], "nextAction": payload["nextAction"]}
+    try:
+        checkpoint_parts.write_json(_snapshot_path(agent), snapshot)
+    except Exception:
+        pass  # only the later parts need it
+
     # Memory + skill reflection: the rebuilt other half of the old prompt. Any
     # failure here is invisible on purpose -- the checkpoint above is the part
     # that must survive, and this must never delay a compaction.
@@ -841,6 +884,7 @@ def main():
     print("Checkpoint mentve tomorites elott: %d fajl, %d kikotes, kovetkezo akcio %s.%s"
           % (len(payload["filesChanged"]), len(payload["constraints"]),
              "megvan" if payload["nextAction"] else "nincs", memory_note))
+    _print_instructions(snapshot, 1, agent)
     sys.exit(0)
 
 

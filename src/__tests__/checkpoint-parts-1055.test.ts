@@ -1,0 +1,185 @@
+// #1055: a reload over 10,000 characters reached the agent as a ~2 KB preview,
+// the summarizer never saw the checkpoint, and long voice transcripts were cut.
+import { describe, it, expect } from 'vitest'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import { createHash } from 'node:crypto'
+import { upgradeLegacyHookCommands } from '../web/agent-scaffold.js'
+
+const ROOT = join(__dirname, '..', '..')
+const hook = (n: string) => join(ROOT, 'scripts', 'hooks', n)
+const PART = /=== ELLENORZOPONT RESZ (\d+)\/(\d+) \[[0-9a-f]{8}\] ===\n([\s\S]*?)\n=== RESZ \1\/\2 VEGE ===/
+
+function run(script: string, args: string[], payload: object, env: Record<string, string>) {
+  return new Promise<{ code: number; out: string; err: string }>((resolve, reject) => {
+    const p = spawn('python3', [hook(script), ...args], { env: { ...process.env, ...env } })
+    let out = ''
+    let err = ''
+    p.stdout.on('data', (c) => { out += c })
+    p.stderr.on('data', (c) => { err += c })
+    p.on('error', reject)
+    p.on('exit', (code) => resolve({ code: code ?? 1, out, err }))
+    p.stdin.end(JSON.stringify(payload))
+  })
+}
+
+async function withDashboard(
+  answer: (method: string, url: string, body: string) => unknown,
+  work: (env: Record<string, string>, dir: string) => Promise<void>,
+) {
+  const dir = mkdtempSync(join(tmpdir(), 'parts-1055-'))
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify(answer(req.method!, req.url!, body) ?? { ok: true }))
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  try {
+    await work({
+      WEB_PORT: String((server.address() as AddressInfo).port),
+      MARVEEN_DASHBOARD_TOKEN: 'test',
+      MARVEEN_CHECKPOINT_DIR: join(dir, 'state'),
+      MARVEEN_INJECTED_PROMPTS: join(dir, 'injected.jsonl'),
+      MARVEEN_AGENT_ID: 'tester',
+      TELEGRAM_STATE_DIR: dir,
+    }, dir)
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const attachment = (text: string) =>
+  JSON.stringify({ type: 'attachment', attachment: { type: 'hook_additional_context', content: [text] } })
+
+// Longer than three parts, with accents, so a byte/character slip would show.
+const RELOAD = Array.from({ length: 900 }, (_, i) => `sor ${i}: árvíztűrő tükörfúrógép ${i * 7};`).join('\n')
+
+describe('the checkpoint travels in numbered parts (#1055)', () => {
+  it('reload: every part is under 8000, joined they equal the original, and the gate waits for all', async () => {
+    let consumed = 0
+    await withDashboard(
+      (method, url) => {
+        if (url.includes('/consume')) { consumed++; return { ok: true } }
+        return { additionalContext: RELOAD }
+      },
+      async (env, dir) => {
+        const start = { session_id: 's1', source: 'compact', cwd: ROOT }
+        const runs = await Promise.all(
+          Array.from({ length: 8 }, (_, i) => run('taskstate-replay.py', i ? ['--part', String(i + 1)] : [], start, env)),
+        )
+        const texts = runs.filter((r) => r.out.trim()).map((r) => JSON.parse(r.out).hookSpecificOutput.additionalContext as string)
+        const total = Math.ceil(RELOAD.length / 7500)
+        expect(texts.length).toBe(total)
+        expect(total).toBeGreaterThan(2)
+        for (const t of texts) expect(t.length).toBeLessThanOrEqual(8000)
+        expect(texts.map((t) => Number(PART.exec(t)![1]))).toEqual(Array.from({ length: total }, (_, i) => i + 1))
+        const joined = texts.map((t) => PART.exec(t)![3]).join('')
+        expect(joined).toBe(RELOAD)
+        expect(consumed).toBe(0) // not used up until every part is verified
+
+        const fullFile = join(env.MARVEEN_CHECKPOINT_DIR, 'tester.txt')
+        const note = join(env.MARVEEN_CHECKPOINT_DIR, 'tester.json')
+        expect(readFileSync(note, 'utf-8')).toContain(createHash('sha1').update(RELOAD).digest('hex'))
+        const transcript = join(dir, 't.jsonl')
+        const tool = { session_id: 's1', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, transcript_path: transcript }
+
+        writeFileSync(transcript, texts.slice(1).map(attachment).join('\n'))
+        const refused = await run('replay-verify.py', [], tool, env)
+        expect(refused.code).toBe(2)
+        expect(refused.err).toContain(fullFile)
+        // Reading only a slice of the file does not count; the whole read does.
+        expect((await run('replay-verify.py', [], { ...tool, tool_name: 'Read', tool_input: { file_path: fullFile, limit: 5 } }, env)).code).toBe(0)
+        expect(existsSync(note)).toBe(true)
+
+        // All there but out of order, or one character different: not a success.
+        writeFileSync(transcript, [...texts].reverse().map(attachment).join('\n'))
+        expect((await run('replay-verify.py', [], tool, env)).err).toContain('rossz sorrend')
+        writeFileSync(transcript, [texts[0].replace('árvíz', 'arvíz'), ...texts.slice(1)].map(attachment).join('\n'))
+        expect((await run('replay-verify.py', [], tool, env)).err).toContain('a szoveg elter')
+
+        writeFileSync(transcript, texts.map(attachment).join('\n'))
+        expect((await run('replay-verify.py', [], tool, env)).code).toBe(0)
+        expect(existsSync(note)).toBe(false)
+        expect(consumed).toBe(1)
+      },
+    )
+  }, 40000)
+
+  it('the summarizer gets all eight requirements and the automated section, from the saved record', async () => {
+    const owner = Array.from({ length: 8 }, (_, i) =>
+      `[tulajdonos Telegramon] Kikotes ${i + 1}: a hatar ${1000 + i} token. ` + 'reszlet '.repeat(300))
+    const long = 'Hangban mondott feltetel. ' + 'szo '.repeat(5000) + 'ATIRAT-VEGE'
+    let saved: any = null
+    await withDashboard(
+      (method, url, body) => {
+        if (method === 'GET') return { constraints: owner.slice(0, 7), automated: ['[csapattars kerese] nezd meg a naplot'] }
+        if (url.startsWith('/api/agent-taskstate/')) saved = JSON.parse(body)
+        return { ok: true }
+      },
+      async (env, dir) => {
+        const transcript = join(dir, 't.jsonl')
+        writeFileSync(transcript, [
+          { type: 'user', isMeta: true, origin: { kind: 'channel' }, message: { content: '<channel source="plugin:telegram:telegram">(voice message)</channel>' } },
+          { type: 'attachment', attachment: { type: 'hook_success', content: `[Hang átirat]: ${long}` } },
+        ].map((e) => JSON.stringify(e)).join('\n'))
+        const payload = { session_id: 's2', cwd: ROOT, transcript_path: transcript, trigger: 'auto' }
+        const runs = await Promise.all(
+          Array.from({ length: 8 }, (_, i) => run('precompact-checkpoint.py', i ? ['--part', String(i + 1)] : [], payload, env)),
+        )
+        // The long voice transcript is stored whole.
+        expect(saved.constraints.at(-1)).toContain('ATIRAT-VEGE')
+        expect(saved.constraints.at(-1).length).toBeGreaterThan(20000)
+        const parts = runs.map((r) => PART.exec(r.out)).filter(Boolean)
+        for (const r of runs) expect(r.out.length).toBeLessThan(10000)
+        const text = parts.map((m) => m![3]).join('')
+        expect(text.match(/--- KIKOTES [0-9a-f]{8} /g)!.length).toBe(saved.constraints.length)
+        expect(saved.constraints.length).toBe(8)
+        expect(text).toContain('ATIRAT-VEGE')
+        expect(text).toContain('=== AUTOMATIKUS')
+        expect(text).toContain('nezd meg a naplot')
+      },
+    )
+  }, 40000)
+
+  it('the validator checks each requirement and fails the compaction when one is missing', async () => {
+    const items = ['[tulajdonos Telegramon] A vezek legyen 217 000 tokennel.', '[tulajdonos Telegramon] A Drive maradjon valtozatlan.']
+    const id = (s: string) => createHash('sha1').update(s).digest('hex').slice(0, 8)
+    const line = (s: string, say: string) => `KIKOTES ${id(s)} | "${s.replace(/^\[[^\]]+\] /, '').slice(0, 60)}" | ${say}`
+    await withDashboard(
+      () => ({ constraints: items, nextAction: '' }),
+      async (env) => {
+        const check = (summary: string) =>
+          run('compaction-validator.py', [], { cwd: ROOT, trigger: 'auto', compact_summary: summary },
+            { ...env, MARVEEN_COMPACTION_LOG: join(env.MARVEEN_CHECKPOINT_DIR + '-q.jsonl') })
+        const all = [line(items[0], 'vezek 217000'), line(items[1], 'Drive marad')].join('\n')
+        expect((await check(all)).out).not.toContain('SIKERTELEN')
+        const one = await check(line(items[0], 'vezek 217000'))
+        expect(one.out).toContain('TOMORITES SIKERTELEN: 1 kikotes a 2-bol')
+        expect(one.out).toContain(id(items[1]))
+        expect((await check(all.replaceAll('217 000', '217').replaceAll('217000', '217'))).out).toContain('hianyzo szamok')
+      },
+    )
+  })
+
+  it('the hook sync keeps several parts of one script and still upgrades a legacy form', () => {
+    const script = hook('taskstate-replay.py') // must exist: a missing script is never registered
+    const tpl = { SessionStart: [{ hooks: [
+      { type: 'command', command: `python3 ${script}` },
+      { type: 'command', command: `python3 ${script} --part 2` },
+    ] }] }
+    const same = JSON.parse(JSON.stringify(tpl))
+    expect(upgradeLegacyHookCommands(same, tpl)).toBe(false)
+    expect(same).toEqual(tpl)
+    const legacy = { SessionStart: [{ hooks: [{ type: 'command', command: `/usr/bin/python3 ${script}` }] }] }
+    expect(upgradeLegacyHookCommands(legacy, tpl)).toBe(true)
+    expect(legacy.SessionStart[0].hooks.length).toBe(1)
+  })
+})
