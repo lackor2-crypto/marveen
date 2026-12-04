@@ -26,6 +26,9 @@ import os
 import json
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checkpoint_parts  # noqa: E402
+
 
 def _project_root():
     # scripts/hooks/ -> project root is two up.
@@ -107,9 +110,11 @@ def main():
             raise ValueError("hook payload is not a JSON object")
     except Exception:
         sys.exit(0)
-    agent = _agent_id_from_cwd(payload.get("cwd"))
+    # Whose session it is comes from the transcript, not from where the shell stands (#1055).
+    agent = (checkpoint_parts.session_agent(payload.get("transcript_path") or "", _project_root(), _main_agent_id())
+             or _agent_id_from_cwd(payload.get("cwd")))
     if not agent:
-        sys.exit(0)  # unknown cwd -> nothing to resume
+        sys.exit(0)  # unknown session -> nothing to resume
     token = _token()
     if not token:
         sys.exit(0)

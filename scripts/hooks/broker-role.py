@@ -36,6 +36,9 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checkpoint_parts  # noqa: E402
+
 
 def _project_root():
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -271,7 +274,10 @@ def main():
     except Exception:
         payload = {}
     cwd = payload.get("cwd") or os.getcwd()
-    me = _agent_id_from_cwd(cwd)
+    # Whose session it is comes from the transcript, not from where the shell stands (#1055).
+    me = (checkpoint_parts.session_agent(payload.get("transcript_path") or "", _project_root(),
+                                         _env_value("MAIN_AGENT_ID", "marveen"))
+          or _agent_id_from_cwd(cwd))
     if not me:
         sys.exit(0)
 

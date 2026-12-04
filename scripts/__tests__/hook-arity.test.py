@@ -44,7 +44,7 @@ def src(fname):
 check("ledger-live-drain unpacks a prefix slice",
       "= oq[:7]" in src("ledger-live-drain.py"))
 check("ledger-replay unpacks a prefix slice",
-      "= open_q[:6]" in src("ledger-replay.py"))
+      "= open_q[:4]" in src("ledger-replay.py"))
 check("ledger_lib.open_question unpacks a prefix slice",
       "= oq[:7]" in src("ledger_lib.py"))
 

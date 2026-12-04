@@ -27,6 +27,7 @@ import os
 import json
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checkpoint_parts  # noqa: E402
 import ledger_lib  # noqa: E402
 import startup_budget_lib  # noqa: E402
 
@@ -191,13 +192,17 @@ def _fit_output(transcript, open_q, owner, byte_budget):
 
 
 def main():
-    cwd = None
+    cwd = transcript_path = None
     try:
         payload = json.load(sys.stdin)
         cwd = payload.get("cwd")
+        transcript_path = payload.get("transcript_path")
     except Exception:
         pass
-    agent_id = ledger_lib.agent_id_from_cwd(cwd)
+    # Whose session it is comes from the transcript, not from where the shell stands (#1055).
+    agent_id = (checkpoint_parts.session_agent(transcript_path or "", ledger_lib._install_dir(),
+                                               ledger_lib.main_agent_id())
+                or ledger_lib.agent_id_from_cwd(cwd))
 
     try:
         rows = ledger_lib.recent(agent_id, _window_limit())

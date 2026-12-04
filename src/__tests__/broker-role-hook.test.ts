@@ -31,6 +31,7 @@ beforeAll(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'broker-hook-'))
   fs.mkdirSync(path.join(root, 'scripts', 'hooks'), { recursive: true })
   fs.copyFileSync(HOOK, path.join(root, 'scripts', 'hooks', 'broker-role.py'))
+  fs.copyFileSync(path.join(path.dirname(HOOK), 'checkpoint_parts.py'), path.join(root, 'scripts', 'hooks', 'checkpoint_parts.py'))
   fs.mkdirSync(path.join(root, 'store'))
   fs.mkdirSync(path.join(root, 'agents', 'worker'), { recursive: true })
   fs.writeFileSync(path.join(root, 'store', '.dashboard-token'), 'test-token')
