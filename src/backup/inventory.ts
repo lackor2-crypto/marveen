@@ -162,6 +162,8 @@ export const STORE_EXCLUDE: readonly (string | RegExp)[] = [
   'context-broker.json', /^context-guard-last-pane-/, 'context-restart-gate.json',
   'context-restart-gate-status.json', 'drive-delete-queue.json', 'linked-docs-missing.json', 'external-ops-last-run',
   'pr-ledger-status.json', 'agent-availability.json',
+  // #1044: the context watcher's latest result; the next run measures it again from the transcripts.
+  /^context-watch\.json(\.tmp)?$/,
   // #772: the last OpenRouter 402 the self-check shows -- the next chat call measures it again.
   'openrouter-credit.json',
   // #434: the live Workbench session's scratch cwd and its Claude session ids --
