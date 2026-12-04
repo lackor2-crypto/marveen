@@ -13,7 +13,8 @@ import { tmuxStderr } from '../web/tmux-stderr.js'
 const ROOT = join(__dirname, '..')
 const SITES: Array<[file: string, call: RegExp, site: string]> = [
   ['web/channel-monitor.ts', /\['has-session', '-t', exactTmuxTarget\(MAIN_CHANNELS_SESSION\)\][^\n]*stdio: \['ignore', 'pipe', 'pipe'\]/, 'channel-monitor.mainChannelsSessionExists'],
-  ['web/context-restart-gate-runner.ts', /\['list-panes', '-t', exactTmuxTarget\(session\), '-F', '#\{pane_pid\}'\],\s*\{[^}]*stdio: \['ignore', 'pipe', 'pipe'\]/, 'context-restart-gate-runner.getPanePid'],
+  ['web/context-restart-gate-runner.ts', // #1055: async execFile (promisified) -- it pipes stderr by itself, nothing leaks onto the dashboard's own.
+    /await run\(TMUX, \['list-panes', '-t', exactTmuxTarget\(session\), '-F', '#\{pane_pid\}'\],/, 'context-restart-gate-runner.getPanePid'],
   ['web/stuck-tool-call-watcher.ts', /\['list-panes', '-t', exactTmuxTarget\(session\), '-F', '#\{pane_pid\}'\], \{[^}]*stdio: \['ignore', 'pipe', 'pipe'\]/, 'stuck-tool-call-watcher.sampleMainClaudeCpuPercent'],
   ['web/agent-worker.ts', /\['kill-session', '-t', exactTmuxTarget\(ctx\.session\)\], \{[^}]*stdio: \['ignore', 'pipe', 'pipe'\]/, 'agent-worker.restart'],
   ['channel-coordinator/liveness.ts', /\['list-panes', '-t', exactTmuxTarget\(session\), '-F', '#\{pane_pid\}'\], \{[^}]*stdio: \['ignore', 'pipe', 'pipe'\]/, 'liveness.getClaudePidForSession'],
