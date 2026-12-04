@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { recordInjectedPrompt, INJECTED_PROMPTS_FILE } from '../web/injected-prompts.js'
-import { buildTaskStateInjection, type AgentTaskState } from '../web/agent-taskstate.js'
+import { buildTaskStateInjection, writeTaskState, clearTaskState, type AgentTaskState } from '../web/agent-taskstate.js'
 
 const ROOT = join(__dirname, '..', '..')
 const HOOK = join(ROOT, 'scripts', 'hooks', 'precompact-checkpoint.py')
@@ -103,6 +103,24 @@ describe('checkpoint keeps only the owner as the owner (#1055)', () => {
     ], [])
     expect(got.constraints[0]).toContain('UTOLSO-FELTETEL')
     expect(got.nextAction).toContain('a kepessegek listaja csak utana jojjon')
+  })
+
+  it('two messages in one delivery stay two items, each whole up to 4096 characters', async () => {
+    const first = 'ELSO '.padEnd(4096 - 5, 'a') + 'VEGE1'
+    const second = 'MASODIK feltetel: a Drive maradjon valtozatlan.'
+    const got = await runHook(
+      [user(`Stop hook feedback: ${channel(5, first)}\n${channel(6, second)}`, { isMeta: true })],
+      [],
+    )
+    expect(got.constraints).toEqual([`[tulajdonos Telegramon] ${first}`, `[tulajdonos Telegramon] ${second}`])
+    // The server must store it as long as the hook sends it.
+    const agent = `ckpt-1055-${process.pid}`
+    try {
+      const stored = writeTaskState(agent, { constraints: got.constraints }, Date.now())
+      expect(stored.constraints).toEqual(got.constraints)
+    } finally {
+      clearTaskState(agent)
+    }
   })
 
   it('cleans a record an earlier version polluted, and never keeps its guessed next action', async () => {
