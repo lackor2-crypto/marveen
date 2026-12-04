@@ -26,6 +26,7 @@ import { expectedWorkerVersion } from '../code-worker-version.js'
 import {
   CODE_PERMISSION_MODE, CODE_MODEL, CODE_WORKTREE_ROOT, PROJECT_ROOT,
   CODE_BOT_ALLOWED_CHAT_IDS, CODE_BOT_TOKEN,
+  AUTOCOMPACT_TOKENS,
 } from '../../config.js'
 import { codeBridgeEnabled } from '../code-bridge-switch.js'
 import { executorJobFor } from '../../windows-programs-install.js'
@@ -1646,6 +1647,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
 
     const dispatched = {
       ...task,
+      // #1055: the same built-in compaction ceiling the fleet agents start with (0 = off).
+      autocompactTokens: AUTOCOMPACT_TOKENS,
       workspacePath: wt.workspacePath,
       startFresh,
       prompt: withCodeTaskPreamble(task.prompt, {

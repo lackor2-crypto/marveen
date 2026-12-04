@@ -25,7 +25,7 @@ import {
 } from '../db.js'
 import { exactTmuxTarget } from './tmux-target.js'
 import {
-  decideGate,
+  decideGate, blockStreakStart,
   chooseReclaimAction,
   gateAlertText,
   type GateInputs,
@@ -628,23 +628,13 @@ async function checkAgent(name: string, nowMs: number): Promise<void> {
     }
 
     case 'block': {
-      // A kvota-fal ideje NEM szamit blokkolasi sorozatnak. A dontes maga soha
-      // nem eszkalal falnal (lasd context-restart-gate.ts), de az ora eddig
-      // futott tovabb alatta: a fal feloldasa utan az elso rendes mid-turn
-      // blokkolas AZONNAL riasztott volna, "4320 perce folyamatosan blokkolt"
-      // szoveggel -- vagyis pont az a felreertes szuletett volna ujra, ami miatt
-      // ez az ag keszult. A varakozas oraja a falhoz tartozik, nem az agenshez.
-      if (inputs.paneUsageLimited) {
-        if (runState.firstBlockedAt !== null) writeGateRunState(name, { ...runState, firstBlockedAt: null })
-        break
-      }
-      // Normal block: update firstBlockedAt if this is the first block in a streak.
-      const firstBlockedAt = runState.firstBlockedAt ?? (
-        // Only start the clock when we are above the threshold -- otherwise
-        // every idle agent would accumulate a never-expiring blocking streak.
-        inputs.contextTokens !== null && inputs.contextTokens >= cfg.thresholdTokens
-          ? nowMs
-          : null
+      // A kvota-fal ideje NEM szamit blokkolasi sorozatnak, es a sorozat veget
+      // is er, ha mar nincs mit blokkolni -- lasd blockStreakStart.
+      const firstBlockedAt = blockStreakStart(
+        runState.firstBlockedAt,
+        { reason: decision.reason, contextTokens: inputs.contextTokens, paneUsageLimited: inputs.paneUsageLimited },
+        cfg.thresholdTokens,
+        nowMs,
       )
       if (firstBlockedAt !== runState.firstBlockedAt) {
         writeGateRunState(name, { ...runState, firstBlockedAt })

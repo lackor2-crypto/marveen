@@ -95,25 +95,19 @@ if [ -z "$PY" ]; then
 fi
 
 # --- Patch settings.json idempotently --------------------------------------
-"$PY" - "$SETTINGS" "$PY" "$SUBMIT_HOOK" "$STOP_HOOK" "$REPLY_HOOK" <<'PYEOF'
-import json, sys
+"$PY" - "$SETTINGS" "$PY" "$SUBMIT_HOOK" "$STOP_HOOK" "$REPLY_HOOK" "$SRC_DIR" <<'PYEOF'
+import json, os, sys
 
-settings_path, py, submit_hook, stop_hook, reply_hook = sys.argv[1:6]
+settings_path, py, submit_hook, stop_hook, reply_hook, src_dir = sys.argv[1:7]
+sys.path.insert(0, src_dir)
+sys.dont_write_bytecode = True
+from settings_hook_dedupe import keep_one
 with open(settings_path) as f:
     cfg = json.load(f)
 hooks = cfg.setdefault('hooks', {})
 
 def cmd(path):
     return f"{py} {path}"
-
-def has_command(group_list, command, matcher=None):
-    for g in group_list:
-        if matcher is not None and g.get('matcher') != matcher:
-            continue
-        for h in g.get('hooks', []):
-            if h.get('command') == command:
-                return True
-    return False
 
 def find_group(group_list, matcher):
     for g in group_list:
@@ -123,9 +117,16 @@ def find_group(group_list, matcher):
 
 changed = False
 
+def registered(groups, script, matcher=None):
+    global changed
+    present, removed = keep_one(groups, os.path.basename(script), matcher)
+    if removed:
+        changed = True
+    return present
+
 # UserPromptSubmit (no matcher) -> placeholder
 ups = hooks.setdefault('UserPromptSubmit', [])
-if not has_command(ups, cmd(submit_hook)):
+if not registered(ups, submit_hook):
     grp = next((g for g in ups if 'matcher' not in g), None)
     if grp is None:
         grp = {'hooks': []}
@@ -136,7 +137,7 @@ if not has_command(ups, cmd(submit_hook)):
 
 # Stop (no matcher) -> clear fallback
 stop = hooks.setdefault('Stop', [])
-if not has_command(stop, cmd(stop_hook)):
+if not registered(stop, stop_hook):
     grp = next((g for g in stop if 'matcher' not in g), None)
     if grp is None:
         grp = {'hooks': []}
@@ -147,7 +148,7 @@ if not has_command(stop, cmd(stop_hook)):
 
 # PostToolUse(matcher="telegram.*reply") -> clear on reply
 post = hooks.setdefault('PostToolUse', [])
-if not has_command(post, cmd(reply_hook), matcher='telegram.*reply'):
+if not registered(post, reply_hook, matcher='telegram.*reply'):
     grp = find_group(post, 'telegram.*reply')
     if grp is None:
         grp = {'matcher': 'telegram.*reply', 'hooks': []}

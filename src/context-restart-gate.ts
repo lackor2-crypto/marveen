@@ -16,7 +16,7 @@
 // file read, or pane/process snapshot. The I/O lives in
 // src/web/context-restart-gate-runner.ts; this module only reasons.
 
-export const DEFAULT_THRESHOLD_TOKENS = 150_000
+export const DEFAULT_THRESHOLD_TOKENS = 146_000
 /**
  * Secondary floor, as a fraction of the model's own context window. The owner
  * locked the rule on 2026-08-10: "150k tokens OR 50% of the window, whichever
@@ -203,6 +203,24 @@ export interface GateDecision {
  *                        Used to escalate to 'block-alert' after the persistent
  *                        block threshold.
  */
+/** When the current blocking streak started, after a sweep that ended in a plain
+ *  block. A streak means "should be compacted and cannot be": it ends when the
+ *  agent is under the threshold, not running, or waiting for its quota window.
+ *  Without that end, a start time months old produced "blocked for 140749
+ *  minutes" the next time the agent was merely busy. */
+export function blockStreakStart(
+  previous: number | null,
+  seen: { reason: string; contextTokens: number | null; paneUsageLimited?: boolean },
+  thresholdTokens: number,
+  nowMs: number,
+): number | null {
+  if (seen.paneUsageLimited) return null
+  if (seen.reason.startsWith('agent-not-running') || seen.reason.startsWith('quota-blocked')) return null
+  if (seen.contextTokens !== null && seen.contextTokens < thresholdTokens) return null
+  // Only start the clock above the threshold; an unreadable size keeps it.
+  return previous ?? (seen.contextTokens !== null ? nowMs : null)
+}
+
 export function decideGate(
   inputs: GateInputs,
   cfg: GateConfig,
