@@ -5,12 +5,15 @@
 import { describe, it, expect } from 'vitest'
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, writeFileSync, rmSync, cpSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, cpSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { recordInjectedPrompt, INJECTED_PROMPTS_FILE } from '../web/injected-prompts.js'
-import { buildTaskStateInjection, writeTaskState, clearTaskState, type AgentTaskState } from '../web/agent-taskstate.js'
+import {
+  buildTaskStateInjection, writeTaskState, clearTaskState, readTaskState, sweepOrphanTaskStates, TASKSTATE_ARCHIVE_DIR,
+  type AgentTaskState,
+} from '../web/agent-taskstate.js'
 
 const ROOT = join(__dirname, '..', '..')
 const HOOK = join(ROOT, 'scripts', 'hooks', 'precompact-checkpoint.py')
@@ -23,10 +26,14 @@ const queued = (prompt: string, origin: object) =>
 const HUMAN = { origin: { kind: 'human' }, promptSource: 'typed' }
 const TG = { origin: { kind: 'channel', server: 'plugin:telegram:telegram' } }
 
-async function runHook(entries: object[], injected: string[], stored: object | null = null, fromScript: string[] = []) {
+async function runHook(
+  entries: object[], injected: string[], stored: object | null = null, fromScript: string[] = [],
+  drained = '', getStatus = 200,
+) {
   const dir = mkdtempSync(join(tmpdir(), 'ckpt-1055-'))
   const transcript = join(dir, 't.jsonl')
   writeFileSync(transcript, entries.map((e) => JSON.stringify(e)).join('\n') + '\n')
+  if (drained) writeFileSync(join(dir, 'inbox-delivered.jsonl'), drained)
   // The SAME writer the dashboard uses, so the two hashes cannot drift apart.
   for (const text of injected) await recordInjectedPrompt(text, dir)
   // ...and the shell scripts' writer, run the way the scripts run it.
@@ -42,6 +49,7 @@ async function runHook(entries: object[], injected: string[], stored: object | n
     req.on('end', () => {
       if (req.method === 'POST' && req.url!.startsWith('/api/agent-taskstate/')) written = JSON.parse(body)
       res.setHeader('Content-Type', 'application/json')
+      if (req.method === 'GET' && req.url!.startsWith('/api/agent-taskstate/')) res.statusCode = getStatus
       res.end(JSON.stringify(req.method === 'GET' ? stored : { ok: true }))
     })
   })
@@ -159,6 +167,60 @@ describe('checkpoint keeps only the owner as the owner (#1055)', () => {
       execFileSync('python3', [join(dir, 'watchdog-replay.py'), 's', 'a', '0', join(dir, 'msgs.json'), join(dir, 'log')], { stdio: 'pipe' })
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+// #1055 2B: every requirement of the owner stays, however many there are. The
+// list was cut in several places (8 in the merge and in the transcript scan, 25
+// in the merge and in the server, 4 on the drain route), and old records were
+// deleted outright.
+describe('no requirement of the owner is dropped (#1055 2B)', () => {
+  const body = (i: number) => `Kikotes ${String(i).padStart(3, '0')}: ez a feltetel maradjon meg.`
+  const tagged = (i: number) => `[tulajdonos Telegramon] ${body(i)}`
+  const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, k) => a + k)
+
+  it('keeps all of them: stored ones plus every one in the transcript, through the server too', async () => {
+    const got = await runHook(
+      range(31, 150).map((i) => user(channel(i, body(i)), { isMeta: true, ...TG })),
+      [],
+      { constraints: range(1, 30).map(tagged) },
+    )
+    expect(got.constraints).toEqual(range(1, 150).map(tagged))
+    const agent = `ckpt-1055-all-${process.pid}`
+    try {
+      writeTaskState(agent, { constraints: got.constraints }, Date.now())
+      expect(readTaskState(agent)!.constraints).toEqual(got.constraints)
+    } finally {
+      clearTaskState(agent)
+    }
+  })
+
+  it('keeps every message of the drain route within its time window', async () => {
+    const lines = range(1, 30).map((i) => JSON.stringify({ ts: Date.now(), text: channel(i, body(i)) }))
+    const got = await runHook([], [], null, [], lines.join('\n') + '\n')
+    expect(got.constraints).toEqual(range(1, 30).map(tagged))
+  })
+
+  it('writes nothing when the stored record cannot be read, so it is not overwritten', async () => {
+    const got = await runHook([user(channel(1, body(1)), { isMeta: true, ...TG })], [], null, [], '', 500)
+    expect(got).toBeNull()
+  })
+
+  it('the age sweep archives a record that holds requirements instead of deleting it', () => {
+    const agent = `ckpt-1055-old-${process.pid}`
+    const at = Date.now()
+    writeTaskState(agent, { constraints: [tagged(1)] }, 0)
+    let archived: string[] = []
+    try {
+      sweepOrphanTaskStates(at, 60_000)
+      expect(readTaskState(agent)).toBeNull()
+      archived = readdirSync(TASKSTATE_ARCHIVE_DIR).filter((f) => f.startsWith(`${agent}-`))
+      expect(archived).toHaveLength(1)
+      expect(JSON.parse(readFileSync(join(TASKSTATE_ARCHIVE_DIR, archived[0]), 'utf-8')).constraints).toEqual([tagged(1)])
+    } finally {
+      clearTaskState(agent)
+      for (const f of archived) rmSync(join(TASKSTATE_ARCHIVE_DIR, f))
     }
   })
 })

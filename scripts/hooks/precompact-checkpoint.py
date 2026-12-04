@@ -62,17 +62,16 @@ LIST_MAX = 25
 # The owner's own words are never cut (agent-taskstate.ts keeps them whole too):
 # a long message or voice transcript travels in several reload parts instead.
 OWNER_ITEM_MAX = None
-# How many hook-captured owner messages stay pinned, and how many automated or
-# teammate items, and temporary (scratch) files, are carried beside them.
-OWNER_KEEP = 8
+# The owner's requirements have NO count limit either: every one stays (#1055).
+# Only what is carried beside them is bounded: automated or teammate items, and
+# temporary (scratch) files.
 # Newest items carried from EACH non-owner source.
 AUTOMATED_KEEP = 2
 TEMP_FILES_KEEP = 5
 
-# How many recent user messages to carry. Enough to hold a multi-step request
-# ("do A, then B, and finally C" spread over several turns), few enough that an
-# old, already-answered instruction cannot crowd out the live one.
-USER_MSG_KEEP = 8
+# Machine-written entries held while the transcript is read, so a long session
+# does not keep every scheduled run in memory. The owner's messages are all kept.
+OTHER_BUFFER = 96
 
 # A one-word answer ("igen", "ok") is a real user turn but carries no
 # constraint, and would evict a real one from the capped list.
@@ -422,6 +421,7 @@ def scan_transcript(path, injected=frozenset()):
     """One forward pass: every edited file, and the recent instructions."""
     files, instructions = [], []
     seen_files = set()
+    machine = 0  # entries in `instructions` that are not the owner's
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -444,20 +444,25 @@ def scan_transcript(path, injected=frozenset()):
                     continue
                 t = _instruction(entry, injected)
                 if t:
-                    instructions.extend(t if isinstance(t, list) else [t])
-                    # Keep only the tail; an unbounded list would hold the whole
-                    # conversation in memory on a long session, for nothing.
-                    if len(instructions) > USER_MSG_KEEP * 12:
-                        del instructions[:USER_MSG_KEEP]
+                    added = t if isinstance(t, list) else [t]
+                    instructions.extend(added)
+                    machine += sum(1 for i in added if not i.startswith(OWNER_TAGS))
+                    if machine > OTHER_BUFFER * 2:
+                        drop = machine - OTHER_BUFFER
+                        machine, kept = OTHER_BUFFER, []
+                        for i in instructions:
+                            if drop and not i.startswith(OWNER_TAGS):
+                                drop -= 1
+                            else:
+                                kept.append(i)
+                        instructions = kept
     except Exception:
         pass
-    # Oldest-first within the kept tail, so the request reads in the order it
-    # was actually made.
-    # The owner's messages and the machine's are cut separately, so a burst of
-    # scheduled runs can never push the owner's request out of the list.
+    # Oldest-first, so the request reads in the order it was actually made. Only
+    # the machine's entries are cut; the owner's are all carried.
     owner = [i for i in instructions if i.startswith(OWNER_TAGS)]
     other = [i for i in instructions if not i.startswith(OWNER_TAGS)]
-    return files, owner[-USER_MSG_KEEP:] + _latest_per_source(other)
+    return files, owner + _latest_per_source(other)
 
 
 def _latest_per_source(items):
@@ -501,16 +506,14 @@ def _keep_still_valid(items, injected=frozenset()):
 
 
 def owner_constraints(existing, new, injected=frozenset()):
-    """What an agent wrote deliberately stays; of the captured owner messages the
-    newest OWNER_KEEP stay (the old merge kept the OLDEST and dropped new ones)."""
+    """Everything stays: what an agent wrote deliberately and every captured owner
+    message. No count limit; an entry leaves only if it was never the owner's."""
     merged = []
     for item in _keep_still_valid(existing, injected) + list(new):
         s = str(item).strip()
         if s and s not in merged:
             merged.append(s)
-    captured = [s for s in merged if s.startswith(OWNER_TAGS)]
-    aged_out = set(captured[:-OWNER_KEEP])
-    return [s for s in merged if s not in aged_out][-LIST_MAX:]
+    return merged
 
 
 def carried_files(existing, new):
@@ -549,7 +552,6 @@ def merge_list(existing, new):
 # is about to discard -- the owner's actual requests were the one thing this
 # checkpoint could not save.
 TELEGRAM_ARCHIVE = os.path.join(".claude", "channels", "telegram", "inbox-delivered.jsonl")
-TELEGRAM_KEEP = 4
 # Only messages from the current stretch of work. An hour is long enough to
 # cover a task that has been compacted several times, short enough that a
 # checkpoint never resurrects yesterday's instruction as today's next action.
@@ -568,7 +570,7 @@ def _telegram_instructions(cwd, now_ms):
         with open(path, encoding="utf-8") as f:
             # Small file by construction (capped at 200 lines by the drain), so
             # reading it whole is cheaper than seeking.
-            lines = f.readlines()[-TELEGRAM_KEEP * 4:]
+            lines = f.readlines()
     except Exception:
         return out
     for line in lines:
@@ -585,7 +587,7 @@ def _telegram_instructions(cwd, now_ms):
             # instruction worth carrying across a compaction.
             if len(body) >= MIN_USER_MSG_CHARS and _is_instruction_text(body):
                 out.append(TELEGRAM_TAG + body)
-    return out[-TELEGRAM_KEEP:]
+    return out
 
 
 # The marker that says "this record was written by this hook, not by an agent
@@ -866,7 +868,9 @@ def main():
     try:
         record = _api("GET", agent, token)
     except Exception:
-        record = None  # no record yet, or the dashboard is down -> start fresh
+        # No record answers null, so this is a failed read. The POST replaces the
+        # record wholesale: writing now would drop every stored requirement.
+        sys.exit(0)
 
     payload = build_payload(record, files, instructions, trigger, injected)
 

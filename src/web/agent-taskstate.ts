@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROJECT_ROOT } from '../config.js'
 import { atomicWriteFileSync } from './atomic-write.js'
@@ -99,16 +99,16 @@ function asStringArray(v: unknown): string[] {
 // fields are therefore capped per item and per list -- one line each, index-like.
 const STATE_ITEM_MAX = 300
 const STATE_LIST_MAX = 25
-// The owner's own wording is never cut: a shortened request lost the very
-// conditions it listed (#1055). The reload goes up in parts instead.
-const CONSTRAINT_ITEM_MAX = Number.POSITIVE_INFINITY
+// The owner's requirements are never cut, in length or in number: a shortened
+// request lost the very conditions it listed (#1055). The reload goes up in parts.
+const CONSTRAINT_MAX = Number.POSITIVE_INFINITY
 
-function asStateList(v: unknown, itemMax: number = STATE_ITEM_MAX): string[] {
+function asStateList(v: unknown, itemMax: number = STATE_ITEM_MAX, listMax: number = STATE_LIST_MAX): string[] {
   if (!Array.isArray(v)) return []
   return v
     .map((x) => String(x).trim().replace(/\s+/g, ' ').slice(0, itemMax))
     .filter(Boolean)
-    .slice(0, STATE_LIST_MAX)
+    .slice(0, listMax)
 }
 
 /** True when the record carries no actual in-flight task (so nothing to replay). */
@@ -202,7 +202,7 @@ export function readTaskState(agent: string): AgentTaskState | null {
       summary: String(raw.summary ?? '').trim(),
       objective: String(raw.objective ?? '').trim(),
       phase: String(raw.phase ?? '').trim(),
-      constraints: asStateList(raw.constraints, CONSTRAINT_ITEM_MAX),
+      constraints: asStateList(raw.constraints, CONSTRAINT_MAX, CONSTRAINT_MAX),
       decisions: asStateList(raw.decisions),
       rejected: asStateList(raw.rejected),
       filesChanged: asStateList(raw.filesChanged),
@@ -235,7 +235,7 @@ export function writeTaskState(
     summary: String(fields.summary ?? '').trim(),
     objective: String(fields.objective ?? '').trim(),
     phase: String(fields.phase ?? '').trim(),
-    constraints: asStateList(fields.constraints, CONSTRAINT_ITEM_MAX),
+    constraints: asStateList(fields.constraints, CONSTRAINT_MAX, CONSTRAINT_MAX),
     decisions: asStateList(fields.decisions),
     rejected: asStateList(fields.rejected),
     filesChanged: asStateList(fields.filesChanged),
@@ -262,20 +262,29 @@ export function clearTaskState(agent: string): void {
   try { if (existsSync(path)) unlinkSync(path) } catch { /* best effort */ }
 }
 
-// Orphan sweep: drop records older than the TTL. Cheap, opportunistic.
+// Where the sweep puts an old record that still holds requirements.
+export const TASKSTATE_ARCHIVE_DIR = join(STORE_DIR, 'archive')
+
+// Orphan sweep: drop records older than the TTL. Cheap, opportunistic. A record
+// with requirements, or one that cannot be read, is moved aside, never deleted.
 export function sweepOrphanTaskStates(nowMs: number, ttlMs: number = TASKSTATE_TTL_MS): number {
   if (!existsSync(STORE_DIR)) return 0
   let swept = 0
+  const archive = (f: string): void => {
+    mkdirSync(TASKSTATE_ARCHIVE_DIR, { recursive: true })
+    renameSync(join(STORE_DIR, f), join(TASKSTATE_ARCHIVE_DIR, `${f.slice(0, -'.json'.length)}-${nowMs}.json`))
+  }
   for (const f of readdirSync(STORE_DIR)) {
     if (!f.endsWith('.json')) continue
     try {
       const raw = JSON.parse(readFileSync(join(STORE_DIR, f), 'utf-8')) as Partial<AgentTaskState>
       if (typeof raw.ts !== 'number' || nowMs - raw.ts > ttlMs) {
-        unlinkSync(join(STORE_DIR, f))
+        if (raw.constraints?.length) archive(f)
+        else unlinkSync(join(STORE_DIR, f))
         swept++
       }
     } catch {
-      try { unlinkSync(join(STORE_DIR, f)) ; swept++ } catch { /* ignore */ }
+      try { archive(f); swept++ } catch { /* ignore */ }
     }
   }
   return swept
