@@ -6283,8 +6283,8 @@ function contextControlsHtml(name, contextTokens = null, running = true, context
 // three be configured around a number nobody could see.
 //
 // Both numbers are printed: what is configured, and where it ACTUALLY fires.
-// Measured on this install at ~69% of the setting (46 compactions, mean 69207
-// tokens at a 100k setting), and that gap is the whole reason the gates never
+// Measured on this install at about 33k below the setting (mean 69207 tokens at
+// a 100k setting, 209-217k at 250k), and that gap is the whole reason the gates never
 // ran -- thresholds of 50k-200k sat above a CLI that was compacting at 69k.
 //
 // The value is passed to the CLI at LAUNCH, so a running agent keeps the one it

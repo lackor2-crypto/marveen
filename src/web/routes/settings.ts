@@ -10,7 +10,7 @@ import { isRestartPending, targetKind, decideRestartPending } from '../../settin
 import type { PendingSessionScope } from '../../settings-restart-pending.js'
 import { logConfigChange, getLastConfigChangeAt, getConfigValueAt } from '../../db.js'
 import { setStoreWriteActor } from '../../store-watcher.js'
-import { readGateConfig, writeGateConfig } from '../context-restart-gate-store.js'
+import { readGateConfig, writeGateConfig, forgetBlockStreak } from '../context-restart-gate-store.js'
 import { ensureSweepScheduled } from '../context-restart-gate-runner.js'
 import { BROKER_ROLE_IDS, assignRole, type BrokerRoleId } from '../../context-broker.js'
 import { getCodeSession } from '../code-bridge-store.js'
@@ -345,7 +345,7 @@ export async function tryHandleSettings(ctx: RouteContext): Promise<boolean> {
         agent: name,
         ...readGateConfig(name),
         autocompactRunning: running,
-        // The 69% figure stays server-side, like maxGateTokens: one place owns
+        // The reserve figure stays server-side, like maxGateTokens: one place owns
         // it, so a measurement that moves does not have to be found twice.
         autocompactRunningFiresAt: running === null ? null : effectiveAutocompactTokens(running),
       }
@@ -401,6 +401,7 @@ export async function tryHandleSettings(ctx: RouteContext): Promise<boolean> {
       // writeGateConfig normalizes (enabled must be strictly true; thresholdTokens
       // a positive int, else the documented default), so partial/garbage input
       // can never produce a half-valid config on disk.
+      const wasEnabled = readGateConfig(agent).enabled
       const saved = writeGateConfig(agent, {
         enabled: body?.enabled,
         thresholdTokens: body?.thresholdTokens,
@@ -409,6 +410,7 @@ export async function tryHandleSettings(ctx: RouteContext): Promise<boolean> {
       // sweep loop dead until the next dashboard restart -- scheduleSweep stops
       // rescheduling itself the moment it sees a disabled config, and nothing
       // else ever restarts it. Kanban 2f7b6d4f, usalackor 2026-08-23.
+      if (!wasEnabled && saved.enabled) forgetBlockStreak(agent)
       ensureSweepScheduled(agent)
       logger.info({ agent, saved }, 'Context-restart gate config updated')
       json(res, { ok: true, agent, config: saved })

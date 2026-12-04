@@ -11,9 +11,15 @@
 // implementer/checker), mert az nem valodi flotta-ugynok, nem tud kontextust
 // osszeallitani masoknak.
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { Readable } from 'node:stream'
 import type http from 'node:http'
+
+// The role store lives under PROJECT_ROOT/store: without its own folder a second run in the same checkout read the
+// roles the first run had saved, and failed (#1055).
+const root = vi.hoisted(() => require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'broker-route-')) as string)
+vi.mock('../config.js', async (orig) => ({ ...(await orig<typeof import('../config.js')>()), PROJECT_ROOT: root }))
+import { rmSync, mkdirSync } from 'node:fs'
 import { initDatabase } from '../db.js'
 import { resetCodeBridgeTablesForTests, upsertCodeSession } from '../web/code-bridge-store.js'
 import { tryHandleSettings } from '../web/routes/settings.js'
@@ -21,6 +27,8 @@ import { tryHandleSettings } from '../web/routes/settings.js'
 const WS = 'C:\\ws\\tozsde'
 
 beforeEach(() => {
+  rmSync(root + '/store', { recursive: true, force: true })
+  mkdirSync(root + '/store', { recursive: true })
   initDatabase(':memory:')
   resetCodeBridgeTablesForTests()
 })

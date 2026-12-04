@@ -118,7 +118,7 @@ import {
 import { addDesiredAgent, getDesiredAgents, removeDesiredAgent } from '../agent-desired-state.js'
 import { RemoteStatusCache, BackgroundCache } from '../remote-status-cache.js'
 import type { AgentRunState } from '../ssh-tmux.js'
-import { readActiveModelFromProjectDir, readContextReadingFromProjectDir, readContextTokensFromProjectDir } from '../active-model.js'
+import { readActiveModelFromProjectDir, readContextReadingAsync, readContextReadingFromProjectDir, readContextTokensFromProjectDir } from '../active-model.js'
 import { mainAgentModelNow } from '../main-agent-model.js'
 import { isCompactionInFlight, markCompactionStarted, settleCompaction } from '../compaction-inflight.js'
 import { followUpManualCompaction } from '../manual-compact-followup.js'
@@ -1574,7 +1574,8 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     const dir = isMain ? PROJECT_ROOT : agentDir(name)
     const cfgDir = resolveAgentConfigDirForRead(name) ?? undefined
     const readTokens = () => readContextReadingFromProjectDir(dir, cfgDir).tokens
-    const tokens = readTokens()
+    // This runs at the end of every turn: list the transcript folder off the main thread (#1055).
+    const tokens = (await readContextReadingAsync(dir, cfgDir)).tokens
     if (tokens === null) { json(res, { ok: true, action: 'none', reason: 'context-unmeasurable' }); return true }
     if (tokens < cfg.thresholdTokens) {
       json(res, { ok: true, action: 'none', reason: `under-threshold (${tokens} < ${cfg.thresholdTokens})`, contextTokens: tokens })

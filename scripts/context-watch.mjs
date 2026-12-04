@@ -3,9 +3,10 @@
 // how big the context was per request, how much of it was tool results, hook text, repeated text.
 // Read-only: it never changes a transcript. Pure functions are exported for the test; the CLI prints a report.
 //
-//   node scripts/context-watch.mjs [--dir <projects dir>] [--since <ISO date>] [--json]
+//   node scripts/context-watch.mjs [--dir <projects dir>] [--also <projects dir>]... [--since <ISO date>] [--json]
 //
-// Without --dir it looks in $CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects) and in every ~/.claude-*/projects.
+// Without --dir it looks in $CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects), in every ~/.claude-*/projects, and
+// in every --also folder: an agent with its own account keeps its transcripts outside the home folder.
 import { readdirSync, readFileSync, statSync, existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -91,9 +92,9 @@ export function parseJsonl(text) {
   return rows
 }
 
-function projectDirs(arg) {
+function projectDirs(arg, also = []) {
   if (arg) return [arg]
-  const dirs = []
+  const dirs = [...also]
   if (process.env.CLAUDE_CONFIG_DIR) dirs.push(join(process.env.CLAUDE_CONFIG_DIR, 'projects'))
   const home = homedir()
   for (const n of readdirSync(home)) if (n === '.claude' || n.startsWith('.claude-')) dirs.push(join(home, n, 'projects'))
@@ -105,9 +106,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined }
   const since = opt('--since')
   const asJson = args.includes('--json')
+  const also = args.flatMap((a, i) => (a === '--also' && args[i + 1] ? [args[i + 1]] : []))
   const rows = []
   const seen = new Set() // the same transcript can be reachable from two config folders (a link): it counts once
-  for (const dir of projectDirs(opt('--dir'))) {
+  for (const dir of projectDirs(opt('--dir'), also)) {
     for (const t of listTranscripts(dir)) {
       if (since && t.mtime < Date.parse(since)) continue
       const id = realpathSync(t.file)

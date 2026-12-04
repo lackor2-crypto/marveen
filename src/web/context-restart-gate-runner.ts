@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { logger } from '../logger.js'
 import { tmuxStderr } from './tmux-stderr.js'
 import { MAIN_AGENT_ID, PROJECT_ROOT } from '../config.js'
@@ -8,14 +9,14 @@ import { listAgentNames } from './agent-config.js'
 import { agentSessionName, capturePaneStrippedAsync } from './agent-process.js'
 import { detectPaneState } from '../pane-state.js'
 import { detectsUsageLimit, usageLimitResetText } from '../model-fallback.js'
-import { readContextReadingFromProjectDir } from './active-model.js'
+import { readContextReadingAsync } from './active-model.js'
 import { markCompactionStarted, isCompactionInFlight } from './compaction-inflight.js'
 import { COMPACT_COMMAND } from '../context-compaction-instructions.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
 import { withSessionSendLock } from './session-send-lock.js'
 import { getHardGuardPhase } from './context-guard-runner.js'
 import { resolveAgentConfigDirForRead } from './claude-plans.js'
-import { readGateConfig, readGateRunState, readGateStatus, writeGateRunState, writeGateStatus } from './context-restart-gate-store.js'
+import { readGateConfig, readGateRunState, readGateStatus, writeGateRunState, writeGateStatus, forgetBlockStreak } from './context-restart-gate-store.js'
 import {
   getDispatchedPendingStats,
   GATE_ALERT_ORIGIN_NOTE,
@@ -26,6 +27,7 @@ import { exactTmuxTarget } from './tmux-target.js'
 import {
   decideGate,
   chooseReclaimAction,
+  gateAlertText,
   type GateInputs,
 } from '../context-restart-gate.js'
 
@@ -175,13 +177,17 @@ function capturePaneOrNull(session: string): Promise<string | null> {
 //
 // On ps failure for any PID: fail-closed (return null → decideGate blocks).
 
-function getPanePid(session: string): number | null {
+// Every child process below is started ASYNC: the sweep runs on the dashboard's main thread, once a minute per
+// heavy agent, and a synchronous tmux/ps call there stops every request while it waits (#1055).
+const run = promisify(execFile)
+
+async function getPanePid(session: string): Promise<number | null> {
   try {
     // TMUXWINDOWATTR920 (#413, rebuilt from upstream db261a7b): stderr piped and
     // logged with the call site instead of leaking undated onto the error log.
-    const raw = execFileSync(TMUX, ['list-panes', '-t', exactTmuxTarget(session), '-F', '#{pane_pid}'],
-      { timeout: 3000, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] })
-    const pid = parseInt(raw.split('\n')[0]?.trim() ?? '', 10)
+    const { stdout } = await run(TMUX, ['list-panes', '-t', exactTmuxTarget(session), '-F', '#{pane_pid}'],
+      { timeout: 3000, encoding: 'utf-8' })
+    const pid = parseInt(stdout.split('\n')[0]?.trim() ?? '', 10)
     return Number.isFinite(pid) && pid > 0 ? pid : null
   } catch (err) {
     logger.warn({ site: 'context-restart-gate-runner.getPanePid', session, tmux: tmuxStderr(err) }, 'tmux list-panes failed')
@@ -189,38 +195,24 @@ function getPanePid(session: string): number | null {
   }
 }
 
-function getChildPids(parentPid: number): number[] {
-  try {
-    const out = execFileSync('/bin/ps', ['--ppid', String(parentPid), '-o', 'pid='],
-      { timeout: 3000, encoding: 'utf-8' })
-    return out.split('\n')
-      .map(l => parseInt(l.trim(), 10))
-      .filter(n => Number.isFinite(n) && n > 0)
-  } catch { return [] }
+export interface ProcRow { pid: number; ppid: number; ageS: number; comm: string; args: string }
+
+/** Pure: the rows of `ps -eo pid=,ppid=,etimes=,comm=,args=`. */
+export function parseProcessTable(out: string): ProcRow[] {
+  const rows: ProcRow[] = []
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line)
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), ageS: Number(m[3]), comm: m[4], args: m[5].trim() })
+  }
+  return rows
 }
 
-function getPidAgeSeconds(pid: number): number | null {
+/** One snapshot of the whole process table, instead of a `ps` call per process. null = could not ask. */
+async function processTable(): Promise<ProcRow[] | null> {
   try {
-    const out = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'etimes='],
-      { timeout: 2000, encoding: 'utf-8' })
-    const secs = parseInt(out.trim(), 10)
-    return Number.isFinite(secs) ? secs : null
-  } catch { return null }
-}
-
-function getChildArgsStr(pid: number): string | null {
-  try {
-    const out = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'args='],
-      { timeout: 2000, encoding: 'utf-8' })
-    return out.trim() || null
-  } catch { return null }
-}
-
-function getCommForPid(pid: number): string | null {
-  try {
-    const out = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'comm='],
-      { timeout: 2000, encoding: 'utf-8' })
-    return out.trim() || null
+    const { stdout } = await run('/bin/ps', ['-eo', 'pid=,ppid=,etimes=,comm=,args='],
+      { timeout: 5000, encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 })
+    return parseProcessTable(stdout)
   } catch { return null }
 }
 
@@ -318,44 +310,33 @@ export function isMcpProcess(childArgs: string, mcpPatterns: string[]): boolean 
 }
 
 /**
- * Returns true if the session's claude process has live children that look
- * like in-flight work (Task-tool subagents, background Bash), false if only
- * infrastructure children are found, null if the check cannot be completed
- * (fail-closed → decideGate blocks).
+ * Pure: the children of the pane's claude process that look like in-flight work (Task-tool subagents, background
+ * Bash), with infrastructure left out. null if claude cannot be located (fail-closed).
  */
-function hasLiveChildProcesses(session: string, mcpPatterns: string[]): boolean | null {
-  const panePid = getPanePid(session)
-  if (panePid === null) return null
-
+export function liveWorkChildren(table: ReadonlyArray<ProcRow>, panePid: number, mcpPatterns: string[]): ProcRow[] | null {
+  const byPid = new Map(table.map((r) => [r.pid, r]))
+  const childrenOf = (pid: number) => table.filter((r) => r.ppid === pid)
   // Locate the actual claude process -- may be the pane itself (direct shape)
   // or a child of the pane shell (wrapper shape, e.g. bigme-worker).
-  const paneComm = getCommForPid(panePid)
-  const panePidChildren = getChildPids(panePid)
-  const claudePid = findClaudePidInTree(
-    panePid,
-    paneComm,
-    panePidChildren.map(pid => ({ pid, comm: getCommForPid(pid) })),
-  )
-  if (claudePid === null) return null   // can't locate claude -- fail-closed
+  const claudePid = findClaudePidInTree(panePid, byPid.get(panePid)?.comm ?? null, childrenOf(panePid))
+  if (claudePid === null) return null
+  const claude = byPid.get(claudePid)
+  if (!claude) return null
+  // Age alone is not enough: a reconnected MCP server starts fresh (young).
+  // Check process args to identify MCP servers regardless of age.
+  return childrenOf(claudePid).filter((c) => !isInfrastructureChild(c.ageS, claude.ageS) && !isMcpProcess(c.args, mcpPatterns))
+}
 
-  const claudeAge = getPidAgeSeconds(claudePid)
-  if (claudeAge === null) return null
-
-  // Inspect claude's own children (MCP servers + possible Task-tool subagents).
-  const claudeChildren = claudePid === panePid ? panePidChildren : getChildPids(claudePid)
-  if (claudeChildren.length === 0) return false
-
-  for (const pid of claudeChildren) {
-    const age = getPidAgeSeconds(pid)
-    if (age === null) return null   // fail-closed
-    if (isInfrastructureChild(age, claudeAge)) continue   // age-based infra
-    // Age alone is not enough: a reconnected MCP server starts fresh (young).
-    // Check process args to identify MCP servers regardless of age.
-    const args = getChildArgsStr(pid) ?? ''
-    if (isMcpProcess(args, mcpPatterns)) continue   // pattern-based infra
-    return true   // live work child
-  }
-  return false
+/**
+ * true if the session has live work children, false if only infrastructure, null if the check cannot be completed
+ * (fail-closed → decideGate blocks). `args` names them for the alert text.
+ */
+async function liveChildProcesses(session: string, mcpPatterns: string[]): Promise<{ has: boolean | null; args: string[] }> {
+  const panePid = await getPanePid(session)
+  const table = panePid === null ? null : await processTable()
+  const work = panePid === null || table === null ? null : liveWorkChildren(table, panePid, mcpPatterns)
+  if (work === null) return { has: null, args: [] }
+  return { has: work.length > 0, args: work.map((c) => c.args || `PID ${c.pid}`) }
 }
 
 // ---- Task-state helper ------------------------------------------------------
@@ -408,36 +389,6 @@ function hasPendingInboxQueue(workingDir: string): boolean {
   return false
 }
 
-/**
- * Collect args strings of live work children for diagnostic logging.
- * Called only on the alert path (infrequent) so the extra ps calls are fine.
- */
-function getLiveWorkChildArgs(session: string, mcpPatterns: string[]): string[] {
-  try {
-    const panePid = getPanePid(session)
-    if (panePid === null) return []
-    const paneComm = getCommForPid(panePid)
-    const panePidChildren = getChildPids(panePid)
-    const claudePid = findClaudePidInTree(
-      panePid, paneComm,
-      panePidChildren.map(pid => ({ pid, comm: getCommForPid(pid) })),
-    )
-    if (claudePid === null) return []
-    const claudeAge = getPidAgeSeconds(claudePid)
-    if (claudeAge === null) return []
-    const children = claudePid === panePid ? panePidChildren : getChildPids(claudePid)
-    const result: string[] = []
-    for (const pid of children) {
-      const age = getPidAgeSeconds(pid)
-      if (age === null || isInfrastructureChild(age, claudeAge)) continue
-      const args = getChildArgsStr(pid) ?? ''
-      if (isMcpProcess(args, mcpPatterns)) continue
-      result.push(args || `PID ${pid}`)
-    }
-    return result
-  } catch { return [] }
-}
-
 // ---- Gate check for one agent -----------------------------------------------
 
 async function checkAgent(name: string, nowMs: number): Promise<void> {
@@ -469,7 +420,7 @@ async function checkAgent(name: string, nowMs: number): Promise<void> {
   // (context-guard-runner) always passed it; this runner never did.
   // The main agent is NOT exempt: its channels session runs on its own root too.
   const configDir = resolveAgentConfigDirForRead(name) ?? undefined
-  const contextReading = readContextReadingFromProjectDir(workingDir, configDir)
+  const contextReading = await readContextReadingAsync(workingDir, configDir)
   const contextTokens = contextReading.tokens
 
   const dispatchedStats = (() => {
@@ -489,10 +440,8 @@ async function checkAgent(name: string, nowMs: number): Promise<void> {
   const liveTaskState = hasLiveTaskStateFile(name, nowMs)
 
   const mcpPatterns = getMcpJsonPatterns(workingDir)
-  const childProcesses = (() => {
-    try { return hasLiveChildProcesses(session, mcpPatterns) }
-    catch { return null }
-  })()
+  const children = await liveChildProcesses(session, mcpPatterns).catch(() => ({ has: null, args: [] as string[] }))
+  const childProcesses = children.has
 
   // If the DB query for dispatched stats failed, fail-closed by treating it as
   // if there are pending messages (count=1). Log the failure.
@@ -605,8 +554,8 @@ async function checkAgent(name: string, nowMs: number): Promise<void> {
       const command = COMPACT_COMMAND
       try {
         await withSessionSendLock(session, null, 'deliver', async () => {
-          execFileSync(TMUX, ['send-keys', '-t', exactTmuxTarget(session), '-l', command], { timeout: 5000 })
-          execFileSync(TMUX, ['send-keys', '-t', exactTmuxTarget(session), 'Enter'], { timeout: 5000 })
+          await run(TMUX, ['send-keys', '-t', exactTmuxTarget(session), '-l', command], { timeout: 5000 })
+          await run(TMUX, ['send-keys', '-t', exactTmuxTarget(session), 'Enter'], { timeout: 5000 })
         })
         logger.info({ agent: name, contextTokens, command, why: reclaim.reason },
           `context-restart-gate: ${reclaim.action} sent`)
@@ -653,7 +602,7 @@ async function checkAgent(name: string, nowMs: number): Promise<void> {
           // bigme can identify the culprit at a glance (no post-hoc investigation).
           let childInfo = ''
           if (decision.reason.startsWith('live-child-processes')) {
-            const workArgs = getLiveWorkChildArgs(session, mcpPatterns)
+            const workArgs = children.args
             if (workArgs.length > 0) {
               childInfo = ` Blokkolo gyerekfolyamatok: ${workArgs.slice(0, 5).join('; ')}`
             }
@@ -661,7 +610,7 @@ async function checkAgent(name: string, nowMs: number): Promise<void> {
           createAgentMessage(
             name,
             MAIN_AGENT_ID,
-            `[CONTEXT-RESTART-GATE] A(z) "${name}" agens kapuja ${blockedSinceMin} perce folyamatosan blokkolt. Ok: ${decision.reason}.${childInfo} A(z) ${Math.round(cfg.thresholdTokens / 1000)}k tokenes kuszob ele ert, de a kapu nem enged -- ellenorizd hogy nincs-e elakadt munka.`,
+            gateAlertText(name, blockedSinceMin, decision.reason, inputs.contextTokens, cfg.thresholdTokens, childInfo),
             GATE_ALERT_ORIGIN_NOTE,
           )
           logger.warn({ agent: name, reason: decision.reason, blockedSinceMin },
@@ -716,6 +665,7 @@ const sweepTimers = new Map<string, NodeJS.Timeout>()
 // gate" defect this file exists to prevent (see the writeGateStatus call
 // below for the fuller history). Kanban 2f7b6d4f, usalackor 2026-08-23.
 function publishDisabledStatus(name: string, cfg: { thresholdTokens: number }): void {
+  forgetBlockStreak(name)
   writeGateStatus(name, {
     ts: Date.now(),
     action: 'disabled',

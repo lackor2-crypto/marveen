@@ -4,9 +4,11 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PROJECT_ROOT, STORE_DIR } from '../config.js'
+import { MAIN_AGENT_ID, PROJECT_ROOT, STORE_DIR } from '../config.js'
 import { logger } from '../logger.js'
 import { gatedInterval } from '../background-gate.js'
+import { listAgentNames } from './agent-config.js'
+import { resolveAgentConfigDirForRead } from './claude-plans.js'
 
 export const CONTEXT_WATCH_INTERVAL_MS = 30 * 60_000
 const WINDOW_MS = 48 * 3600_000
@@ -48,9 +50,18 @@ const realRun: RunScript = (args) => new Promise((resolve, reject) => {
 
 const file = (): string => join(STORE_DIR, 'context-watch.json')
 
-export async function runContextWatch(run: RunScript = realRun, now = Date.now()): Promise<WatchSnapshot> {
+/** The transcript folder of every agent that runs on its own config folder. The script alone only sees the home folder. */
+export function agentProjectDirs(
+  names: string[] = [MAIN_AGENT_ID, ...listAgentNames()],
+  resolve: (name: string) => string | null = resolveAgentConfigDirForRead,
+): string[] {
+  const dirs = names.map((n) => resolve(n)).filter((d): d is string => !!d)
+  return [...new Set(dirs.map((d) => join(d, 'projects')))]
+}
+
+export async function runContextWatch(run: RunScript = realRun, now = Date.now(), dirs: string[] = agentProjectDirs()): Promise<WatchSnapshot> {
   const sinceIso = new Date(now - WINDOW_MS).toISOString()
-  const out = await run(['--json', '--since', sinceIso])
+  const out = await run(['--json', '--since', sinceIso, ...dirs.flatMap((d) => ['--also', d])])
   const snap = summarize(JSON.parse(out) as WatchSession[], now, sinceIso)
   const tmp = file() + '.tmp'
   writeFileSync(tmp, JSON.stringify(snap))
