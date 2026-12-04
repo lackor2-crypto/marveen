@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { classifyStoreEntry } from '../backup/inventory.js'
 
 const ROOT = join(__dirname, '..', '..')
 const box = mkdtempSync(join(tmpdir(), 'trim-1055-'))
@@ -52,5 +53,9 @@ describe('#1055 rule text', () => {
       const hooks = JSON.parse(readFileSync(join(ROOT, file), 'utf-8').replace(/\{\{[A-Z_]+\}\}/g, '/x')).hooks
       expect(JSON.stringify(hooks.SessionStart), file).toContain('fresh-install-rule.py')
     }
+  })
+
+  it('the switch is carried by the backup', () => {
+    expect(classifyStoreEntry('context-trim.json')).toBe('include')
   })
 })
