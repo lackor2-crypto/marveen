@@ -27371,7 +27371,7 @@ function _renderApprovalsTableNow() {
       // nem tudja, min múlt. Üresen hagyva/Mégse-re a döntés nem történik meg.
       let reason = null
       if (decision === 'rejected') {
-        reason = window.prompt('Elutasítás indoka (a kérő ágens ezt meg fogja kapni):', '')
+        reason = window.prompt(t('approvals.reject_reason_prompt'), '')
         if (reason === null) return
       }
       _resolveApproval(btn.dataset.id, decision, reason)

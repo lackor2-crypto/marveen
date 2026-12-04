@@ -3051,6 +3051,7 @@ window._i18n.hu = {
   'approvals.stat.timeout':      'Lejárt',
   'approvals.stat.withdrawn':    'Visszavonva',
   'approvals.filter.all_status': 'Összes státusz',
+  'approvals.reject_reason_prompt': 'Elutasítás indoka (a kérő ágens ezt meg fogja kapni):',
   'approvals.filter.all_agents': 'Összes ágens',
   'approvals.filter.all_cats':   'Összes kategória',
   'approvals.filter.search':     'Keresés: kártyaszám, azonosító, leírás...',
