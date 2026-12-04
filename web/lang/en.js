@@ -3455,7 +3455,7 @@ window._i18n.en = {
   'agents.ctx.broker_standin':         'Preparing the work packages for now, in place of {agent}.',
   'agents.ctx.gate_range_warn': 'This number cannot take effect. Usable range: {min}-{max} thousand.',
   'agents.ctx.gate_rejected': 'That limit would never fire -- the CLI safety net compacts first. Largest usable value: {max} thousand; filled in for you.',
-  'agents.ctx.cli': 'CLI safety net: {set} configured, fires around {fires} (shared, all agents)',
+  'agents.ctx.cli': 'CLI safety net: {set} configured, fires around {fires} (shared value; an agent started on a remote machine over SSH does not get it)',
   'agents.ctx.cli_drift': 'NOTE: this agent is still running with {running} (compacts around {fires}) -- that was the value when it started. The new one takes effect when the agent is next restarted.',
   'agents.ctx.cli_tip': 'Claude Code\'s own built-in safety net, not something Marveen does, and not per-agent -- one shared value in .env (AUTOCOMPACT_TOKENS), also given to the VS Code programmers\' task runs. Measured: it fires about 33 thousand tokens below the configured number, not at it, which is why two numbers are shown. This is the bluntest of the four: it cuts in at any time, even mid-work. Hence the high setting -- it should be a safety net, not the normal path.',
   'agents.ctx.roles_tip': 'Who does what in the pipeline. You assign it; the model behind the card does not decide. Any number of agents can hold a role, and one agent can hold several roles: ticking a box takes nothing away from anyone, and unticking removes only that agent. Only the agent that hands out the work (the context generator) is always exactly one. Any role left unassigned is decided per task by the context-generating agent.',
