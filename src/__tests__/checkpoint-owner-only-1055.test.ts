@@ -55,6 +55,8 @@ async function runHook(entries: object[], injected: string[], stored: object | n
           MARVEEN_DASHBOARD_TOKEN: 'test',
           MARVEEN_INJECTED_PROMPTS: join(dir, INJECTED_PROMPTS_FILE),
           TELEGRAM_STATE_DIR: dir,
+          CLAUDE_CONFIG_DIR: join(dir, 'config'), // never the real settings
+          MARVEEN_CHECKPOINT_DIR: join(dir, 'state'),
         },
         stdio: ['pipe', 'ignore', 'inherit'],
       })
@@ -105,7 +107,7 @@ describe('checkpoint keeps only the owner as the owner (#1055)', () => {
     expect(got.nextAction).toContain('a kepessegek listaja csak utana jojjon')
   })
 
-  it('two messages in one delivery stay two items, each whole up to 4096 characters', async () => {
+  it('two messages in one delivery stay two items, and neither is cut', async () => {
     const first = 'ELSO '.padEnd(4096 - 5, 'a') + 'VEGE1'
     const second = 'MASODIK feltetel: a Drive maradjon valtozatlan.'
     const got = await runHook(

@@ -12,6 +12,41 @@
             "type": "command",
             "command": "bash -c '[ -f {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py; exit 0'",
             "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "bash -c '[ -f {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py --part 2; exit 0'",
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "bash -c '[ -f {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py --part 3; exit 0'",
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "bash -c '[ -f {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py --part 4; exit 0'",
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "bash -c '[ -f {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py --part 5; exit 0'",
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "bash -c '[ -f {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py --part 6; exit 0'",
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "bash -c '[ -f {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py --part 7; exit 0'",
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "bash -c '[ -f {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/precompact-checkpoint.py --part 8; exit 0'",
+            "timeout": 20
           }
         ]
       }
@@ -45,6 +80,41 @@
           {
             "type": "command",
             "command": "python3 {{PROJECT_ROOT}}/scripts/hooks/taskstate-replay.py",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 {{PROJECT_ROOT}}/scripts/hooks/taskstate-replay.py --part 2",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 {{PROJECT_ROOT}}/scripts/hooks/taskstate-replay.py --part 3",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 {{PROJECT_ROOT}}/scripts/hooks/taskstate-replay.py --part 4",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 {{PROJECT_ROOT}}/scripts/hooks/taskstate-replay.py --part 5",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 {{PROJECT_ROOT}}/scripts/hooks/taskstate-replay.py --part 6",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 {{PROJECT_ROOT}}/scripts/hooks/taskstate-replay.py --part 7",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 {{PROJECT_ROOT}}/scripts/hooks/taskstate-replay.py --part 8",
             "timeout": 15
           }
         ]
@@ -200,6 +270,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'set -- {{PROJECT_ROOT}}/store/replay-pending/*.json; [ -e \"$1\" ] || exit 0; [ -f {{PROJECT_ROOT}}/scripts/hooks/replay-verify.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/replay-verify.py; exit 0'",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [
@@ -229,6 +309,15 @@
             "type": "command",
             "command": "bash -c '[ -f {{PROJECT_ROOT}}/scripts/hooks/context-ceiling.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/context-ceiling.py; exit 0'",
             "timeout": 15
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'set -- {{PROJECT_ROOT}}/store/replay-pending/*.json; [ -e \"$1\" ] || exit 0; [ -f {{PROJECT_ROOT}}/scripts/hooks/replay-verify.py ] && exec python3 {{PROJECT_ROOT}}/scripts/hooks/replay-verify.py; exit 0'",
+            "timeout": 10
           }
         ]
       }

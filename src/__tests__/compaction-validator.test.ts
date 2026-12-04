@@ -7,6 +7,7 @@
 // Behavioural tests run the python hook as a subprocess (deterministic, no LLM),
 // against a real record posted through the live dashboard. Static tests lock the
 // wiring so the hook cannot silently stop being registered fleet-wide.
+import { createHash } from 'node:crypto'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { execFile, execFileSync } from 'node:child_process'
@@ -101,7 +102,9 @@ describe('compaction-validator hook (behavioural)', () => {
       exactValues: ['kuszob=150000'],
       nextAction: 'futtasd a suite-ot',
     }))
-    const out = await runHook('Ne nyulj a semahoz. A kuszob 150000. Kovetkezo: futtasd a suite-ot.')
+    // #1055: a constraint counts only with its own line (id + verbatim opening).
+    const id = createHash('sha1').update('ne nyulj a semahoz').digest('hex').slice(0, 8)
+    const out = await runHook(`KIKOTES ${id} | "ne nyulj a semahoz" | a sema marad. A kuszob 150000. Kovetkezo: futtasd a suite-ot.`)
     expect(out).toContain('minden fontos eleme megvan')
   })
 

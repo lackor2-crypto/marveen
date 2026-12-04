@@ -27,6 +27,9 @@ import re
 import time
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checkpoint_parts  # noqa: E402
+
 # Categories worth flagging, in the order they matter. The label is what the
 # operator reads, so it says what was lost, not which field name holds it.
 CATEGORIES = [
@@ -142,7 +145,9 @@ def main():
 
     summary = payload.get("compact_summary") or ""
     trigger = payload.get("trigger") or "?"
-    agent = _agent_id_from_cwd(payload.get("cwd") or os.getcwd())
+    agent = (checkpoint_parts.session_agent(payload.get("transcript_path") or "", _project_root(),
+                                            _env_value("MAIN_AGENT_ID", "marveen"))
+             or _agent_id_from_cwd(payload.get("cwd") or os.getcwd()))
     if not agent:
         sys.exit(0)
     token = _token()
@@ -168,9 +173,20 @@ def main():
     summary_numbers = _numbers(summary)
 
     missing = []
+    checked = []
     for key, label in CATEGORIES:
         items = [i for i in (record.get(key) or []) if str(i).strip()]
-        gone = [i for i in items if not _item_present(str(i), summary_norm, summary_numbers)]
+        if key == "constraints":
+            # Each requirement on its own, by the line the PreCompact hook asked
+            # the summarizer for; one missing makes the compaction a failure.
+            gone = []
+            for item in items:
+                ok, why = checkpoint_parts.check_constraint(str(item), summary)
+                checked.append({"id": checkpoint_parts.item_id(str(item)), "ok": ok, "why": why})
+                if not ok:
+                    gone.append(item)
+        else:
+            gone = [i for i in items if not _item_present(str(i), summary_norm, summary_numbers)]
         if gone:
             missing.append((label, gone))
 
@@ -182,7 +198,13 @@ def main():
         "summaryChars": len(summary), "checkpoint": True,
         "missing": {label: gone for label, gone in missing},
         "nextActionLost": next_lost,
+        "constraints": checked,
+        "success": all(c["ok"] for c in checked),
     })
+    failed = [c for c in checked if not c["ok"]]
+    if failed:
+        print("TOMORITES SIKERTELEN: %d kikotes a %d-bol hianyzik az osszefoglalobol (%s)."
+              % (len(failed), len(checked), "; ".join("%s: %s" % (c["id"], c["why"]) for c in failed)))
 
     if not missing and not next_lost:
         print("Tomorites-ellenorzes: a checkpoint minden fontos eleme megvan az osszefoglaloban.")
@@ -203,7 +225,8 @@ def main():
 
 def _log(entry):
     try:
-        path = os.path.join(_project_root(), "store", "compaction-quality.jsonl")
+        path = os.environ.get("MARVEEN_COMPACTION_LOG") or os.path.join(
+            _project_root(), "store", "compaction-quality.jsonl")
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:

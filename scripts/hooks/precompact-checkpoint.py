@@ -46,6 +46,7 @@ import re
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checkpoint_parts
 import injected_prompts  # noqa: E402
 
 # Tool calls that actually change a file. A file the agent merely READ is not
@@ -58,13 +59,9 @@ EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 # the local dedup compare the same strings the server will end up storing.
 ITEM_MAX = 300
 LIST_MAX = 25
-# The owner's own wording (CONSTRAINT_ITEM_MAX in agent-taskstate.ts): cut at 300
-# characters a longer request lost the conditions it listed. 4096 is a whole
-# Telegram message.
-OWNER_ITEM_MAX = 4096
-# OWNER_ITEM_MAX is the message itself; the source label in front of it must not
-# eat into it (CONSTRAINT_ITEM_MAX in agent-taskstate.ts mirrors this).
-OWNER_STORED_MAX = OWNER_ITEM_MAX + 64
+# The owner's own words are never cut (agent-taskstate.ts keeps them whole too):
+# a long message or voice transcript travels in several reload parts instead.
+OWNER_ITEM_MAX = None
 # How many hook-captured owner messages stay pinned, and how many automated or
 # teammate items, and temporary (scratch) files, are carried beside them.
 OWNER_KEEP = 8
@@ -508,7 +505,7 @@ def owner_constraints(existing, new, injected=frozenset()):
     newest OWNER_KEEP stay (the old merge kept the OLDEST and dropped new ones)."""
     merged = []
     for item in _keep_still_valid(existing, injected) + list(new):
-        s = str(item).strip()[:OWNER_STORED_MAX]
+        s = str(item).strip()
         if s and s not in merged:
             merged.append(s)
     captured = [s for s in merged if s.startswith(OWNER_TAGS)]
@@ -777,7 +774,53 @@ def self_test():
     print("precompact-checkpoint self-test: OK")
 
 
+def _instruction_text(snapshot):
+    return checkpoint_parts.compaction_instructions(
+        snapshot.get("constraints") or [], snapshot.get("automated") or [], snapshot.get("nextAction") or "")
+
+
+def _parts_needed(snapshot):
+    """How many registered hooks this checkpoint takes."""
+    if snapshot.get("replay"):
+        return len(checkpoint_parts.split(snapshot["replay"])) + 1  # part 1: the rules
+    return len(checkpoint_parts.split(_instruction_text(snapshot)))
+
+
+def _print_instructions(snapshot, part, agent, started):
+    """Part `part` of what the summarizer is given (stdout of a PreCompact hook
+    is added to the compaction instructions; over 10,000 characters it is cut).
+
+    After a manual /compact the same stdout stays in the conversation, so it is
+    the reload text itself, character for character: it is then not sent twice."""
+    replay = snapshot.get("replay")
+    if not replay:
+        out = checkpoint_parts.render(_instruction_text(snapshot), part, checkpoint_parts.snapshot_path(agent))
+    elif part == 1:
+        out = checkpoint_parts.compaction_rules(snapshot.get("constraints") or [])
+    else:
+        out = checkpoint_parts.render(replay, part - 1, ", ".join(checkpoint_parts.copy_paths(agent, replay)))
+    if out:
+        checkpoint_parts.wait_turn(part, started)
+        print(out)
+
+
+def _wait_for_snapshot(agent, session, since, seconds=12):
+    """The checkpoint part 1 has just saved; parts run in parallel with it."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            with open(checkpoint_parts.snapshot_path(agent), encoding="utf-8") as f:
+                snap = json.load(f)
+            if snap.get("session") == session and snap.get("ts", 0) >= since:
+                return snap
+        except Exception:
+            pass
+        time.sleep(0.2)
+    return None
+
+
 def main():
+    started = time.time()
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test":
         self_test()
         sys.exit(0)
@@ -789,11 +832,21 @@ def main():
         sys.exit(0)
 
     cwd = hook_input.get("cwd") or os.getcwd()
-    agent = _agent_id_from_cwd(cwd)
+    agent = (checkpoint_parts.session_agent(hook_input.get("transcript_path") or "", _project_root(),
+                                            _env_value("MAIN_AGENT_ID", "marveen"))
+             or _agent_id_from_cwd(cwd))
     if not agent:
         sys.exit(0)
     token = _token()
     if not token:
+        sys.exit(0)
+
+    part = checkpoint_parts.part_arg(sys.argv)
+    session = hook_input.get("session_id") or ""
+    if part > 1:
+        snapshot = _wait_for_snapshot(agent, session, started - 10)
+        if snapshot:
+            _print_instructions(snapshot, part, agent, started)
         sys.exit(0)
 
     transcript = hook_input.get("transcript_path") or ""
@@ -823,6 +876,19 @@ def main():
     except Exception:
         sys.exit(0)  # dashboard unavailable -> stay quiet, never block
 
+    snapshot = {"session": session, "ts": time.time(), "trigger": trigger, "constraints": payload["constraints"],
+                "automated": payload["automated"], "nextAction": payload["nextAction"]}
+    try:
+        # The exact text the reload after this compaction would send.
+        answer = _call("GET", "/api/agent-taskstate/%s/replay?source=compact" % agent, token)
+        snapshot["replay"] = (answer or {}).get("additionalContext") or ""
+    except Exception:
+        snapshot["replay"] = ""  # the instructions are then built from the record
+    try:
+        checkpoint_parts.write_json(checkpoint_parts.snapshot_path(agent), snapshot)
+    except Exception:
+        pass  # only the later parts need it
+
     # Memory + skill reflection: the rebuilt other half of the old prompt. Any
     # failure here is invisible on purpose -- the checkpoint above is the part
     # that must survive, and this must never delay a compaction.
@@ -841,6 +907,19 @@ def main():
     print("Checkpoint mentve tomorites elott: %d fajl, %d kikotes, kovetkezo akcio %s.%s"
           % (len(payload["filesChanged"]), len(payload["constraints"]),
              "megvan" if payload["nextAction"] else "nincs", memory_note))
+    needed = _parts_needed(snapshot)
+    try:
+        carried = checkpoint_parts.ensure_slots("precompact-checkpoint.py", needed, cwd)
+        checkpoint_parts.ensure_slots("taskstate-replay.py", needed, cwd)
+    except Exception:
+        carried = None
+    if carried is not None and needed > carried:
+        # Never summarise from part of the checkpoint: hold this compaction once.
+        # The added registrations carry all of it at the next attempt.
+        sys.stderr.write("Tomorites most visszatartva: az ellenorzopont %d reszes, %d volt bejegyezve. "
+                         "A reszek bovitve, a kovetkezo probalkozas mar mindet atadja.\n" % (needed, carried))
+        sys.exit(2)
+    _print_instructions(snapshot, 1, agent, started)
     sys.exit(0)
 
 
