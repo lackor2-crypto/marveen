@@ -66,7 +66,7 @@ describe('workspace model: backup A, restore into empty B', async () => {
     const n = (t: string) => (db.prepare(`SELECT count(*) n FROM ${t}`).get() as { n: number }).n
     for (const t of TABLES) expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t), t).toBeTruthy()
     expect([n('project_workspaces'), n('spec_versions'), n('spec_events'), n('card_specs'), n('system_owner'), n('owner_log')]).toEqual([1, 2, 4, 1, 1, 1])
-    expect((db.prepare("PRAGMA table_info(work_items)").all() as { name: string }[]).map((c) => c.name)).toContain('workspace_id')
+    expect((db.prepare("PRAGMA table_info(work_items)").all() as { name: string }[]).map((c) => c.name)).not.toContain('workspace_id')
     db.close()
   })
 
