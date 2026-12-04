@@ -13,6 +13,7 @@ reading once.
 argv: session_name agent_id cutoff_epoch data_file log_target
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -58,9 +59,17 @@ def mark(msg_id: object, note: str) -> None:
         print(f"[watchdog] marker write failed for msg {msg_id}: {exc}", file=sys.stderr, flush=True)
 
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hooks'))
+try:
+    import injected_prompts  # noqa: E402
+except ImportError:  # the replay matters more than the bookkeeping
+    injected_prompts = None
+
 for m in pending:
     content = m.get('content', '')
     full_msg = f"[Újraküldés - feladat elveszett restart előtt]: {content}"
+    if injected_prompts:
+        injected_prompts.record(full_msg)  # not the owner typing (#1055)
     chunk_size = 990
     for i in range(0, len(full_msg), chunk_size):
         chunk = full_msg[i:i + chunk_size]

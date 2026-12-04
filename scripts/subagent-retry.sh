@@ -96,6 +96,7 @@ for a in $AGENTS; do
   fi
 
   echo "$wstart:$(( count + 1 ))" > "$st"
+  python3 "$INSTALL_DIR/scripts/hooks/injected_prompts.py" "$RETRY_MSG" || true
   tmux send-keys -t "$sess" -l "$RETRY_MSG" 2>/dev/null
   sleep 1
   tmux send-keys -t "$sess" Enter 2>/dev/null

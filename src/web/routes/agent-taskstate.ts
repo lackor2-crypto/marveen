@@ -63,6 +63,7 @@ export async function tryHandleAgentTaskState(ctx: RouteContext): Promise<boolea
       filesChanged: fields.filesChanged as string[] | undefined,
       exactValues: fields.exactValues as string[] | undefined,
       openQuestions: fields.openQuestions as string[] | undefined,
+      automated: fields.automated as string[] | undefined,
     }, Date.now())
     json(res, { ok: true, record })
     return true
