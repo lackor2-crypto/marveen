@@ -29,6 +29,7 @@ import { basename as basenamePath } from 'node:path'
 import { getDb } from './db.js'
 import { isContextFileName } from './workbench-item-context.js'
 import { isTodoFileName } from './workbench-item-todos.js'
+import { SPEC_HISTORY_TABLES } from './workspace-types.js'
 
 /** Munkadarab-fajtak. A spec 3. szakasza a bal panelen Dokumentum / Kep /
  *  Grafika / Video kategoriakat sorol; a `note` a szoveges jegyzet, ami AI
@@ -457,7 +458,8 @@ export function purgeWorkItem(id: string): { ok: true; projectId: string } | { o
       db.prepare('DELETE FROM wb_doc_sources WHERE claim_id IN (SELECT id FROM wb_doc_claims WHERE work_item_id = ?)').run(item.id)
     }
     for (const t of tables) {
-      if (t === 'work_items' || !cols(t).has('work_item_id')) continue
+      // The specification history is append-only (the database refuses a DELETE): it stays after the item is gone.
+      if (t === 'work_items' || SPEC_HISTORY_TABLES.includes(t) || !cols(t).has('work_item_id')) continue
       db.prepare(`DELETE FROM ${q(t)} WHERE work_item_id = ?`).run(item.id)
     }
     db.prepare('DELETE FROM work_items WHERE id = ?').run(item.id)

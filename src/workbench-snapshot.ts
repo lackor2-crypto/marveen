@@ -22,6 +22,7 @@ import { writeBlockReason } from './git-guard.js'
 import { explorerRoot } from './life-explorer.js'
 import { createWorkItem, ensureWorkbenchTables, type WorkItemRow } from './workbench.js'
 import { gatedInterval } from './background-gate.js'
+import { DEV_ITEM_TABLES, DEV_TABLES_NEVER_FROM_FILE, SPEC_HISTORY_TABLES } from './workspace-types.js'
 
 export const SNAPSHOT_FILE = 'marveen-item.json'
 export const SNAPSHOT_FALLBACK_DIR = '.marveen-items'
@@ -137,8 +138,10 @@ function* sweepSnapshotSteps(opts: { force?: boolean } = {}): Generator<void, nu
       ;(m[t.name] ??= []).push(clean(r))
     }
   }
+  // A development table is named only in the file of an item that has rows in it: every other item's file stays
+  // exactly what it was before those tables existed.
   const schema: Record<string, string> = {}
-  for (const t of tables) schema[t.name] = t.sql
+  for (const t of tables) if (!DEV_ITEM_TABLES.includes(t.name)) schema[t.name] = t.sql
   const sourcesByClaim = new Map<string, Row[]>()
   if (tables.some((t) => t.name === 'wb_doc_sources')) {
     for (const r of db.prepare('SELECT * FROM wb_doc_sources').all() as Row[]) {
@@ -158,7 +161,9 @@ function* sweepSnapshotSteps(opts: { force?: boolean } = {}): Generator<void, nu
       if (!project) continue
       const tbl = byItem.get(item.id) ?? {}
       const docSources = (tbl['wb_doc_claims'] ?? []).flatMap((c) => sourcesByClaim.get(String(c['id'])) ?? [])
-      const snap: Snapshot = { format: SNAPSHOT_FORMAT, id: item.id, item: clean(item as unknown as Row), project: clean(project as unknown as Row), schema, tables: tbl, doc_sources: docSources }
+      const itemSchema = { ...schema }
+      for (const t of tables) if (DEV_ITEM_TABLES.includes(t.name) && tbl[t.name]) itemSchema[t.name] = t.sql
+      const snap: Snapshot = { format: SNAPSHOT_FORMAT, id: item.id, item: clean(item as unknown as Row), project: clean(project as unknown as Row), schema: itemSchema, tables: tbl, doc_sources: docSources }
       const hash = sha(JSON.stringify(snap))
       if (written.get(item.id) === hash) continue
       if (optedOut.has(item.id)) continue // the owner deleted this item's snapshot: it is NOT written back
@@ -324,17 +329,33 @@ function restoreOne(snap: Snapshot, res: RestoreResult): void {
       if (!getProject(pid)) { res.skipped++; return } // e.g. the slug is taken by another project
       res.projectsRebuilt++
     }
+    // The file is data from a folder, not trusted code: ONE plain "CREATE TABLE name (...)" statement at most
+    // (prepare() refuses a second one; "AS SELECT" does not match), and never a development table (those come
+    // from the program, with their triggers).
     for (const [t, sql] of Object.entries(snap.schema ?? {})) {
-      if (!tableExists(t) && /^CREATE TABLE /i.test(sql)) db.exec(sql.replace(/^CREATE TABLE /i, 'CREATE TABLE IF NOT EXISTS '))
+      if (tableExists(t) || DEV_ITEM_TABLES.includes(t) || !/^CREATE TABLE\s+[^\s(]+\s*\(/i.test(sql)) continue
+      try { db.prepare(sql.replace(/^CREATE TABLE /i, 'CREATE TABLE IF NOT EXISTS ')).run() } catch (err) {
+        logger.warn({ err, table: t, item: id }, 'workbench-snapshot: a table definition in the file was refused')
+      }
     }
     const row = { ...item }
     const seqTaken = row['seq'] != null && db.prepare('SELECT 1 FROM work_items WHERE seq = ?').get(row['seq'] as number)
     if (seqTaken || row['seq'] == null) row['seq'] = ((db.prepare('SELECT MAX(seq) AS m FROM work_items').get() as { m: number | null }).m ?? 0) + 1
     insertRow('work_items', row, colsOf('work_items'))
+    // Only the tables the sweep itself writes (those with a work_item_id): a file can not fill users, owners, etc.
+    const itemTables = new Set(contentTables().map((t) => t.name))
     for (const [t, rows] of Object.entries(snap.tables ?? {})) {
-      if (!tableExists(t)) continue
+      if (!itemTables.has(t) || DEV_TABLES_NEVER_FROM_FILE.includes(t)) continue
       const cols = colsOf(t)
-      for (const r of rows) insertRow(t, r, cols)
+      for (const r of rows) {
+        if (!SPEC_HISTORY_TABLES.includes(t)) { insertRow(t, r, cols); continue }
+        // An approval is never taken from a file: the owner approves again in the program.
+        if (r['kind'] === 'approved') continue
+        // A row that is still (or already) there is refused by the append-only rules: the item comes back anyway.
+        try { insertRow(t, r, cols) } catch (err) {
+          logger.warn({ err, table: t, item: id }, 'workbench-snapshot: a specification history row was not restored')
+        }
+      }
     }
     if (tableExists('wb_doc_sources')) {
       const cols = colsOf('wb_doc_sources')

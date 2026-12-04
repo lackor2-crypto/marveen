@@ -169,6 +169,47 @@ export function ensureOwnerTables(db: Database.Database): void {
       END;
     CREATE TRIGGER IF NOT EXISTS owner_codes_no_delete BEFORE DELETE ON owner_codes
       BEGIN SELECT RAISE(ABORT, 'owner_code_immutable'); END;
+
+    -- INSERT OR REPLACE (and UPDATE OR REPLACE onto another rowid) removes a row WITHOUT firing the delete
+    -- triggers, so every "cannot be changed" table refuses a taken key before that happens.
+    CREATE TRIGGER IF NOT EXISTS user_origin_no_replace BEFORE INSERT ON user_origin
+      BEGIN SELECT RAISE(ABORT, 'user_origin_immutable') WHERE EXISTS (SELECT 1 FROM user_origin o WHERE o.username = NEW.username COLLATE NOCASE OR o.rowid = NEW.rowid); END;
+    CREATE TRIGGER IF NOT EXISTS owner_eligible_no_replace BEFORE INSERT ON owner_eligible
+      BEGIN SELECT RAISE(ABORT, 'owner_eligible_immutable') WHERE EXISTS (SELECT 1 FROM owner_eligible e WHERE e.username = NEW.username COLLATE NOCASE OR e.rowid = NEW.rowid); END;
+    CREATE TRIGGER IF NOT EXISTS owner_transfers_no_replace BEFORE INSERT ON owner_transfers
+      BEGIN SELECT RAISE(ABORT, 'owner_transfer_immutable') WHERE EXISTS (SELECT 1 FROM owner_transfers t WHERE t.id = NEW.id); END;
+    CREATE TRIGGER IF NOT EXISTS owner_log_no_replace BEFORE INSERT ON owner_log
+      BEGIN SELECT RAISE(ABORT, 'owner_log_append_only') WHERE EXISTS (SELECT 1 FROM owner_log l WHERE l.id = NEW.id); END;
+    CREATE TRIGGER IF NOT EXISTS owner_codes_no_replace BEFORE INSERT ON owner_codes
+      BEGIN SELECT RAISE(ABORT, 'owner_code_immutable') WHERE EXISTS (SELECT 1 FROM owner_codes c WHERE c.id = NEW.id OR c.rowid = NEW.rowid); END;
+    CREATE TRIGGER IF NOT EXISTS owner_codes_rowid_guard BEFORE UPDATE ON owner_codes WHEN NEW.rowid IS NOT OLD.rowid
+      BEGIN SELECT RAISE(ABORT, 'owner_code_immutable'); END;
+
+    -- The owner can never be removed, so it must never land on an account that cannot log in (or a token one).
+    CREATE TRIGGER IF NOT EXISTS system_owner_insert_active BEFORE INSERT ON system_owner
+      BEGIN
+        SELECT RAISE(ABORT, 'owner_account_not_active')
+          WHERE NOT EXISTS (SELECT 1 FROM dashboard_users u WHERE u.username = NEW.username COLLATE NOCASE AND u.disabled = 0);
+      END;
+    CREATE TRIGGER IF NOT EXISTS system_owner_update_active BEFORE UPDATE ON system_owner
+      BEGIN
+        SELECT RAISE(ABORT, 'owner_account_not_active')
+          WHERE NOT EXISTS (SELECT 1 FROM dashboard_users u WHERE u.username = NEW.username COLLATE NOCASE AND u.disabled = 0)
+             OR EXISTS (SELECT 1 FROM user_origin o WHERE o.username = NEW.username COLLATE NOCASE AND o.kind = 'token');
+      END;
+    -- A confirmed transfer that was never applied dies once a later one is applied: it can not be replayed when
+    -- the same person is the owner again.
+    CREATE TRIGGER IF NOT EXISTS system_owner_update_fresh BEFORE UPDATE ON system_owner
+      BEGIN
+        SELECT RAISE(ABORT, 'owner_transfer_stale')
+          WHERE EXISTS (SELECT 1 FROM owner_transfers t
+              WHERE t.status = 'confirmed' AND t.applied_at IS NULL
+                AND t.from_username = OLD.username COLLATE NOCASE AND t.to_username = NEW.username COLLATE NOCASE)
+            AND NOT EXISTS (SELECT 1 FROM owner_transfers t
+              WHERE t.status = 'confirmed' AND t.applied_at IS NULL
+                AND t.from_username = OLD.username COLLATE NOCASE AND t.to_username = NEW.username COLLATE NOCASE
+                AND t.id > COALESCE((SELECT MAX(a.id) FROM owner_transfers a WHERE a.applied_at IS NOT NULL), 0));
+      END;
   `)
   captureEligibleOnce(db)
 }
@@ -185,9 +226,16 @@ function captureEligibleOnce(db: Database.Database): void {
   const now = Math.floor(Date.now() / 1000)
   db.transaction(() => {
     const users = db.prepare('SELECT username, disabled FROM dashboard_users').all() as { username: string; disabled: number }[]
-    const origin = db.prepare("INSERT OR IGNORE INTO user_origin (username, kind, at) VALUES (?, 'legacy', ?)")
-    const elig = db.prepare('INSERT OR IGNORE INTO owner_eligible (username, captured_at) VALUES (?, ?)')
-    for (const u of users) { origin.run(u.username, now); if (!u.disabled) elig.run(u.username, now) }
+    // WHERE NOT EXISTS, not OR IGNORE: the no-replace triggers abort on a taken name.
+    const origin = db.prepare(`INSERT INTO user_origin (username, kind, at)
+      SELECT @name, 'legacy', @now WHERE NOT EXISTS (SELECT 1 FROM user_origin WHERE username = @name COLLATE NOCASE)`)
+    const elig = db.prepare(`INSERT INTO owner_eligible (username, captured_at)
+      SELECT @name, @now WHERE NOT EXISTS (SELECT 1 FROM owner_eligible WHERE username = @name COLLATE NOCASE)
+        AND NOT EXISTS (SELECT 1 FROM user_origin WHERE username = @name COLLATE NOCASE AND kind = 'token')`)
+    for (const u of users) {
+      origin.run({ name: u.username, now })
+      if (!u.disabled) elig.run({ name: u.username, now })
+    }
     db.prepare("INSERT INTO owner_meta (key, value) VALUES ('eligible_captured', ?)").run(String(now))
   })()
 }

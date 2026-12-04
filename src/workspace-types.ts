@@ -3,6 +3,20 @@
 // come in later phases, each with its own approval). One project can hold several workspaces; every workspace
 // has a type, and the type decides which files and rules belong to it. The registry is open for more types.
 
+import { CONTEXT_PREFIX_HU, CONTEXT_PREFIX_EN, TODO_PREFIX_HU, TODO_PREFIX_EN } from './workbench-note-names.js'
+
+/** The two files the app generates next to every work item, with the names of BOTH install languages. */
+const NOTE_FILES = [CONTEXT_PREFIX_HU, CONTEXT_PREFIX_EN, TODO_PREFIX_HU, TODO_PREFIX_EN].map((p) => `${p} - *.md`)
+
+/**
+ * Development tables keyed by `work_item_id`. The generic "every table with a work_item_id" code (permanent deletion,
+ * the snapshot files in the project folders) has to treat them differently, so the lists live here (pure).
+ */
+export const SPEC_HISTORY_TABLES: readonly string[] = ['spec_versions', 'spec_events', 'spec_link_log'] // append-only
+export const DEV_ITEM_TABLES: readonly string[] = [...SPEC_HISTORY_TABLES, 'dev_item_state', 'card_specs']
+/** Never filled from a file on disk: a link, its trail and the state cache decide what may be built. */
+export const DEV_TABLES_NEVER_FROM_FILE: readonly string[] = ['spec_link_log', 'dev_item_state', 'card_specs']
+
 export const WORKSPACE_TYPES = ['administrative', 'development'] as const
 export type WorkspaceType = typeof WORKSPACE_TYPES[number]
 
@@ -28,7 +42,7 @@ export const WORKSPACE_REGISTRY: Readonly<Record<WorkspaceType, WorkspaceTypeDef
       hu: 'Levelek, beadványok, hivatalos ügyek: a mai működés, változatlanul.',
       en: 'Letters, filings, official matters: how projects work today, unchanged.',
     },
-    itemFiles: ['Kontextus - *.md', 'Teendő - *.md'],
+    itemFiles: NOTE_FILES,
     controlFiles: [],
     suggestedFolders: [],
   },
@@ -39,7 +53,7 @@ export const WORKSPACE_REGISTRY: Readonly<Record<WorkspaceType, WorkspaceTypeDef
       hu: 'Szoftverfejlesztés: követelmények, specifikáció, döntések, feladatok.',
       en: 'Software development: requirements, specification, decisions, tasks.',
     },
-    itemFiles: ['Kontextus - *.md', 'Teendő - *.md', 'Specifikáció - *.md'],
+    itemFiles: [...NOTE_FILES, 'Specifikáció - *.md', 'Specification - *.md'],
     controlFiles: [
       'PROJECT_CONTROL/MASTER_CONTEXT.md',
       'PROJECT_CONTROL/MASTER_DECISIONS.md',
@@ -63,9 +77,9 @@ export function workspaceTypeDef(type: unknown): WorkspaceTypeDef | null {
   return isWorkspaceType(type) ? WORKSPACE_REGISTRY[type] : null
 }
 
-/** A file name against the item file patterns of a type (`*` matches any characters). */
+/** A file name against the item file patterns of a type (`*` = at least one character; case does not matter). */
 export function itemFileAllowed(type: unknown, name: string): boolean {
   const def = workspaceTypeDef(type)
   if (!def) return false
-  return def.itemFiles.some((p) => new RegExp('^' + p.split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(name))
+  return def.itemFiles.some((p) => new RegExp('^' + p.split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+') + '$', 'i').test(name))
 }
