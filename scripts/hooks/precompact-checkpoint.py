@@ -896,12 +896,13 @@ def main():
              or _agent_id_from_cwd(cwd))
     if not agent:
         sys.exit(0)
+    part = checkpoint_parts.part_arg(sys.argv)
     token = _token()
     if not token:
-        _not_saved(agent, "no dashboard token")
+        if part == 1:  # every part is its own hook call: report once
+            _not_saved(agent, "no dashboard token")
         sys.exit(0)
 
-    part = checkpoint_parts.part_arg(sys.argv)
     session = hook_input.get("session_id") or ""
     if part > 1:
         snapshot = _wait_for_snapshot(agent, session, started - 10)

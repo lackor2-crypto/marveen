@@ -28,7 +28,7 @@ const TG = { origin: { kind: 'channel', server: 'plugin:telegram:telegram' } }
 
 async function runHook(
   entries: object[], injected: string[], stored: object | null = null, fromScript: string[] = [],
-  drained = '', getStatus = 200, postStatus = 200, seen: { log?: string; alert?: string } = {}, notifyExit = 0, token = 'test',
+  drained = '', getStatus = 200, postStatus = 200, seen: { log?: string; alert?: string } = {}, notifyExit = 0, token = 'test', hookArgs: string[] = [],
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'ckpt-1055-'))
   const transcript = join(dir, 't.jsonl')
@@ -58,7 +58,7 @@ async function runHook(
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   try {
     await new Promise<void>((resolve, reject) => {
-      const p = spawn('python3', [HOOK], {
+      const p = spawn('python3', [HOOK, ...hookArgs], {
         env: {
           ...process.env,
           WEB_PORT: String((server.address() as AddressInfo).port),
@@ -279,6 +279,12 @@ describe('a checkpoint that was not saved alerts the owner (#1055 2B)', () => {
     expect(got).toBeNull()
     expect(seen.log).toContain('no dashboard token')
     expect(seen.alert!.trim().split('\n')).toHaveLength(1)
+  })
+  it.each(['1', '2', '3'])('without a token only the first part reports (part %s)', async (part) => {
+    const seen: { log?: string; alert?: string } = {}
+    await runHook(entries, [], null, [], '', 200, 200, seen, 0, '', ['--part', part])
+    expect(seen.alert!.split('\n').filter(Boolean)).toHaveLength(part === '1' ? 1 : 0)
+    expect(seen.log!.split('\n').filter(Boolean)).toHaveLength(part === '1' ? 1 : 0)
   })
   it('an undelivered message is logged', async () => {
     const seen: { log?: string; alert?: string } = {}
