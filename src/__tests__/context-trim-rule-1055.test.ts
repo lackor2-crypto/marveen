@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { classifyStoreEntry } from '../backup/inventory.js'
+import { ensureUserRuleReminderPair } from '../web/agent-scaffold.js'
 
 const ROOT = join(__dirname, '..', '..')
 const box = mkdtempSync(join(tmpdir(), 'trim-1055-'))
@@ -57,5 +58,25 @@ describe('#1055 rule text', () => {
 
   it('the switch is carried by the backup', () => {
     expect(classifyStoreEntry('context-trim.json')).toBe('include')
+  })
+
+  it('completes a half registration in the owner\'s own settings, once', () => {
+    const file = join(box, 'user-settings.json')
+    const mine = { hooks: [{ type: 'command', command: 'echo mine' }] }
+    const half = { hooks: { SessionStart: [mine], UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'python3 /r/scripts/hooks/fresh-install-rule.py' }] }] } }
+    writeFileSync(file, JSON.stringify(half))
+    expect(ensureUserRuleReminderPair(file)).toBe(true)
+    const after = JSON.parse(readFileSync(file, 'utf-8')).hooks
+    expect(after.SessionStart[0]).toEqual(mine)
+    expect(JSON.stringify(after.SessionStart[1])).toContain('fresh-install-rule.py')
+    expect(ensureUserRuleReminderPair(file)).toBe(false)
+  })
+
+  it('adds nothing where the reminder was never registered', () => {
+    const file = join(box, 'user-settings-none.json')
+    writeFileSync(file, '{"hooks":{}}')
+    expect(ensureUserRuleReminderPair(file)).toBe(false)
+    expect(readFileSync(file, 'utf-8')).toBe('{"hooks":{}}')
+    expect(readFileSync(join(ROOT, 'src/web.ts'), 'utf-8')).toContain('if (ensureUserRuleReminderPair())')
   })
 })

@@ -642,6 +642,38 @@ export function ensureUserPermissionMode(settingsPath: string = userClaudeSettin
   return true
 }
 
+/**
+ * #1055: the rule reminder is a pair. UserPromptSubmit prints it, SessionStart
+ * tells it that a new conversation (or a compaction) needs the full text again.
+ * With only the first half the full text keeps going up. The owner's own
+ * ~/.claude/settings.json (VS Code, terminal) can hold exactly that half when
+ * the main agent runs on its own config dir, because ensureAgentHooks then
+ * never visits this file. Only completes a registration that is already there.
+ */
+export function ensureUserRuleReminderPair(settingsPath: string = userClaudeSettingsPath()): boolean {
+  const tplPath = join(PROJECT_ROOT, 'templates', 'settings.json.template')
+  if (!existsSync(tplPath) || !existsSync(settingsPath)) return false
+  type Group = { hooks?: Array<{ command?: string }> }
+  const ours = (g: Group) => (g.hooks ?? []).some((h) => h.command?.includes('fresh-install-rule.py'))
+  try {
+    const tpl = JSON.parse(resolveTemplatePlaceholders(readFileSync(tplPath, 'utf-8')))
+    const existing = JSON.parse(readFileSync(settingsPath, 'utf-8'))
+    const prompt: Group[] = existing.hooks?.UserPromptSubmit ?? []
+    const start: Group[] = existing.hooks?.SessionStart ?? []
+    if (!prompt.some(ours) || start.some(ours)) return false
+    const add = ((tpl.hooks?.SessionStart ?? []) as Group[])
+      .filter(ours)
+      .filter((g) => (g.hooks ?? []).every((h) => !h.command || !isUnsafeHookCommand(h.command)))
+    if (add.length === 0) return false
+    existing.hooks.SessionStart = [...start, ...add]
+    atomicWriteFileSync(settingsPath, JSON.stringify(existing, null, 2))
+    return true
+  } catch {
+    // A hand-edited file we cannot parse is left alone.
+    return false
+  }
+}
+
 // Idempotent migration: ensure the staleness-guard UserPromptSubmit hook is
 // present. Unlike ensureAgentHooks (which seeds the WHOLE hooks block only for
 // hook-less agents), this MERGES a single UserPromptSubmit entry into an agent
