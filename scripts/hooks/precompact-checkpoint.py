@@ -447,15 +447,12 @@ def scan_transcript(path, injected=frozenset()):
                     added = t if isinstance(t, list) else [t]
                     instructions.extend(added)
                     machine += sum(1 for i in added if not i.startswith(OWNER_TAGS))
-                    if machine > OTHER_BUFFER * 2:
-                        drop = machine - OTHER_BUFFER
-                        machine, kept = OTHER_BUFFER, []
-                        for i in instructions:
-                            if drop and not i.startswith(OWNER_TAGS):
-                                drop -= 1
-                            else:
-                                kept.append(i)
-                        instructions = kept
+                    if machine > OTHER_BUFFER:
+                        # Cut per source, as the final cut does: a rare source
+                        # must not be pushed out by a busy one.
+                        latest = _latest_per_source(i for i in instructions if not i.startswith(OWNER_TAGS))
+                        instructions = latest + [i for i in instructions if i.startswith(OWNER_TAGS)]
+                        machine = len(latest)
     except Exception:
         pass
     # Oldest-first, so the request reads in the order it was actually made. Only

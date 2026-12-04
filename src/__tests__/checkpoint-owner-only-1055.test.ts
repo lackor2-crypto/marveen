@@ -224,3 +224,14 @@ describe('no requirement of the owner is dropped (#1055 2B)', () => {
     }
   })
 })
+
+describe('the read buffer cuts per source (#1055 2B review)', () => {
+  it('a rare source survives hundreds of entries from another one', async () => {
+    const got = await runHook([
+      user('<trusted-peer source="lackor3">RITKA-TETEL nezd meg a naplot</trusted-peer>', HUMAN),
+      ...Array.from({ length: 300 }, (_, i) => user(`<scheduled-task source="x">orjarat szama ${i}</scheduled-task>`, HUMAN)),
+    ], [])
+    expect(got.automated.join('\n')).toContain('RITKA-TETEL')
+    expect(got.automated.join('\n')).toContain('orjarat szama 299')
+  })
+})
