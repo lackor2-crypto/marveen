@@ -29,6 +29,17 @@ async function mark(page: Page): Promise<void> {
 }
 const marked = (page: Page) => page.evaluate(() => !!(document.querySelector('.wb-dp-page') as any).__kept)
 
+/** The page lines are measured on a draft PDF, which not every runner can make: the answer is given here (a break before
+ *  every 20th line, two pages at least), so what is tested is what the page does with the lines. */
+async function pageLines(page: Page, request: APIRequestContext): Promise<void> {
+  await page.route(/\/outline\/pagebreaks/, async (route) => {
+    const r = await request.get('/api/workbench/items/' + liveIds().itemId + '/outline', { headers: { Authorization: 'Bearer ' + dashboardToken() } })
+    const blocks = ((await r.json()).outline.sections as { blocks: { id: string }[] }[]).flatMap((s) => s.blocks)
+    const marks = blocks.filter((_b, i) => i > 0 && i % 20 === 0).map((b, n) => ({ id: b.id, page: n + 2, inside: false }))
+    await route.fulfill({ json: { ok: true, marks, pages: Math.max(2, marks.length + 1) } })
+  })
+}
+
 async function open(page: Page): Promise<{ errors: string[]; original: string }> {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -96,8 +107,9 @@ test('Undo after a save that failed first (and was put back by a redraw) shows t
   expect(errors).toEqual([])
 })
 
-test('switching the page lines off leaves no fixed paper height on the kept page', async ({ page }) => {
+test('switching the page lines off leaves no fixed paper height on the kept page', async ({ page, request }) => {
   test.setTimeout(180_000)
+  await pageLines(page, request)
   const { errors } = await open(page)
   const toggle = page.locator('[data-wb-act="dp-pages-toggle"]').first()
   const minHeight = () => page.evaluate(() => (document.querySelector('.wb-dp-page') as HTMLElement).style.minHeight)
@@ -111,6 +123,7 @@ test('switching the page lines off leaves no fixed paper height on the kept page
 
 test('the line being read stays in place when the page lines or the headings column are switched', async ({ page, request }) => {
   test.setTimeout(240_000)
+  await pageLines(page, request)
   const { errors } = await open(page)
   const auth = { Authorization: 'Bearer ' + dashboardToken() }
   const url = '/api/workbench/items/' + liveIds().itemId + '/outline'
