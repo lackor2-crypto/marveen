@@ -43,6 +43,7 @@ import time
 import os
 import json
 import re
+import subprocess
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -823,19 +824,58 @@ def _wait_for_snapshot(agent, session, since, seconds=12):
     return None
 
 
-def _not_saved(agent, why, error=None):
-    """A checkpoint that was not written must never be silent (#1055): one line in
-    the log the reload checks already use, and one on stderr. Never blocks."""
-    detail = "%s (%s)" % (why, type(error).__name__) if error else why
-    sys.stderr.write("Ellenorzopont NEM MENTVE: %s / checkpoint NOT SAVED: %s\n" % (detail, detail))
+WHY_HU = {"no dashboard token": "hiányzik a dashboard kulcsa",
+          "read failed": "a korábbi mentés nem olvasható be",
+          "save failed": "az írás nem sikerült"}
+
+
+def _log_check_line(entry):
     try:
         folder = checkpoint_parts.state_dir("replay-pending")
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "verify.log"), "a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": int(time.time()), "agent": agent, "success": False,
-                                "how": "NOT SAVED", "reason": detail}) + "\n")
+            f.write(json.dumps(dict(entry, ts=int(time.time()))) + "\n")
     except Exception:
         pass
+
+
+def _alert(agent, why):
+    """Tell the owner on Telegram, in the install language, through
+    scripts/notify.sh: it needs no dashboard, which is often what just failed.
+    Returns False when the message did not go out. Bounded, never blocks for long."""
+    script = os.environ.get("MARVEEN_NOTIFY", "").strip()
+    if not script:
+        if os.environ.get("VITEST"):
+            return True  # a test run never messages the owner
+        script = os.path.join(_project_root(), "scripts", "notify.sh")
+    try:
+        from rate_limit_status_lib import install_lang
+        lang = install_lang(_project_root())
+    except Exception:
+        lang = "hu"
+    if lang == "en":
+        text = ("🔴 %s: the checkpoint before the compaction was NOT saved (%s). "
+                "The newest requirements may be missing after the summary." % (agent, why))
+    else:
+        text = ("🔴 %s: a tömörítés előtti ellenőrzőpont NEM mentődött el (%s). "
+                "A legutóbbi kikötések hiányozhatnak az összefoglaló után." % (agent, WHY_HU.get(why, why)))
+    try:
+        return subprocess.run(["bash", script, text], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=10).returncode == 0
+    except Exception:
+        return False
+
+
+def _not_saved(agent, why, error=None):
+    """A checkpoint that was not written must never be silent (#1055): a line in
+    the log the reload checks already use, one on stderr, and a message to the
+    owner. Never blocks the compaction."""
+    detail = "%s (%s)" % (why, type(error).__name__) if error else why
+    sys.stderr.write("Ellenorzopont NEM MENTVE: %s / checkpoint NOT SAVED: %s\n" % (detail, detail))
+    _log_check_line({"agent": agent, "success": False, "how": "NOT SAVED", "reason": detail})
+    if not _alert(agent, why):
+        sys.stderr.write("A riasztas nem ment ki / alert not delivered\n")
+        _log_check_line({"agent": agent, "success": False, "how": "alert not delivered"})
 
 
 def main():

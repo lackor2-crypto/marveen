@@ -28,7 +28,7 @@ const TG = { origin: { kind: 'channel', server: 'plugin:telegram:telegram' } }
 
 async function runHook(
   entries: object[], injected: string[], stored: object | null = null, fromScript: string[] = [],
-  drained = '', getStatus = 200, postStatus = 200, seen: { log?: string } = {},
+  drained = '', getStatus = 200, postStatus = 200, seen: { log?: string; alert?: string } = {}, notifyExit = 0, token = 'test',
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'ckpt-1055-'))
   const transcript = join(dir, 't.jsonl')
@@ -42,6 +42,8 @@ async function runHook(
       env: { ...process.env, MARVEEN_INJECTED_PROMPTS: join(dir, INJECTED_PROMPTS_FILE) },
     })
   }
+  const notify = join(dir, 'notify.sh') // stands in for scripts/notify.sh
+  writeFileSync(notify, `printf '%s\\n' "$1" >> "${join(dir, 'notify.log')}"\nexit ${notifyExit}\n`)
   let written: Record<string, any> | null = null
   const server = createServer((req, res) => {
     let body = ''
@@ -60,11 +62,12 @@ async function runHook(
         env: {
           ...process.env,
           WEB_PORT: String((server.address() as AddressInfo).port),
-          MARVEEN_DASHBOARD_TOKEN: 'test',
+          MARVEEN_DASHBOARD_TOKEN: token, // '' = no token (a test checkout has no token file)
           MARVEEN_INJECTED_PROMPTS: join(dir, INJECTED_PROMPTS_FILE),
           TELEGRAM_STATE_DIR: dir,
           CLAUDE_CONFIG_DIR: join(dir, 'config'), // never the real settings
           MARVEEN_CHECKPOINT_DIR: join(dir, 'state'),
+          MARVEEN_NOTIFY: notify, // never a real message from a test
         },
         stdio: ['pipe', 'ignore', 'inherit'],
       })
@@ -75,6 +78,8 @@ async function runHook(
   } finally {
     const log = join(dir, 'state', 'verify.log')
     seen.log = existsSync(log) ? readFileSync(log, 'utf-8') : ''
+    const sent = join(dir, 'notify.log')
+    seen.alert = existsSync(sent) ? readFileSync(sent, 'utf-8') : ''
     server.close()
     rmSync(dir, { recursive: true, force: true })
   }
@@ -256,5 +261,33 @@ describe('a checkpoint that was not saved is never silent (#1055 2B)', () => {
     const seen: { log?: string } = {}
     await runHook(entries, [], null, [], '', 200, 200, seen)
     expect(seen.log).not.toContain('NOT SAVED')
+  })
+})
+
+describe('a checkpoint that was not saved alerts the owner (#1055 2B)', () => {
+  const entries = [user(channel(1, 'A kuszob maradjon 250000.'), { isMeta: true, ...TG })]
+  it.each([['read', 500, 200], ['save', 200, 500]])('a failed %s sends one message', async (_w, get, post) => {
+    const seen: { log?: string; alert?: string } = {}
+    await runHook(entries, [], null, [], '', get, post, seen)
+    expect(seen.alert!.trim().split('\n')).toHaveLength(1)
+    expect(seen.alert).toMatch(/NEM mentődött|NOT saved/)
+    expect(seen.log).not.toContain('alert not delivered')
+  })
+  it('a missing dashboard token is logged and sends one message', async () => {
+    const seen: { log?: string; alert?: string } = {}
+    const got = await runHook(entries, [], null, [], '', 200, 200, seen, 0, '')
+    expect(got).toBeNull()
+    expect(seen.log).toContain('no dashboard token')
+    expect(seen.alert!.trim().split('\n')).toHaveLength(1)
+  })
+  it('an undelivered message is logged', async () => {
+    const seen: { log?: string; alert?: string } = {}
+    await runHook(entries, [], null, [], '', 500, 200, seen, 1)
+    expect(seen.log).toContain('alert not delivered')
+  })
+  it('a saved checkpoint sends nothing', async () => {
+    const seen: { log?: string; alert?: string } = {}
+    await runHook(entries, [], null, [], '', 200, 200, seen)
+    expect(seen.alert).toBe('')
   })
 })
