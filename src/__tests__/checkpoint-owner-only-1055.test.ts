@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest'
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, writeFileSync, rmSync, cpSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, cpSync, readdirSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -28,7 +28,7 @@ const TG = { origin: { kind: 'channel', server: 'plugin:telegram:telegram' } }
 
 async function runHook(
   entries: object[], injected: string[], stored: object | null = null, fromScript: string[] = [],
-  drained = '', getStatus = 200,
+  drained = '', getStatus = 200, postStatus = 200, seen: { log?: string } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'ckpt-1055-'))
   const transcript = join(dir, 't.jsonl')
@@ -49,7 +49,7 @@ async function runHook(
     req.on('end', () => {
       if (req.method === 'POST' && req.url!.startsWith('/api/agent-taskstate/')) written = JSON.parse(body)
       res.setHeader('Content-Type', 'application/json')
-      if (req.method === 'GET' && req.url!.startsWith('/api/agent-taskstate/')) res.statusCode = getStatus
+      if (req.url!.startsWith('/api/agent-taskstate/')) res.statusCode = req.method === 'GET' ? getStatus : postStatus
       res.end(JSON.stringify(req.method === 'GET' ? stored : { ok: true }))
     })
   })
@@ -73,6 +73,8 @@ async function runHook(
       p.stdin!.end(JSON.stringify({ cwd: ROOT, transcript_path: transcript, trigger: 'auto' }))
     })
   } finally {
+    const log = join(dir, 'state', 'replay-pending', 'verify.log')
+    seen.log = existsSync(log) ? readFileSync(log, 'utf-8') : ''
     server.close()
     rmSync(dir, { recursive: true, force: true })
   }
@@ -233,5 +235,26 @@ describe('the read buffer cuts per source (#1055 2B review)', () => {
     ], [])
     expect(got.automated.join('\n')).toContain('RITKA-TETEL')
     expect(got.automated.join('\n')).toContain('orjarat szama 299')
+  })
+})
+
+describe('a checkpoint that was not saved is never silent (#1055 2B)', () => {
+  const entries = [user(channel(1, 'A kuszob maradjon 250000.'), { isMeta: true, ...TG })]
+  it('a failed read is logged, and nothing is written', async () => {
+    const seen: { log?: string } = {}
+    const got = await runHook(entries, [], null, [], '', 500, 200, seen)
+    expect(got).toBeNull()
+    expect(seen.log).toContain('NOT SAVED')
+    expect(seen.log).toContain('read failed')
+  })
+  it('a failed save is logged too', async () => {
+    const seen: { log?: string } = {}
+    await runHook(entries, [], null, [], '', 200, 500, seen)
+    expect(seen.log).toContain('save failed')
+  })
+  it('a saved checkpoint logs no failure', async () => {
+    const seen: { log?: string } = {}
+    await runHook(entries, [], null, [], '', 200, 200, seen)
+    expect(seen.log).not.toContain('NOT SAVED')
   })
 })

@@ -823,6 +823,21 @@ def _wait_for_snapshot(agent, session, since, seconds=12):
     return None
 
 
+def _not_saved(agent, why, error=None):
+    """A checkpoint that was not written must never be silent (#1055): one line in
+    the log the reload checks already use, and one on stderr. Never blocks."""
+    detail = "%s (%s)" % (why, type(error).__name__) if error else why
+    sys.stderr.write("Ellenorzopont NEM MENTVE: %s / checkpoint NOT SAVED: %s\n" % (detail, detail))
+    try:
+        folder = checkpoint_parts.state_dir("replay-pending")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "verify.log"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": int(time.time()), "agent": agent, "success": False,
+                                "how": "NOT SAVED", "reason": detail}) + "\n")
+    except Exception:
+        pass
+
+
 def main():
     started = time.time()
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test":
@@ -843,6 +858,7 @@ def main():
         sys.exit(0)
     token = _token()
     if not token:
+        _not_saved(agent, "no dashboard token")
         sys.exit(0)
 
     part = checkpoint_parts.part_arg(sys.argv)
@@ -864,9 +880,10 @@ def main():
 
     try:
         record = _api("GET", agent, token)
-    except Exception:
+    except Exception as e:
         # No record answers null, so this is a failed read. The POST replaces the
         # record wholesale: writing now would drop every stored requirement.
+        _not_saved(agent, "read failed", e)
         sys.exit(0)
 
     payload = build_payload(record, files, instructions, trigger, injected)
@@ -879,8 +896,9 @@ def main():
 
     try:
         _api("POST", agent, token, payload)
-    except Exception:
-        sys.exit(0)  # dashboard unavailable -> stay quiet, never block
+    except Exception as e:
+        _not_saved(agent, "save failed", e)
+        sys.exit(0)  # never block a compaction
 
     snapshot = {"session": session, "ts": time.time(), "trigger": trigger, "constraints": payload["constraints"],
                 "automated": payload["automated"], "nextAction": payload["nextAction"]}
