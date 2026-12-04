@@ -17619,7 +17619,8 @@
       if (lines[mid].getBoundingClientRect().bottom > edge + 1) hi = mid
       else lo = mid + 1
     }
-    return lines[lo] ? { id: lines[lo].id, top: lines[lo].getBoundingClientRect().top - edge } : null
+    var r = lines[lo] ? lines[lo].getBoundingClientRect() : null
+    return r ? { id: lines[lo].id, top: r.top - edge, height: r.bottom - r.top } : null
   }
   function readingKeep(spot) {
     var el = spot ? document.getElementById(spot.id) : null
@@ -17627,12 +17628,20 @@
     var box = readingScroller(el)
     var page = box && el.closest ? el.closest('.wb-dp-page') : null
     if (!box) return
-    var d = el.getBoundingClientRect().top - readingEdge(page || el, box) - spot.top
-    if (!(Math.abs(d) >= 1)) return
     // A zoomed scroller counts its position in its own pixels, not the screen's. The window's scroll (a narrow screen, no
     // inner scroller) needs no such share: the root element's box is the whole document, not what is scrolled in.
     var zoom = box !== document.scrollingElement && box.offsetWidth ? box.getBoundingClientRect().width / box.offsetWidth : 1
-    box.scrollTop += d / (zoom > 0.2 ? zoom : 1)
+    // Twice: on a page drawn from the top the toolbar is not stuck yet, so the first move measures against the wrong
+    // edge; after it the toolbar stands where it will stay, and the second move finishes.
+    for (var pass = 0; pass < 2; pass++) {
+      var r = el.getBoundingClientRect()
+      // A line that is partly above the edge: the sheet may be drawn narrower or wider now (it scales as a whole), so
+      // the hidden part is the same SHARE of the line, not the same number of pixels.
+      var top = spot.top < 0 && spot.height > 0 ? spot.top * (r.bottom - r.top) / spot.height : spot.top
+      var d = r.top - readingEdge(page || el, box) - top
+      if (!(Math.abs(d) >= 1)) return
+      box.scrollTop += d / (zoom > 0.2 ? zoom : 1)
+    }
   }
 
   /** The sheet the lines go on: the editable page, or the read-only one of the Preview tab (it must show the same PDF edge). */
@@ -17655,7 +17664,7 @@
     // lines and no fixed paper height until the new measurement came back (~2 s later): the sheet shrank, the content moved up,
     // and then everything jumped back.  The previous lines stay until the new measurement replaces them (dpPagesSoon is
     // already scheduled for the changed hash); a line whose block is gone is simply not drawn.
-    if (!dpPagesOn() || !d || d.item !== WB.selectedId) { readingKeep(spot); return }
+    if (!dpPagesOn() || !d || d.item !== WB.selectedId) { pageFit(); readingKeep(spot); return }
     d.marks.forEach(function (m) {
       // A page that begins INSIDE a table: the mark id is `<block id>#r<row>`; the line goes in as a row of its own.
       var tr = /^(.+)#r(\d+)$/.exec(String(m.id))
@@ -17682,6 +17691,9 @@
       if (head) head.insertAdjacentHTML('beforebegin', dpPageMarkHtml(m))
     })
     dpPagesFixLayout(page, d.pages)
+    // The paper margins just set decide the text width: the type size follows now, not a frame later, when the place
+    // would already have been put back on the old size.
+    pageFit()
     readingKeep(spot)
   }
   /** FIXED A4 PAGES (owner, 2026-11-09: "legyen egy fix meretu oldal es kesz, nem huzzuk mint a retes tesztat"; the same way the
@@ -18114,6 +18126,22 @@
    *  that gives back exactly the drawn state would leave the changed page on the screen, to be saved again. */
   function dpPageTouched() { WB.dpFreshHtml = null }
 
+  /** #1050: another view may cover the document (the debate, the technical details) and bring it back later; the place
+   *  being read waits meanwhile.  Called by every render(); returns that place when the same document is drawn again. */
+  function dpCovered(shown, drawn, spot) {
+    if (!drawn) {
+      if (shown && WB.dpFreshItem === WB.selectedId) WB.dpAway = { item: WB.selectedId, spot: spot }
+      return null
+    }
+    var away = WB.dpAway
+    WB.dpAway = null
+    return away && away.item === WB.selectedId ? away.spot : null
+  }
+
+  /** #1050: a page the server refused lives only on the screen -- and the screen may move on (another view, another work
+   *  item).  It is kept per item until that item saves. */
+  function dpUnsaved() { return WB.dpUnsaved || (WB.dpUnsaved = {}) }
+
   /** Something on the page changed: save it soon (and at once when the cursor leaves the page). */
   function dpMarkDirty() {
     dpPageTouched()
@@ -18135,13 +18163,18 @@
     }
     var rootEl = dpRoot()
     var id = WB.dpItem || WB.selectedId
+    // #1050: the page on the screen belongs to another item by now: it must never be saved under this one's name.
+    if (rootEl && WB.dpFreshItem && id !== WB.dpFreshItem) { WB.dpDirty = false; WB.dpFailed = false; rootEl = null }
     if (!rootEl || !id || archived()) { WB.dpDirty = false; return Promise.resolve(WB.detail ? WB.detail.outline : null) }
     if (!WB.dpDirty) return Promise.resolve(WB.detail ? WB.detail.outline : null)
     var model = dpPageModel(rootEl)
+    var typed = rootEl.innerHTML
     var known = WB.dpKnown && WB.dpKnown.item === id ? WB.dpKnown.ids : dpKnownIds()
     WB.dpDirty = false
     var p = api('POST', '/api/workbench/items/' + encodeURIComponent(id) + '/outline/page', { sections: model.sections, known: known }).then(function (r) {
       WB.dpSaving = null
+      if (r.ok) delete dpUnsaved()[id]
+      else dpUnsaved()[id] = typed
       if (WB.selectedId !== id || !WB.detail) return null
       if (!r.ok) {
         // Nothing is lost: the page stays as typed, marked unsaved, and the redraw keeps it.
@@ -18169,7 +18202,7 @@
       dpPagesSoon() // the lines of the PDF's page breaks follow the text
       if (WB.dpDirty) dpMarkDirty()
       return r.data.outline
-    }, function () { WB.dpSaving = null; WB.dpDirty = true; WB.dpFailed = true; return null })
+    }, function () { WB.dpSaving = null; WB.dpDirty = true; WB.dpFailed = true; dpUnsaved()[id] = typed; return null })
     WB.dpSaving = p
     return p
   }
@@ -18731,6 +18764,7 @@
         // The page is what the server says now: nothing typed may be saved over it, and the cursor returns to its field.
         var cur = dpCurrent()
         WB.dpDirty = false
+        delete dpUnsaved()[id]
         if (cur && cur.id) WB.docFocus = { id: cur.id, end: true }
         window.showToast(t(dir === 'undo' ? 'workbench.dp.undone' : 'workbench.dp.redone', { what: docStepWhat(r.data.label) }))
         render()
@@ -21728,6 +21762,8 @@
     // #1050: whatever is not on the server yet counts -- also while the save is on its way (a retry, or a second redraw
     // that does not wait), else the stored page replaced the typed one and the next save wrote that.
     var rawPage = dpPending() && WB.dpItem === WB.selectedId && WB.dpFreshItem === WB.selectedId ? dpRoot().innerHTML : null
+    // Refused by the server and about to leave the screen perhaps: keep it, under the item whose page it is.
+    if (WB.dpFailed && dpPending() && WB.dpItem === WB.dpFreshItem) dpUnsaved()[WB.dpItem] = dpRoot().innerHTML
     // A tablazat egy cellajaban all a kurzor: az ujrarajzolas utan ugyanoda
     // tesszuk vissza (a chat streamelese kozben is lehessen gepelni).
     var active = document.activeElement
@@ -21799,6 +21835,14 @@
     // A teljes ujrarajzolas (megnyitas, tetel-valtas) uj chat-naplot tesz be,
     // ami kulonben a tetejen allna; ha a tulajdonos felfele gorgetett, ott marad.
     var dpFresh = typeof el.querySelector === 'function' ? el.querySelector('.wb-dp-wrap > .wb-dp-page') : null
+    spot = dpCovered(!!dpKeep, !!dpFresh, spot) || spot
+    if (dpFresh && rawPage == null && dpRoot() && dpUnsaved()[WB.selectedId] != null) {
+      // Still not on the server: back on the screen, and still marked unsaved.
+      rawPage = dpUnsaved()[WB.selectedId]
+      WB.dpDirty = true
+      WB.dpFailed = true
+      WB.dpItem = WB.selectedId
+    }
     if (dpFresh) {
       var dpFreshHtml = dpFresh.outerHTML
       if (dpKeep && dpKeep !== dpFresh && rawPage == null && WB.dpFreshHtml === dpFreshHtml && WB.dpFreshItem === WB.selectedId) dpFresh.parentNode.replaceChild(dpKeep, dpFresh)
