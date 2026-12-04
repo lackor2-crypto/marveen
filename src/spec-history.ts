@@ -59,6 +59,14 @@ export function ensureSpecTables(db: Database.Database): void {
       BEGIN SELECT RAISE(ABORT, 'spec_events_append_only'); END;
     CREATE TRIGGER IF NOT EXISTS spec_events_no_delete BEFORE DELETE ON spec_events
       BEGIN SELECT RAISE(ABORT, 'spec_events_append_only'); END;
+    -- INSERT OR REPLACE removes the old row WITHOUT firing the delete triggers: refuse a taken key before that.
+    CREATE TRIGGER IF NOT EXISTS spec_versions_no_replace BEFORE INSERT ON spec_versions
+      BEGIN
+        SELECT RAISE(ABORT, 'spec_versions_append_only') WHERE EXISTS (SELECT 1 FROM spec_versions v
+          WHERE v.id = NEW.id OR v.rowid = NEW.rowid OR (v.work_item_id = NEW.work_item_id AND v.rev = NEW.rev));
+      END;
+    CREATE TRIGGER IF NOT EXISTS spec_events_no_replace BEFORE INSERT ON spec_events
+      BEGIN SELECT RAISE(ABORT, 'spec_events_append_only') WHERE EXISTS (SELECT 1 FROM spec_events e WHERE e.id = NEW.id); END;
     CREATE TRIGGER IF NOT EXISTS spec_events_approved_owner_only BEFORE INSERT ON spec_events
       WHEN NEW.kind = 'approved'
       BEGIN

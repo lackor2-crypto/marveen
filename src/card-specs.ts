@@ -30,5 +30,8 @@ export function ensureCardSpecTables(db: Database.Database): void {
       BEGIN SELECT RAISE(ABORT, 'spec_link_log_append_only'); END;
     CREATE TRIGGER IF NOT EXISTS spec_link_log_no_delete BEFORE DELETE ON spec_link_log
       BEGIN SELECT RAISE(ABORT, 'spec_link_log_append_only'); END;
+    -- INSERT OR REPLACE removes the old row WITHOUT firing the delete triggers: refuse a taken id before that.
+    CREATE TRIGGER IF NOT EXISTS spec_link_log_no_replace BEFORE INSERT ON spec_link_log
+      BEGIN SELECT RAISE(ABORT, 'spec_link_log_append_only') WHERE EXISTS (SELECT 1 FROM spec_link_log l WHERE l.id = NEW.id); END;
   `)
 }
