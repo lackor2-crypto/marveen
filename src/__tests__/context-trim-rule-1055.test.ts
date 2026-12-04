@@ -68,7 +68,8 @@ describe('#1055 rule text', () => {
     expect(ensureUserRuleReminderPair(file)).toBe(true)
     const after = JSON.parse(readFileSync(file, 'utf-8')).hooks
     expect(after.SessionStart[0]).toEqual(mine)
-    expect(JSON.stringify(after.SessionStart[1])).toContain('fresh-install-rule.py')
+    // the reminder only: the other hooks of its template group stay where they are
+    expect(after.SessionStart.slice(1).flatMap((g: { hooks: Array<{ command: string }> }) => g.hooks.map((h) => /[a-z_-]+\.py/.exec(h.command)![0]))).toEqual(['fresh-install-rule.py'])
     expect(ensureUserRuleReminderPair(file)).toBe(false)
   })
 

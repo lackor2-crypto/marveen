@@ -653,17 +653,22 @@ export function ensureUserPermissionMode(settingsPath: string = userClaudeSettin
 export function ensureUserRuleReminderPair(settingsPath: string = userClaudeSettingsPath()): boolean {
   const tplPath = join(PROJECT_ROOT, 'templates', 'settings.json.template')
   if (!existsSync(tplPath) || !existsSync(settingsPath)) return false
-  type Group = { hooks?: Array<{ command?: string }> }
-  const ours = (g: Group) => (g.hooks ?? []).some((h) => h.command?.includes('fresh-install-rule.py'))
+  type Hook = { command?: string }
+  type Group = { hooks?: Hook[] }
+  const isRule = (h: Hook) => h.command?.includes('fresh-install-rule.py') === true
+  const ours = (g: Group) => (g.hooks ?? []).some(isRule)
   try {
     const tpl = JSON.parse(resolveTemplatePlaceholders(readFileSync(tplPath, 'utf-8')))
     const existing = JSON.parse(readFileSync(settingsPath, 'utf-8'))
     const prompt: Group[] = existing.hooks?.UserPromptSubmit ?? []
     const start: Group[] = existing.hooks?.SessionStart ?? []
     if (!prompt.some(ours) || start.some(ours)) return false
+    // Only this one command: its template group also carries other SessionStart
+    // hooks, and copying the whole group would run those a second time.
     const add = ((tpl.hooks?.SessionStart ?? []) as Group[])
       .filter(ours)
-      .filter((g) => (g.hooks ?? []).every((h) => !h.command || !isUnsafeHookCommand(h.command)))
+      .map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => isRule(h) && !isUnsafeHookCommand(h.command!)) }))
+      .filter((g) => g.hooks.length > 0)
     if (add.length === 0) return false
     existing.hooks.SessionStart = [...start, ...add]
     atomicWriteFileSync(settingsPath, JSON.stringify(existing, null, 2))
