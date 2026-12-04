@@ -244,7 +244,7 @@ describe('the checkpoint travels in numbered parts (#1055)', () => {
         const one = await check(line(items[0], 'vezek 217000'))
         expect(one.out).toContain('TOMORITES SIKERTELEN: 1 kikotes a 2-bol')
         expect(one.out).toContain(id(items[1]))
-        expect((await check(all.replaceAll('217 000', '217').replaceAll('217000', '217'))).out).toContain('hianyzo szamok')
+        expect((await check(all.replaceAll('217 000', '217').replaceAll('217000', '217'))).out).toContain('hianyzo vagy megvaltozott pontos adatok')
       },
     )
   })

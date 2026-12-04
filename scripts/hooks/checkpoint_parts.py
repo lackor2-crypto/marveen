@@ -269,12 +269,23 @@ def _rules(constraints):
     ]
 
 
+def _must_keep(constraints):
+    """The exact data the validator will look for, told to the summarizer up front."""
+    lines = ["JELOLESEK %s (betu szerint a sajat KIKOTES soraban): %s" % (item_id(i), " ; ".join(t))
+             for i in constraints for t in [exact_tokens(i)] if t]
+    if lines:
+        lines.insert(0, "Az alabbi pontos adatok mindegyike valtoztatas nelkul keruljon az adott KIKOTES sorba "
+                        "(a tartomanyt, pl. T1-T9, ne bontsd szet); egyetlen hianyzo adat is sikertelen tomorites.")
+    return lines
+
+
 def compaction_rules(constraints):
     """What the summarizer must do with the checkpoint that follows in parts.
 
     Only ids and opening words: the full text is in the parts, and is there once."""
     lines = _rules(constraints)
     lines.extend('KIKOTES %s | idezet: "%s"' % (item_id(i), item_quote(i)) for i in constraints)
+    lines.extend(_must_keep(constraints))
     lines.append("A teljes ellenorzopont a kovetkezo, szamozott reszekben van. Az automatikus es csapattars-"
                  "feladatok NEM a tulajdonos kikotesei: kulon '## AUTOMATIKUS' szakaszba valok.")
     return "\n".join(lines)
@@ -286,6 +297,7 @@ def compaction_instructions(constraints, automated, next_action):
     lines = _rules(constraints)
     for item in constraints:
         lines.append('\n--- KIKOTES %s | idezet: "%s" ---\n%s' % (item_id(item), item_quote(item), one_line(item)))
+    lines.extend(_must_keep(constraints))
     lines.append("\n=== AUTOMATIKUS ES CSAPATTARS-FELADATOK (NEM a tulajdonos kikotese; kulon '## AUTOMATIKUS' "
                  "szakaszba, soha ne a kikotesek koze) ===")
     lines.extend("  - %s" % one_line(a) for a in automated)
@@ -300,19 +312,101 @@ def _loose(text):
     return re.sub(r"\s+", " ", re.sub(r"[\"'`*„”“\\]", "", str(text or "").lower())).strip()
 
 
+# Exact notations (#1055): a summary once dropped "T50-T58" and only the stray
+# "50" gave it away. Everything below must come back as written, in the line of
+# its own requirement.
+DASHES = "‐‑‒–—―−"
+_SPLIT = re.compile(r"[\s\"'`*„”“«»(){}\[\]<>|;!?=→…]+|,(?!\d)|(?<!\d),")
+_SPACED_RANGE = re.compile(r"([A-Za-z]{0,6}\d[\d.:]*) ?- (?=[A-Za-z]{0,6}\d)|([A-Za-z]{0,6}\d[\d.:]*) -(?=[A-Za-z]{0,6}\d)")
+_SUFFIX = re.compile(r"(?:-[a-záéíóöőúüű]+)+$")
+
+
+def _exact_norm(text):
+    """The one spelling both sides are compared in: markdown marks gone, every
+    dash a hyphen, "T50 - T58" closed up, "150 000" written as "150000"."""
+    t = re.sub(r"[`*\\]", "", str(text or ""))
+    t = re.sub("[%s]" % DASHES, "-", t)
+    t = _SPACED_RANGE.sub(lambda m: (m.group(1) or m.group(2)) + "-", t)
+    return re.sub(r"(?<![\w.,])\d{1,3}(?:[   ]\d{3})+(?!\d)", lambda m: re.sub(r"\D", "", m.group(0)), t)
+
+
+def _drop_list_numbers(text):
+    """"1. Elso ... 2. Masodik": the counters of a numbered list are not data.
+    Only a run counting up from 1 is one; a sentence ending in "8." stays."""
+    found = list(re.finditer(r"(?<!\S)(\d{1,2})[.)](?= +[^\W\d_a-z])", text))
+    drop, expect = [], 1
+    for m in found:
+        n = int(m.group(1))
+        if n == 1:
+            run, expect = [m], 2
+        elif expect > 1 and n == expect:
+            run.append(m)
+            expect += 1
+            drop.extend(x for x in run if x not in drop)
+    for m in reversed(sorted(drop, key=lambda x: x.start())):
+        text = text[:m.start()] + text[m.end():]
+    return text
+
+
+def exact_tokens(item):
+    """The numbers, versions, ids, ranges, paths and names a requirement holds,
+    in order, each once."""
+    out = {}
+    for chunk in _SPLIT.split(_exact_norm(_drop_list_numbers(TAG_RE.sub("", one_line(item))))):
+        token = chunk.rstrip(".:,-/").lstrip(".,")
+        if token.startswith("-") and not token.startswith("--"):
+            token = token[1:]
+        m = _SUFFIX.search(token)  # "v16-ban", "T50-triggerek": the Hungarian ending is not part of it
+        if m and re.search(r"[\d_]", token[:m.start()]):
+            token = token[:m.start()]
+        if (re.search(r"\d|[A-Za-z]_[A-Za-z]|[a-z][A-Z]", token) or re.match(r"--[a-z]", token)
+                or re.search(r"[A-Za-z0-9]\.(?:py|ts|js|json|md|sh|txt|yml|yaml|toml|env|log|jsonl)$", token)):
+            out[token] = True
+    return list(out)
+
+
+def constraint_line(item, summary):
+    """The summary's own line(s) for this requirement, "" when there is none."""
+    lines = str(summary or "").splitlines()
+    mark = re.compile(r"KIKOTES\W{0,4}%s" % item_id(item))
+    for i, line in enumerate(lines):
+        if mark.search(line):
+            block = [line]
+            for follow in lines[i + 1:]:
+                if not follow.strip() or re.search(r"KIKOTES\W{0,4}[0-9a-f]{8}|^\s*#{1,6} ", follow):
+                    break
+                block.append(follow)
+            return "\n".join(block)
+    return ""
+
+
+def has_token(token, text):
+    """Is exactly this value in `text`? "50" is not in "T50", "150", "1-50" or
+    "2.50"; "T50-T58" is not in "T50 es T58". `text` is already normalised."""
+    if token.isdigit() and len(token) > 3:  # "150000" may come back as "150.000"
+        body = r"[.,_]?".join(token)
+    else:
+        body = re.escape(token)
+    head = r"(?<![A-Za-z0-9_])" + (r"(?<!\d[.,:/-])" if token[0].isdigit() else "")
+    tail = (r"(?![A-Za-z0-9_])" if token[-1].isdigit() else r"(?![A-Z0-9_])")
+    tail += r"(?![.,:/]\d)" + (r"(?!-\d)" if token[-1].isdigit() else "")
+    return re.search(head + body + tail, text) is not None
+
+
 def check_constraint(item, summary):
     """Is this one requirement in the summary? Returns (ok, what_is_missing)."""
     why = []
-    if item_id(item) not in summary:
+    line = constraint_line(item, summary)
+    if not line:
         why.append("nincs KIKOTES sor")
     if _loose(item_quote(item)) not in _loose(summary):
         why.append("nincs meg a szo szerinti idezet")
-    lost = []
-    # Digit groups one by one; "150 000" and "150000" are the same value.
-    for number in dict.fromkeys(re.findall(r"\d+(?:[.,]\d+)*", TAG_RE.sub("", one_line(item)))):
-        digits = re.sub(r"[.,]", "", number)
-        if not re.search(r"(?<!\d)%s(?!\d)" % r"[ .,_]?".join(digits), summary):
-            lost.append(number)
+    # The quoted opening words are the checker's own text, handed to the summarizer:
+    # a value found only there was not carried over by the summary.
+    said = re.match(r"[^|]*\|[^|]*\|(.*)", line, re.S)
+    text = _exact_norm(said.group(1) if said else line.replace(item_quote(item), " "))
+    lost = [t for t in exact_tokens(item) if not has_token(t, text)]
     if lost:
-        why.append("hianyzo szamok: %s" % ", ".join(lost[:8]))
+        why.append("hianyzo vagy megvaltozott pontos adatok (%d): %s" % (len(lost), ", ".join(lost)))
     return not why, "; ".join(why)
+

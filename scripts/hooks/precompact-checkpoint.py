@@ -779,10 +779,15 @@ def _instruction_text(snapshot):
         snapshot.get("constraints") or [], snapshot.get("automated") or [], snapshot.get("nextAction") or "")
 
 
+def _rule_parts(snapshot):
+    """The rules in as many hook outputs as they take (usually one)."""
+    return checkpoint_parts.split(checkpoint_parts.compaction_rules(snapshot.get("constraints") or []))
+
+
 def _parts_needed(snapshot):
     """How many registered hooks this checkpoint takes."""
     if snapshot.get("replay"):
-        return len(checkpoint_parts.split(snapshot["replay"])) + 1  # part 1: the rules
+        return len(_rule_parts(snapshot)) + len(checkpoint_parts.split(snapshot["replay"]))
     return len(checkpoint_parts.split(_instruction_text(snapshot)))
 
 
@@ -795,10 +800,10 @@ def _print_instructions(snapshot, part, agent, started):
     replay = snapshot.get("replay")
     if not replay:
         out = checkpoint_parts.render(_instruction_text(snapshot), part, checkpoint_parts.snapshot_path(agent))
-    elif part == 1:
-        out = checkpoint_parts.compaction_rules(snapshot.get("constraints") or [])
+    elif part <= len(_rule_parts(snapshot)):
+        out = _rule_parts(snapshot)[part - 1]
     else:
-        out = checkpoint_parts.render(replay, part - 1, ", ".join(checkpoint_parts.copy_paths(agent, replay)))
+        out = checkpoint_parts.render(replay, part - len(_rule_parts(snapshot)), ", ".join(checkpoint_parts.copy_paths(agent, replay)))
     if out:
         checkpoint_parts.wait_turn(part, started)
         print(out)
