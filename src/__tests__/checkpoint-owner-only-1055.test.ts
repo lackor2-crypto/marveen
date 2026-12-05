@@ -280,11 +280,17 @@ describe('a checkpoint that was not saved alerts the owner (#1055 2B)', () => {
     expect(seen.log).toContain('no dashboard token')
     expect(seen.alert!.trim().split('\n')).toHaveLength(1)
   })
-  it.each(['1', '2', '3'])('without a token only the first part reports (part %s)', async (part) => {
-    const seen: { log?: string; alert?: string } = {}
-    await runHook(entries, [], null, [], '', 200, 200, seen, 0, '', ['--part', part])
-    expect(seen.alert!.split('\n').filter(Boolean)).toHaveLength(part === '1' ? 1 : 0)
-    expect(seen.log!.split('\n').filter(Boolean)).toHaveLength(part === '1' ? 1 : 0)
+  it('without a token three parts of one compaction make exactly one message and one log line', async () => {
+    let alerts = ''
+    let log = ''
+    for (const part of ['1', '2', '3']) {
+      const seen: { log?: string; alert?: string } = {}
+      await runHook(entries, [], null, [], '', 200, 200, seen, 0, '', ['--part', part])
+      alerts += seen.alert
+      log += seen.log
+    }
+    expect(alerts.split('\n').filter(Boolean)).toHaveLength(1)
+    expect(log.split('\n').filter(Boolean)).toHaveLength(1)
   })
   it('an undelivered message is logged', async () => {
     const seen: { log?: string; alert?: string } = {}
