@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { initDatabase, getDb } from '../db.js'
 import {
   resetCodeBridgeTablesForTests, upsertCodeSession, getCodeSession, enqueueCodeTask, claimNextCodeTask, completeCodeTaskDetailed,
-  migrateLegacyAliases, recordCodeCandidates, isPrefaceTitle, taskTitleForConversation, listCodeSessions, composerContinuationFolder,
+  migrateLegacyAliases, recordCodeCandidates, isPrefaceTitle, taskTitleForConversation, listCodeSessions, conversationFolder,
 } from '../web/code-bridge-store.js'
 import { sharedBotProject } from '../web/code-shared-bot.js'
 import { tokensForTask } from '../web/code-bridge-notify.js'
@@ -136,6 +136,6 @@ describe('#1048: a dashboard conversation that ran in a work tree', () => {
     say('masnap')
     const second = claimNextCodeTask('PC')!
     expect(second).toMatchObject({ startFresh: false, sessionId: sid })
-    expect(composerContinuationFolder(second)).toBe(tree)
+    expect(conversationFolder(second)).toBe(tree)
   })
 })
