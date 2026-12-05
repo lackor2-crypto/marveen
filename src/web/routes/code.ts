@@ -48,7 +48,7 @@ import {
   lastAgentRunSession,
   listCodeCandidates,
   aliasFromWorkspacePath, normalizeAlias,
-  sameWorkspace, workspaceKey, composerContinuationFolder,
+  sameWorkspace, workspaceKey, conversationFolder, isRepoWorktreePath, isProgrammersFolder,
   getCodeWorkerProject, codeProjectWorkerOnline, codeWorkersFor,
   recordCodeWorkerSeen, getCodeWorkerVersion, codeBridgeHealth, codeTaskCountsByProject, WORKER_STALE_MS, listCodeTabs,
   requestCodeTabClose, takeCodeTabCloseRequests, findCodeTabLocation, findRunningTaskByRunSession,
@@ -282,30 +282,13 @@ export function isTempWorkspacePath(workspacePath: string): boolean {
  * `code-bridge` regresszios teszt bukik, ha egy worktree-ablak megint kartyava
  * valna.
  */
-export function isRepoWorktreePath(localPath: string): boolean {
-  const root = workspaceKey(CODE_WORKTREE_ROOT ?? join(PROJECT_ROOT, '.worktrees'))
-  if (!root) return false
-  const key = workspaceKey(localPath)
-  // A gyoker maga (ha valaki azt nyitja meg) es barmely alatta levo mappa is ide esik.
-  return key === root || key.startsWith(root + '/')
-}
+export { isRepoWorktreePath, isProgrammersFolder }
 
 /** #1042: a folder the owner did not make: a temporary one, or a work tree of this install. */
 export function isOwnWorkFolder(workspacePath: string): boolean {
   if (isTempWorkspacePath(workspacePath)) return true
   const local = toLocalWorkspacePath(workspacePath)
   return !!local && isRepoWorktreePath(local)
-}
-
-/** #1048: the programmer's own folder, or a work tree of it: where that programmer's conversations are recorded. */
-export function isProgrammersFolder(root: string, folder: string): boolean {
-  if (sameWorkspace(root, folder)) return true
-  const rootKey = workspaceKey(root)
-  if (rootKey && workspaceKey(folder).startsWith(`${rootKey}/.worktrees/`)) return true
-  // The work tree folder of this install may be moved elsewhere (MARVEEN_WORKTREE_ROOT).
-  const localRoot = toLocalWorkspacePath(root)
-  const local = toLocalWorkspacePath(folder)
-  return !!localRoot && !!local && workspaceKey(localRoot) === workspaceKey(PROJECT_ROOT) && isRepoWorktreePath(local)
 }
 
 // A KIADOTT MUNKA modellje ELOBOL, nem a boot-ideju `CODE_MODEL` konstansbol.
@@ -1614,12 +1597,16 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     //
     // A `git worktree add` itt fut, a claim-tranzakcion KIVUL (lasd
     // recordCodeTaskDispatchWorkspace kommentjet).
-    const reuseName = worktreeNameOfFolder(composerContinuationFolder(task))
+    const recorded = conversationFolder(task)
+    // The programmer's own folder is not a work tree to reopen, whatever its path looks like.
+    const reuseName = recorded && !sameWorkspace(recorded, task.workspacePath ?? '') ? worktreeNameOfFolder(recorded) : null
     const wt = await resolveTaskWorkspace(
       task.workspacePath ?? '',
       { id: task.id, cardRef: task.cardRef, reuseName },
       { liveRoot: PROJECT_ROOT, worktreeRoot: CODE_WORKTREE_ROOT ?? undefined },
     )
+    // #1048: another programmer's folder is not redirected, so the run goes where the conversation is.
+    const runFolder = !wt.wasLiveTree && recorded ? recorded : wt.workspacePath
     if (wt.wasLiveTree && !wt.redirected) {
       // A NULLA/HIBA NEM MARADHAT CSENDBEN. Ez az EGYETLEN nyoma annak, hogy a
       // futas megis az elo faban indul -- es a `reason` a git sajat mondata,
@@ -1643,8 +1630,10 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     // (ugyanahhoz a kartyahoz korabban nyitott) worktree-nel viszont a korabbi
     // futas is ott zajlott, tehat a folytatas ervenyes es megmarad.
     // #1048: a reopened work tree of the continued conversation keeps its path, so the resume finds it; only when it
-    // could not be opened (the run falls back to the checkout) is there nothing to resume.
-    const startFresh = task.startFresh || (reuseName ? wt.wasLiveTree && !wt.redirected : wt.createdWorktree)
+    // could not be opened (the run falls back to the checkout) is there nothing to resume. A conversation recorded in
+    // the checkout itself cannot be resumed from any work tree, a reused one included.
+    const startFresh = task.startFresh
+      || (reuseName ? wt.wasLiveTree && !wt.redirected : wt.createdWorktree || (wt.redirected && !!recorded))
     if (wt.redirected && !task.startFresh && startFresh) {
       logger.info(
         { task: task.id, project: task.project },
@@ -1656,10 +1645,10 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
       ...task,
       // #1055: the same built-in compaction ceiling the fleet agents start with (0 = off).
       autocompactTokens: AUTOCOMPACT_TOKENS,
-      workspacePath: wt.workspacePath,
+      workspacePath: runFolder,
       startFresh,
       prompt: withCodeTaskPreamble(task.prompt, {
-        workspacePath: wt.workspacePath,
+        workspacePath: runFolder,
         hostKind: detectHostKind(),
         origin: task.origin,
         worktree: {
@@ -1672,8 +1661,8 @@ export async function tryHandleCode(ctx: RouteContext): Promise<boolean> {
     }
     // A SOR KOVESSE A VALOSAGOT: a felulet es a kesobbi tema-folytatas ebbol
     // olvassa, hol dolgozik a vegrehajto.
-    if (wt.workspacePath !== (task.workspacePath ?? '') || startFresh !== task.startFresh) {
-      recordCodeTaskDispatchWorkspace(task.id, wt.workspacePath, startFresh)
+    if (runFolder !== (task.workspacePath ?? '') || startFresh !== task.startFresh) {
+      recordCodeTaskDispatchWorkspace(task.id, runFolder, startFresh)
     }
     // A MODELL ELOBOL JON, nem a boot-ideju konstansbol. Boss, 2026-09-13: a
     // Marvin VS Code kulso programozo REJTETT sessionokben dolgozik, amiket a

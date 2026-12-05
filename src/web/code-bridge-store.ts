@@ -44,7 +44,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { locateLocalTranscript, readTranscriptTailMeta } from './code-conversation.js'
 import { getDb, getKanbanCard, listKanbanCards, moveKanbanCard, addKanbanComment, type KanbanCard } from '../db.js'
-import { APP_TZ, MAIN_AGENT_ID } from '../config.js'
+import { APP_TZ, CODE_WORKTREE_ROOT, MAIN_AGENT_ID, PROJECT_ROOT } from '../config.js'
+import { toLocalWorkspacePath } from './code-bridge-workspace.js'
 import { currentWakePhase, wakePhaseHoldsOrigin } from './wake-phase.js'
 import { ensureCodeProjectSettingsTable, listCodeProjectSettings, projectHasOwnWorker } from './code-bridge-project-settings.js'
 import { parseUsageLimitResetAt } from '../usage-limit-reset.js'
@@ -789,6 +790,35 @@ export function sameWorkspace(a: string, b: string): boolean {
   return ka !== '' && ka === workspaceKey(b)
 }
 
+/** Is this folder under this install's work tree root (`<checkout>/.worktrees` or MARVEEN_WORKTREE_ROOT)? */
+export function isRepoWorktreePath(localPath: string): boolean {
+  const root = workspaceKey(CODE_WORKTREE_ROOT ?? join(PROJECT_ROOT, '.worktrees'))
+  if (!root) return false
+  const key = workspaceKey(localPath)
+  // The root itself (if somebody opens that) and everything below it.
+  return key === root || key.startsWith(root + '/')
+}
+
+/** #1048: the programmer's own folder, or a work tree of it: where that programmer's conversations are recorded. */
+export function isProgrammersFolder(root: string, folder: string): boolean {
+  if (sameWorkspace(root, folder)) return true
+  const rootKey = workspaceKey(root)
+  if (rootKey && workspaceKey(folder).startsWith(`${rootKey}/.worktrees/`)) return true
+  // The work tree folder of this install may be moved elsewhere (MARVEEN_WORKTREE_ROOT).
+  const localRoot = toLocalWorkspacePath(root)
+  const local = toLocalWorkspacePath(folder)
+  return !!localRoot && !!local && workspaceKey(localRoot) === workspaceKey(PROJECT_ROOT) && isRepoWorktreePath(local)
+}
+
+/**
+ * #1048: whose conversation is the one recorded in this folder? The ONE answer for every list and target: the programmer
+ * registered on exactly this folder, otherwise the one this folder is a work tree of. `undefined`: nobody's.
+ */
+export function programmerOfFolder<T extends { workspacePath: string }>(programmers: T[], folder: string): T | undefined {
+  return programmers.find((p) => sameWorkspace(p.workspacePath, folder))
+    ?? programmers.find((p) => isProgrammersFolder(p.workspacePath, folder))
+}
+
 /** A tulaj levette a kartyat: a felderites tobbe ne kosse be ujra ezt a mappat.
  *  A beszelgeteshez, a mappahoz es a fajlokhoz EZ NEM NYUL. */
 export function dismissCodeWorkspace(workspacePath: string, project: string | null, now = Date.now()): void {
@@ -935,14 +965,29 @@ function lastComposerRun(task: { id: string; project: string }): CodeTask | null
   return row ? getCodeTask(String(row['id'])) : null
 }
 
+/** The folder a finished or running task recorded for this conversation, when the executor does not list it. */
+function taskFolderOfConversation(sessionId: string, excludeTaskId: string): string | null {
+  const row = getDb().prepare(
+    `SELECT workspace_path FROM code_tasks
+      WHERE id != ? AND started_at IS NOT NULL AND COALESCE(workspace_path, '') != ''
+        AND (run_session_id = ? OR (status = 'done' AND COALESCE(run_session_id, '') = '' AND start_fresh = 0 AND session_id = ?))
+      ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+  ).get(excludeTaskId, sessionId, sessionId) as { workspace_path: string } | undefined
+  return row?.workspace_path ?? null
+}
+
 /**
- * #1048: the folder a continued composer message must run in. A conversation can only be resumed from the folder it was
- * recorded in, and that may be a work tree, not the programmer's own folder. `null`: this task continues nothing.
+ * #1048: the folder the conversation this claimed task continues was recorded in. A conversation can only be resumed
+ * from that folder, and it may be a work tree -- for a dashboard message, a chosen conversation and a card follow-up
+ * alike. `null`: this task continues nothing, or the folder is not known to be one of its programmer's.
  */
-export function composerContinuationFolder(task: CodeTask): string | null {
-  if (!isComposerTask(task) || task.startFresh || task.targetSessionId || !task.sessionId) return null
-  const prev = lastComposerRun(task)
-  return prev && effectiveRunSessionId(prev) === task.sessionId ? prev.workspacePath : null
+export function conversationFolder(task: CodeTask): string | null {
+  if (task.startFresh || !task.sessionId) return null
+  const programmer = getCodeSession(task.project)
+  if (!programmer) return null
+  const folder = listCodeCandidates().find((c) => c.sessionId === task.sessionId)?.workspacePath
+    ?? taskFolderOfConversation(task.sessionId, task.id)
+  return folder && isProgrammersFolder(programmer.workspacePath, folder) ? folder : null
 }
 
 /** The conversation the previous composer message of this programmer ran in, if it can still be continued. */
@@ -950,9 +995,9 @@ function composerConversation(task: CodeTask, workspacePath: string, now: number
   if (!isComposerTask(task) || task.cardRef || task.prompt.trim().startsWith('/')) return null
   const prev = lastComposerRun(task)
   const id = prev ? effectiveRunSessionId(prev) : null
-  if (!prev || !id) return null
-  const listed = listCodeCandidates().some((c) => c.sessionId === id
-    && (sameWorkspace(c.workspacePath, workspacePath) || sameWorkspace(c.workspacePath, prev.workspacePath ?? '')))
+  // The programmer may have been moved to another folder since: what ran there cannot be resumed from here.
+  if (!prev || !id || !isProgrammersFolder(workspacePath, prev.workspacePath ?? '')) return null
+  const listed = listCodeCandidates().some((c) => c.sessionId === id && isProgrammersFolder(workspacePath, c.workspacePath))
   // Not listed and not recent: it may be gone, and resuming a missing conversation fails. A new one always works.
   return listed || now - (prev.finishedAt ?? 0) < COMPOSER_UNLISTED_MS ? id : null
 }
@@ -1043,8 +1088,10 @@ export function enqueueCodeTask(input: EnqueueInput): { task: CodeTask; warning?
   let targetSessionId: string | null = null
   if (wantedTab) {
     const w = wantedTab.toLowerCase()
-    const tabsHere = listCodeCandidates().filter(
-      (c) => sameWorkspace(c.workspacePath, resolved.session.workspacePath),
+    // The same set the screen offers: the programmer's folder AND its work trees, a still unreported run included.
+    const listed = listCodeCandidates()
+    const tabsHere = [...listed, ...runningTaskTabCandidates(listed)].filter(
+      (c) => isProgrammersFolder(resolved.session.workspacePath, c.workspacePath),
     )
     const exact = tabsHere.find((c) => c.sessionId.toLowerCase() === w)
     // A listak ROVID azonositot mutatnak (`3cfe9212`), mert egy teljes UUID-t
@@ -1579,7 +1626,7 @@ function liveTopicSessionDeps(session: CodeSession): TopicSessionDeps {
       // tulelli: ha a tema-szal EPP ez, akkor biztosan letezik.
       if (session.sessionId === sessionId) return 'yes'
       const here = listCodeCandidates().filter(
-        (c) => sameWorkspace(c.workspacePath, session.workspacePath),
+        (c) => isProgrammersFolder(session.workspacePath, c.workspacePath),
       )
       // URES LISTA = NEM LATUNK ODA, nem "nincs ilyen szal": a jeloltlista a
       // memoriaban el, es minden vezerlopult-ujrainditas kiuriti (amig a worker
@@ -2627,10 +2674,21 @@ export function recordCodeCandidates(
           ? s.transcriptPath.trim()
           : null,
     })
-    if (mine.length >= MAX_CANDIDATES) break
   }
-  codeCandidates = [...others, ...mine].slice(-MAX_CANDIDATES)
+  // #1048: the cap is per reporting executor -- one long report must never wipe another programmer's list.
+  codeCandidates = [...others, ...newestWithinCap(mine)]
   candidatesEverReported = true
+}
+
+/** Over the cap, the running and the registered conversations stay, then the newest ones; the report's order is kept. */
+function newestWithinCap(rows: CodeCandidate[]): CodeCandidate[] {
+  if (rows.length <= MAX_CANDIDATES) return rows
+  const bound = new Set(listCodeSessions().map((s) => s.sessionId))
+  const rank = (c: CodeCandidate): number => (c.live === true ? 2 : bound.has(c.sessionId) ? 1 : 0)
+  const kept = new Set([...rows]
+    .sort((a, b) => rank(b) - rank(a) || (b.lastActivity ?? b.mtime ?? 0) - (a.lastActivity ?? a.mtime ?? 0))
+    .slice(0, MAX_CANDIDATES))
+  return rows.filter((c) => kept.has(c))
 }
 
 export function listCodeCandidates(): CodeCandidate[] {
@@ -2953,13 +3011,15 @@ export function listCodeTabs(now = Date.now()): CodeTabsView {
   const groups = new Map<string, CodeTabProject>()
   const reported = listCodeCandidates()
   for (const c of [...reported, ...runningTaskTabCandidates(reported)]) {
-    const key = workspaceKey(c.workspacePath)
-    const registered = known.find((k) => workspaceKey(k.workspacePath) === key)
+    // #1048: a work tree conversation is listed under its programmer, not as an unconnected folder of its own.
+    const registered = programmerOfFolder(known, c.workspacePath)
+    const folder = registered ? registered.workspacePath : c.workspacePath
+    const key = workspaceKey(folder)
     let g = groups.get(key)
     if (!g) {
       g = {
         project: registered ? registered.project : null,
-        workspacePath: c.workspacePath,
+        workspacePath: folder,
         currentSessionId: registered ? registered.sessionId : null,
         tabs: [],
         // A szetvalogatas lentebb tortenik (a nyitottsag-szuro utan); itt meg
@@ -3393,7 +3453,6 @@ export function codeBridgeActivity(now = Date.now()): CodeBridgeActivity {
   // A bekotott mappa REGISZTRALT neve nyer; ha nincs bekotve, a mappanevbol
   // kepzett alias all a helyen -- nem talalunk ki projektnevet.
   const registered = listCodeSessions()
-  const byPath = new Map(registered.map((r) => [workspaceKey(r.workspacePath), r]))
   // A mert `lastActivity` a kvota-blokk feloldasahoz kell, ezert eloszor a
   // NYERS jelolteket tartjuk meg, es csak utana kepezzuk a farok-sorokat.
   const liveCands = listCodeCandidates()
@@ -3401,7 +3460,7 @@ export function codeBridgeActivity(now = Date.now()): CodeBridgeActivity {
     .sort((a, b) => (b.lastActivity ?? b.mtime ?? 0) - (a.lastActivity ?? a.mtime ?? 0))
     .slice(0, 8)
   const liveSessions = liveCands.map((c) => {
-    const reg = byPath.get(workspaceKey(c.workspacePath)) ?? null
+    const reg = programmerOfFolder(registered, c.workspacePath) ?? null
     return {
       project: reg ? reg.project : aliasFromWorkspacePath(c.workspacePath),
       title: c.title,
@@ -3482,7 +3541,7 @@ export function codeBridgeActivity(now = Date.now()): CodeBridgeActivity {
   // az, amit ez a kartya kizar. Ugyanez az osszehasonlitas all a `liveSessions`
   // `current` mezojeben is nehany sorral feljebb.
   const liveMarvinOwnedActive = liveCands.some((c) => {
-    const reg = byPath.get(workspaceKey(c.workspacePath))
+    const reg = programmerOfFolder(registered, c.workspacePath)
     if (!reg?.marvinOwned) return false
     if (reg.sessionId !== c.sessionId) return false
     const ts = c.lastActivity ?? c.mtime
@@ -3490,11 +3549,11 @@ export function codeBridgeActivity(now = Date.now()): CodeBridgeActivity {
   })
   // #397: the same freshness check, per project -- one card per project.
   const liveMarvinOwnedActiveProjects = [...new Set(liveCands.filter((c) => {
-    const reg = byPath.get(workspaceKey(c.workspacePath))
+    const reg = programmerOfFolder(registered, c.workspacePath)
     if (!reg?.marvinOwned || reg.sessionId !== c.sessionId) return false
     const ts = c.lastActivity ?? c.mtime
     return ts == null || now - ts <= LIVE_SESSION_STALE_MS
-  }).map((c) => byPath.get(workspaceKey(c.workspacePath))!.project))]
+  }).map((c) => programmerOfFolder(registered, c.workspacePath)!.project))]
   const countsByProject = codeTaskCountsByProject()
   for (const s of registered) {
     const counts = countsByProject[s.project]
