@@ -8947,7 +8947,7 @@ window._i18n.hu = {
   "workbench.outline.verdict.unverified": "ellenőrizetlen hivatkozás",
   "workbench.outline.check_title": "Véglegesítés előtti ellenőrzés",
   "workbench.outline.ready": "Minden feltétel teljesül.",
-  "workbench.outline.not_ready": "Van nyitott pont: a teendők közé tettem, ott elvégezheted vagy kipipálhatod. A véglegesítést nem akadályozza.",
+  "workbench.outline.not_ready": "Van nyitott pont: nézd át fent a sorokat. A véglegesítést nem akadályozza.",
   "workbench.outline.check.sections_done": "Folyamatban lévő fejezetek: {n} / {total}",
   "workbench.outline.check.sections_in_progress": "Még folyamatban van: {names}. A végleges változat csak akkor készülhet el, ha átállítod „kész”-re (vagy „teendő”-re) – az alábbi gombokkal.",
   "workbench.outline.check.sections_empty": "A dokumentumban még nincs fejezet.",

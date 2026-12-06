@@ -231,6 +231,11 @@ export function proposeDue(trigger: string, amount: number, unit: RelUnit): DueP
 // ---------------------------------------------------------------------------
 
 /** Az anyag, amibol olvasunk (a munkadarab anyaglistajanak sora). */
+/** True when a project-relative path lies inside a work item's trigger-document folder. */
+export function isTriggerPath(p: string): boolean {
+  return /(^|\/)(Kiváltó irat|Trigger document)\//.test(String(p || '').replace(/\\/g, '/'))
+}
+
 export interface DeadlineAsset { sha256: string; name: string; project_path: string; present: boolean }
 
 export interface DeadlineView extends FoundDeadline {
@@ -290,7 +295,8 @@ export function itemDeadlines(itemId: string, assets: DeadlineAsset[]): Deadline
   const seenFile = new Set<string>()
   for (const a of assets) {
     const k = docKind(a.name)
-    if (!a.present || !k || seenFile.has(a.sha256)) continue
+    // Boss (2026-12-06): dates and deadlines come ONLY from the trigger document ("Kiváltó irat" folder), never from the other materials.
+    if (!a.present || !k || seenFile.has(a.sha256) || !isTriggerPath(a.project_path)) continue
     seenFile.add(a.sha256)
     const seen = new Set<string>()
     for (const f of fileDeadlines(a.sha256)) {

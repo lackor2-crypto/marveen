@@ -9,7 +9,7 @@
  * off, it is never made again (the ticked row stays); when the point goes away by itself (the datum was filled in),
  * the still-open row is removed, so the list does not fill with stale points.
  */
-import { addTodo, deleteTodo, listItemTodos, TODO_TEXT_MAX } from './workbench-todos.js'
+import { deleteTodo, listItemTodos, TODO_TEXT_MAX } from './workbench-todos.js'
 import type { CheckItem } from './workbench-docmodel.js'
 
 export const CHECK_TODO_BY = 'doc-check'
@@ -89,22 +89,18 @@ export function applyTickedTodos(itemId: string, items: CheckItem[]): CheckItem[
   })
 }
 
-/** Brings the work item's check to-dos in line with the check; returns how many rows changed. Never throws. */
-export function syncCheckTodos(itemId: string, items: CheckItem[], lang: 'hu' | 'en'): number {
+/**
+ * Boss (2026-12-06): "a teendőknél ide nem hozhat be semmit, kizárólag a kiváltó iratból" -- the check NEVER makes to-dos
+ * any more (a to-do comes from the owner's own Add button, or is the deadline of the trigger document). What an older
+ * version made (created_by = CHECK_TODO_BY) is removed here, ticked or not, so a list that filled up with the program's
+ * own points empties itself the next time the work item is opened. The owner's own to-dos are never touched.
+ * Returns how many rows were removed. Never throws.
+ */
+export function syncCheckTodos(itemId: string, _items: CheckItem[], _lang: 'hu' | 'en'): number {
   try {
-    const want = new Set(checkTodoTexts(items, lang))
-    const have = listItemTodos(itemId)
     let changed = 0
-    // A point that went away by itself: its still-open program row goes too (a ticked one stays, it is the owner's).
-    for (const t of have) {
-      if (t.created_by === CHECK_TODO_BY && t.done_at == null && !want.has(t.text)) { if (deleteTodo(t.id)) changed++ }
-    }
-    const known = new Set(have.map((t) => t.text))
-    for (const text of want) {
-      if (known.has(text)) continue
-      const r = addTodo({ work_item_id: itemId, text, by: CHECK_TODO_BY, source: 'agent' })
-      if (r.ok) changed++
-      else if (r.code === 'too_many') break
+    for (const t of listItemTodos(itemId)) {
+      if (t.created_by === CHECK_TODO_BY && deleteTodo(t.id)) changed++
     }
     return changed
   } catch {

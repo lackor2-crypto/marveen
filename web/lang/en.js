@@ -8873,7 +8873,7 @@ window._i18n.en = {
   "workbench.outline.verdict.unverified": "unverified reference",
   "workbench.outline.check_title": "Check before finalizing",
   "workbench.outline.ready": "Every condition is met.",
-  "workbench.outline.not_ready": "There are open points: they are in the to-do list, where you can do them or tick them off. They do not block finalizing.",
+  "workbench.outline.not_ready": "There are open points: look through the rows above. They do not block finalizing.",
   "workbench.outline.check.sections_done": "Sections in progress: {n} / {total}",
   "workbench.outline.check.sections_in_progress": "Still in progress: {names}. The final version can only be made once you set it to \"done\" (or \"to do\") – with the buttons below.",
   "workbench.outline.check.sections_empty": "The document has no chapter yet.",

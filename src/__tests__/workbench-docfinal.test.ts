@@ -303,7 +303,7 @@ describe('a dokumentummodellbol keszulo PDF', () => {
     expect(executeTool('doc.reopen', {}, ctx).ok).toBe(false)
   })
 
-  it('#751: a hianyzo adat nem akadalyozza a veglegesitest, hanem teendo lesz belole', async () => {
+  it('#751: a hianyzo adat nem akadalyozza a veglegesitest; Boss 2026-12-06: a gepi ellenorzes nem hoz letre teendot', async () => {
     const s = addSection(itemId, '1. Kérelem', { status: 'done' })
     if (!s.ok) throw new Error('fejezet')
     addBlock(itemId, s.section.id, { text: 'A kézbesítés napja: ⚠ Hiányzó adat: a kézbesítés dátuma', author: 'agent' })
@@ -311,35 +311,15 @@ describe('a dokumentummodellbol keszulo PDF', () => {
     const got = (await callWorkbench(base, 'GET')).body.outline
     expect(got.check.ready).toBe(false)
     expect(got.check.needs_override).toBe(false)
-    expect(got.check_todos_at).toBeGreaterThan(0)
-    const todos = listItemTodos(itemId)
-    expect(todos.map((x) => x.text)).toContain('Hiányzó adat: a kézbesítés dátuma')
-    expect(todos[0]).toMatchObject({ source: 'agent', created_by: 'doc-check' })
-    // A second look does not make the same to-do again.
-    expect((await callWorkbench(base, 'GET')).body.outline.check_todos_at).toBeUndefined()
+    // The check makes NO to-do: to-dos come only from the owner or from the trigger document.
+    expect(listItemTodos(itemId)).toEqual([])
+    expect(got.check_todos_at).toBeUndefined()
     const hash = got.content_hash
     const draft = await callWorkbench(`${base}/pdf?review=${hash}`, 'GET')
     expect(draft.status).toBe(200)
     const fin = await callWorkbench(`${base}/finalize`, 'POST', { accept: true, hash })
     expect(fin.body.error).not.toBe('outline_not_ready')
     expect(fin.body.error).not.toBe('outline_override_required')
-  })
-
-  it('#807: a teendoknel kipipalt pont eltunik a veglegesites elotti ellenorzesbol, a pipa visszavetelevel visszajon', async () => {
-    const s = addSection(itemId, '1. Kérelem', { status: 'done' })
-    if (!s.ok) throw new Error('fejezet')
-    addBlock(itemId, s.section.id, { text: 'A kézbesítés napja: ⚠ Hiányzó adat: a kézbesítés dátuma', author: 'agent' })
-    const base = `/api/workbench/items/${itemId}/outline`
-    expect((await callWorkbench(base, 'GET')).body.outline.check.ready).toBe(false)
-    const row = listItemTodos(itemId).find((x) => x.text === 'Hiányzó adat: a kézbesítés dátuma')!
-    expect((await callWorkbench(`/api/workbench/todos/${row.id}`, 'PATCH', { done: true })).status).toBe(200)
-    const after = (await callWorkbench(base, 'GET')).body.outline.check
-    expect(after.ready).toBe(true)
-    expect(after.items.find((i: { key: string }) => i.key === 'missing_data')).toMatchObject({ ok: true, count: 0, detail: [], ticked: 1 })
-    // the ticked row stays the owner's: not removed, not made again
-    expect(listItemTodos(itemId).map((x) => [x.text, x.done_at != null])).toEqual([['Hiányzó adat: a kézbesítés dátuma', true]])
-    expect((await callWorkbench(`/api/workbench/todos/${row.id}`, 'PATCH', { done: false })).status).toBe(200)
-    expect((await callWorkbench(base, 'GET')).body.outline.check.ready).toBe(false)
   })
 
   it('#751: kezi alairas nelkul csak az "ennek ellenere" pipaval (override) veglegesit, magyarul mondja meg', async () => {
