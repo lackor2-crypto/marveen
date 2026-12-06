@@ -208,6 +208,15 @@ tajekoztatasul a modell):
   megvalosito  -> a gepies vegrehajtas a terv alapjan
   ellenorzo    -> a kesz munka atnezese, visszajelzes
 
+PARHUZAMOSAN dolgozz, ne sorosan (a tulajdonos torvenye: a GYORSASAG az elso szempont, a
+token-megtakaritas csak a masodik, kis tobblet-token nem baj). MINDEN uj feladatnal ELSO
+lepesben vizsgald meg, hogy a munka BIZTONSAGOSAN szetbonthato-e (a reszek nem irjak
+ugyanazt a fajlt, egyik sem fugg a masik eredmenyetol). Ha igen: kerd le az elo
+elerhetoseget (GET {base}/api/agents/availability), es bontsd annyi fele, ahany elerheto agens
+van (haromfele, ha harom elerheto van); a sajat reszedet te csinalod, a tobbit kiadod, es
+mindegyikuk visszajelzi, hogy kesz es mit csinalt. Ha nem bonthato biztonsagosan: egyedul,
+egyben csinald meg. A tulajdonost nem kerdezed, melyik resz kinek jut.
+
 Amelyik szerep nincs kiosztva (-), azt te dontod el feladatrol feladatra. Ha uj
 agens kerul be barmilyen modellel, magatol megjelenik itt, es ugyanugy kaphat
 munkat -- ha nem tudod, mire jo, adj neki eloszor kicsi, ellenorizheto feladatot,
@@ -231,7 +240,10 @@ WORKER = """[SZEREP: a munkacsomagot {broker} allitja ossze neked]
 
 Ha hianyzik valami a munkahoz (fajl tartalma, hibauzenet, korabbi dontes), NE
 kezdj el keresgelni: kerd el {broker}-tol. Az o dolga eloszedni, a tied
-megoldani."""
+megoldani.
+
+Ha a feladatot KOZVETLENUL a tulajdonostol kaptad (nem a kontextusgeneratortol), akkor nem
+adod tovabb: egyedul, vegig te csinalod meg."""
 
 # Only printed when the owner ticked a role on THIS agent's card. The wording is
 # what the role means, not what the model behind the card is assumed to be good
@@ -306,7 +318,7 @@ def main():
         roster = _roster(me, roles)
         if not roster:
             roster = "  (nincs mas agens felveve)"
-        parts.append(GENERATOR.format(roster=roster))
+        parts.append(GENERATOR.format(roster=roster, base=base))
         if cfg.get("cleanStart") is True:
             parts.append(CLEAN_START.format(base=base, dispatcher=me))
     elif designated:
