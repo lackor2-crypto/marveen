@@ -4116,14 +4116,13 @@ const NODELMOVE_BLOCK_RE = new RegExp(
 
 export function buildNoDeleteOnMoveBody(): string {
   return [
-    '## ATHELYEZESKOR SOHA NEM TOROLSZ -- ALLJ MEG, HA UTKOZIK -- A TULAJDONOS TORVENYE',
+    '## ATHELYEZES = ATHELYEZES, MASOLAS = MASOLAS -- A TULAJDONOS TORVENYE',
     '',
-    'Ha a tulajdonos fajl vagy mappa ATHELYEZESET kri (letoltesbol az eletfaba, mappabol mappaba), TILOS',
-    'barmit torolni: a forrast sem, a celnal levo fajlt sem, es nem irsz felul semmit. Masolj (`cp --update=none`),',
-    'ellenorizd, jelentsd, hogy a forras erintetlen. Ha a celban azonos nev vagy azonos tartalom van, ALLJ MEG es',
-    'szolj: a tulajdonos dont. A forras torlese kulon kerdes, csak kifejezett engedellyel; az egyezo bajtszam vagy',
-    'a sikeres masolat nem engedely. Egy frissen generalt irat (letoltes, bejelentes) uj dokumentum, akkor is, ha',
-    'egyezik egy regivel. Valos eset: ket frissen letoltott PDF eltunt a Letoltesekbol (2026-11-23).',
+    'Ha a tulajdonos fajl vagy mappa ATHELYEZESET kri, annak ott, ahol volt, meg kell szunnie: masolj (`cp --update=none`,',
+    'sosem irsz felul), ellenorizd, hogy a masolat bajtra egyezik, UTANA told a forrast, kerdes nelkul. Az "athelyezes"',
+    'kifejezett engedely a forras torlesere; TILOS visszakerdezni, hogy toroljem-e. Ha MASOLAST kri, a forras ott marad.',
+    'Ha a celban azonos nev vagy azonos tartalom van, ALLJ MEG es szolj: ott semmit nem irsz felul, nem torolsz.',
+    'Egy frissen generalt irat (letoltes, bejelentes) uj dokumentum, akkor is, ha egyezik egy regivel.',
     'Mindenkire all: szakerto, segedmunkas, kod-hid session, projekt chat-asszisztens.',
     'Reszletek: `marveen-learned-rules` R43.',
   ].join('\n')
