@@ -136,6 +136,18 @@ is, hogy visszakérdezhet, és kitől.
 
 ## Eljárás -- kiadó oldal
 
+> **-1. lépés -- PÁRHUZAMOSÍTÁS (a tulajdonos törvénye, 2026-12-06): a GYORSASÁG az
+> első szempont, a token csak a második.** Minden új feladatnál ELSŐ lépésben
+> vizsgáld meg, hogy a munka BIZTONSÁGOSAN szétbontható-e (a részek nem írják
+> ugyanazt a fájlt, egyik sem függ a másik eredményétől). Ha igen: kérd le az élő
+> elérhetőséget (`GET /api/agents/availability`), és bontsd annyi felé, ahány
+> elérhető ágens van (háromfelé, ha három elérhető van); a saját részed te
+> csinálod, a többit kiadod, és mindegyik visszajelzi, hogy kész és mit csinált.
+> Ha nem bontható biztonságosan: egyedül, egyben csinálod. A tulajdonost SOHA
+> nem kérdezed, melyik rész kinek jut. Az olyan ágens, akin a kiadó jelölés nincs
+> bent, és közvetlenül a tulajdonostól kap munkát, NEM adja tovább: egyedül,
+> végig ő csinálja. Egy kis többlet-token nem baj, a lassú, soros munka igen.
+
 > **0. lépés -- SZEREP-ALAPÚ kiadásnál (tervező / megvalósító / ellenőrző): a
 > tervezőt kiadás ELŐTT LE KELL NULLÁZNI.** Ha a tulajdonos szerepeket osztott
 > ki (tervező, megvalósító, ellenőrző), a sorrend kötelezően ez: (a) TE, a
