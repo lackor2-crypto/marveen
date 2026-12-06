@@ -31,6 +31,17 @@ describe('no-file-send rule', () => {
     expect(read('templates/CLAUDE.md.template')).toContain('az eredeti akkor is ott marad, ahol volt')
     expect(read('seed-skills/marveen-learned-rules/SKILL.md')).toContain('az eredeti akkor is ott marad, ahol volt')
   })
+  it('keeps the channel download folder for what the owner must copy only, in every copy of the rule (owner TG 13731/13736)', () => {
+    expect(buildNoFileSendBody()).toContain('CSAK az a')
+    expect(buildNoFileSendBody()).toContain('TE masolatodat azonnal eltavolitod')
+    expect(buildNoFileSendBody()).not.toContain('/mnt/')
+    expect(NO_FILE_SEND_DISPATCH_HU).toContain('CSAK az kerul, amit a tulajdonosnak tenylegesen fel kell masolnia')
+    expect(NO_FILE_SEND_DISPATCH_EN).toContain('ONLY what the owner actually has to copy')
+    expect(read('src/web/rule-digests.ts')).toContain('csak az kerul, amit fel kell masolnia')
+    expect(read('scripts/hooks/fresh-install-rule.py')).toContain('csak az kerul, amit fel kell masolnia')
+    expect(read('templates/CLAUDE.md.template')).toContain('CSAK az kerül, amit a tulajdonosnak ténylegesen fel kell másolnia')
+    expect(read('seed-skills/marveen-learned-rules/SKILL.md')).toContain('CSAK az kerül, amit a tulajdonosnak ténylegesen fel kell másolnia')
+  })
   it('is appended once, idempotently; skips the main agent and agents without CLAUDE.md', () => {
     const dir = agentDir(THROWAWAY)
     mkdirSync(dir, { recursive: true })
