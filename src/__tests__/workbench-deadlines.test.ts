@@ -3,7 +3,7 @@
 // naptar). A kezdonaptol szamitott hataridot a Marveen nem szamolja ki
 // magatol: a kezbesites napjabol javasol, a napot a tulajdonos hagyja jova.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { initDatabase, getDb } from '../db.js'
@@ -99,6 +99,11 @@ describe('a munkadarabon', () => {
     itemId = w.item.id
     const a = attachAsset(getWorkItem(itemId)!, 'vegzes.pdf', Buffer.from('PDF vegzes'))
     if (!a.ok) throw new Error('anyag')
+    // Boss (2026-12-06): deadlines come only from the trigger document: this one lies in the "Kiváltó irat" folder.
+    const trigDir = join(depot, 'Projektek', 'Iroda', 'Kiváltó irat')
+    mkdirSync(trigDir, { recursive: true })
+    writeFileSync(join(trigDir, 'vegzes.pdf'), Buffer.from('PDF vegzes'))
+    getDb().prepare('UPDATE work_item_assets SET path = ? WHERE id = ?').run('Projektek/Iroda/Kiváltó irat/vegzes.pdf', a.asset.id)
     ensureDocReadTables()
     const db = getDb()
     db.prepare(`INSERT OR REPLACE INTO doc_reads (sha256, name, kind, status, pages_total, pages_done, error, version, updated_at)
@@ -121,6 +126,18 @@ describe('a munkadarabon', () => {
     expect(l[0]!.path).toMatch(/vegzes\.pdf$/)
     const detail = await callWorkbench(`/api/workbench/items/${itemId}`, 'GET')
     expect(detail.body.deadlines).toHaveLength(6)
+  })
+
+  it('Boss 2026-12-06: a hatarido csak a kiváltó iratból jön, a többi anyagból soha', () => {
+    expect(list()).toHaveLength(6)
+    const other = attachAsset(getWorkItem(itemId)!, 'melleklet.pdf', Buffer.from('PDF melleklet'))
+    if (!other.ok) throw new Error('anyag')
+    const db = getDb()
+    db.prepare(`INSERT OR REPLACE INTO doc_reads (sha256, name, kind, status, pages_total, pages_done, error, version, updated_at)
+      VALUES (?, 'melleklet.pdf', 'pdf', 'done', 1, 1, NULL, ?, 1)`).run(other.asset.sha256, DOCREAD_VERSION)
+    db.prepare("INSERT INTO doc_pages (sha256, page, text, method, confidence, low) VALUES (?, 1, ?, 'text', NULL, 0)").run(other.asset.sha256, HU)
+    expect(list()).toHaveLength(6)
+    expect(list().every((d) => /Kiváltó irat/.test(d.path))).toBe(true)
   })
 
   it('naptari hatarido: egy kattintassal teendo, a forrassal a szovegeben; masodszor nem', async () => {

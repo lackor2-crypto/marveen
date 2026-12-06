@@ -42,28 +42,20 @@ describe('#751 check points -> to-dos', () => {
     expect(checkTodoTexts([{ key: 'signature_missing', ok: true, count: 1 }, { key: 'annex_dangling', ok: false, count: 1, detail: ['K3'] }], 'hu')).toEqual([])
   })
 
-  it('made once; a ticked-off one is never made again; a point that went away removes its open row', () => {
+  // Boss (2026-12-06): "ide nem hozhat be teendőket, kizárólag a kiváltó iratból": the check makes NO to-do any more.
+  const seed = (items: CheckItem[], lang: 'hu' | 'en' = 'hu') => {
+    for (const text of checkTodoTexts(items, lang)) addTodo({ work_item_id: itemId, text, by: CHECK_TODO_BY, source: 'agent' })
+  }
+
+  it('the check never makes a to-do; the old program rows (ticked or not) are removed, the owner\'s own stay', () => {
+    expect(addTodo({ work_item_id: itemId, text: 'Saját teendő', by: 'tulaj', source: 'owner' }).ok).toBe(true)
+    expect(addTodo({ work_item_id: itemId, text: 'Kézzel hozzáadott, a program szövegével azonos: Nyelvi változat: fejezet fordítása: Új fejezet', by: 'tulaj', source: 'owner' }).ok).toBe(true)
+    seed([variant])
+    const old = listItemTodos(itemId).find((r) => r.created_by === CHECK_TODO_BY)!
+    expect(updateTodo(old.id, { done: true }).ok).toBe(true)
     expect(syncCheckTodos(itemId, [variant], 'hu')).toBe(2)
     expect(syncCheckTodos(itemId, [variant], 'hu')).toBe(0)
-    const rows = listItemTodos(itemId)
-    expect(rows).toHaveLength(2)
-    expect(rows.every((r) => r.created_by === CHECK_TODO_BY && r.source === 'agent')).toBe(true)
-    // The owner says "nem kell" by ticking one off: it stays ticked and is not made again.
-    const ticked = rows.find((r) => r.text.endsWith('Lakbérfizetési igazolás'))!
-    expect(updateTodo(ticked.id, { done: true }).ok).toBe(true)
-    expect(syncCheckTodos(itemId, [variant], 'hu')).toBe(0)
-    // The chapter got translated: its open row goes, the ticked one stays the owner's.
-    expect(syncCheckTodos(itemId, [{ ...variant, detail: ['A 8. ponthoz: Lakbérfizetési igazolás'] }], 'hu')).toBe(1)
-    const left = listItemTodos(itemId)
-    expect(left).toHaveLength(1)
-    expect(left[0]!.done_at).not.toBe(null)
-  })
-
-  it('the owner\'s own to-dos are never touched', () => {
-    expect(addTodo({ work_item_id: itemId, text: 'Nyelvi változat: fejezet fordítása: Új fejezet', by: 'tulaj', source: 'owner' }).ok).toBe(true)
-    syncCheckTodos(itemId, [variant], 'hu')
-    expect(syncCheckTodos(itemId, [], 'hu')).toBe(1)
-    expect(listItemTodos(itemId).map((r) => r.created_by)).toEqual(['tulaj'])
+    expect(listItemTodos(itemId).map((r) => r.created_by)).toEqual(['tulaj', 'tulaj'])
   })
 
   // #807 (Boss, Munkapad chat 2026-10-26): "tűnjön el innen a figyelmeztetés, ha ki lettek pipálva a teendőknél!"
@@ -77,12 +69,12 @@ describe('#751 check points -> to-dos', () => {
     }
 
     it('nothing ticked: the check rows stay as they are', () => {
-      syncCheckTodos(itemId, [refs, quotes, claims], 'hu')
+      seed([refs, quotes, claims], 'hu')
       expect(applyTickedTodos(itemId, [refs, quotes, claims])).toEqual([refs, quotes, claims])
     })
 
     it('every point of a row ticked: the row is clear and says how many were ticked', () => {
-      syncCheckTodos(itemId, [refs, quotes, claims], 'hu')
+      seed([refs, quotes, claims], 'hu')
       tick('§ 47 Abs. 1 OWiG')
       tick('not_found')
       const [r, q, c] = applyTickedTodos(itemId, [refs, quotes, claims])
@@ -93,7 +85,7 @@ describe('#751 check points -> to-dos', () => {
     })
 
     it('a partly ticked row stays open with the rest; un-ticking brings the point back', () => {
-      syncCheckTodos(itemId, [claims], 'hu')
+      seed([claims], 'hu')
       tick('Grundsicherung')
       expect(applyTickedTodos(itemId, [claims])[0]).toEqual({ ...claims, count: 1, detail: ['Erich-Steinfurth-Straße 25'], ticked: 1 })
       tick('Grundsicherung', false)
@@ -101,7 +93,7 @@ describe('#751 check points -> to-dos', () => {
     })
 
     it('a to-do made in the other install language counts too; the owner\'s own to-do with the same text does not', () => {
-      syncCheckTodos(itemId, [refs], 'en')
+      seed([refs], 'en')
       tick('§ 47 Abs. 1 OWiG')
       expect(applyTickedTodos(itemId, [refs])[0]!.ok).toBe(true)
       initDatabase(':memory:')
@@ -115,13 +107,6 @@ describe('#751 check points -> to-dos', () => {
       expect(applyTickedTodos(w.item.id, [refs])[0]).toEqual(refs)
     })
 
-    it('the ticked points are not made again and stay ticked after the next sync', () => {
-      syncCheckTodos(itemId, [refs], 'hu')
-      tick('§ 47 Abs. 1 OWiG')
-      const shown = applyTickedTodos(itemId, [refs])
-      expect(syncCheckTodos(itemId, shown, 'hu')).toBe(0)
-      expect(listItemTodos(itemId).map((r) => r.done_at != null)).toEqual([true])
-    })
   })
 
   it('#807 the page: ticked count shown (HU+EN), the check refreshed after a tick, the to-dos reloaded on every view', () => {
