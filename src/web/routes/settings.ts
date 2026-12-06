@@ -8,7 +8,10 @@ import { SETTINGS_REGISTRY, validateSettingValue, effectiveValueSet } from '../.
 import { getEffectiveSettingValue, setOverride } from '../../settings-store.js'
 import { isRestartPending, targetKind, decideRestartPending } from '../../settings-restart-pending.js'
 import type { PendingSessionScope } from '../../settings-restart-pending.js'
-import { logConfigChange, getLastConfigChangeAt, getConfigValueAt } from '../../db.js'
+import { logConfigChange, getLastConfigChangeAt, getConfigValueAt, createAgentMessage, addKanbanComment } from '../../db.js'
+import { planSplit, partMessage, cardComment, type WorkPart } from '../../work-split.js'
+import { currentAvailability } from '../agent-availability-watch.js'
+import { resolveCardRefs } from '../card-work-guard.js'
 import { setStoreWriteActor } from '../../store-watcher.js'
 import { readGateConfig, writeGateConfig, forgetBlockStreak } from '../context-restart-gate-store.js'
 import { ensureSweepScheduled } from '../context-restart-gate-runner.js'
@@ -526,6 +529,52 @@ export async function tryHandleSettings(ctx: RouteContext): Promise<boolean> {
     } catch (err) {
       logger.error({ err }, 'Failed to run role-based context nullification')
       json(res, { error: 'Failed to nullify role participants' }, 500)
+    }
+    return true
+  }
+
+  // Parallel hand-out (#1057 / #1070, owner's law 2026-12-06): the issuing agent sends the parts it split a job into;
+  // the SYSTEM reads the live availability, keeps the first part for the dispatcher, hands every further part to the
+  // next available agent (implementers first), sends each its brief with the "report back" instruction, and writes
+  // the split on the kanban card so it is visible on the board. A part that cannot be delivered stays with the
+  // dispatcher and the answer says so -- nothing is dropped silently. Speed first: as many parts as available agents.
+  if (path === '/api/context-broker/split-dispatch' && method === 'POST') {
+    let body: { dispatcher?: unknown; card?: unknown; parts?: unknown }
+    try {
+      body = JSON.parse((await readBody(req)).toString())
+    } catch {
+      json(res, { error: 'invalid JSON body', message: 'A kerest nem lehetett beolvasni (hibas JSON).' }, 400)
+      return true
+    }
+    const dispatcher = typeof body.dispatcher === 'string' ? body.dispatcher.trim() : ''
+    const rawParts = Array.isArray(body.parts) ? body.parts : []
+    const parts: WorkPart[] = rawParts
+      .map((p) => ({ title: String((p as WorkPart)?.title ?? '').trim(), brief: String((p as WorkPart)?.brief ?? '').trim() }))
+      .filter((p) => p.title && p.brief)
+    if (!dispatcher || parts.length === 0 || parts.length !== rawParts.length) {
+      json(res, { error: 'dispatcher and parts[{title,brief}] are required', message: 'Add meg a kiado agenst (dispatcher) es a reszeket: mindegyiknek legyen cime (title) es leirasa (brief).' }, 400)
+      return true
+    }
+    try {
+      const availability = await currentAvailability()
+      const plan = planSplit(parts, dispatcher, availability, readBrokerConfig().roles)
+      const cardToken = typeof body.card === 'string' || typeof body.card === 'number' ? String(body.card).trim() : ''
+      const cardRef = cardToken ? resolveCardRefs(/^\d+$/.test(cardToken) ? `#${cardToken}` : cardToken)[0] ?? null : null
+      const failed: Record<string, string> = {}
+      for (const a of plan.assignments) {
+        if (a.kind !== 'handed') continue
+        try {
+          createAgentMessage(dispatcher, a.to, partMessage(dispatcher, plan.assignments.length, a, cardRef ? `#${cardRef.seq}` : null), null, null, false, { redirect: false })
+        } catch (err) {
+          failed[String(a.index)] = err instanceof Error ? err.message : String(err)
+        }
+      }
+      if (cardRef) addKanbanComment(cardRef.cardId, dispatcher, cardComment(dispatcher, plan, failed))
+      logger.info({ dispatcher, parts: parts.length, recipients: plan.recipients.length, failed: Object.keys(failed).length }, 'Parallel work split handed out')
+      json(res, { ok: true, card: cardRef ? { seq: cardRef.seq, id: cardRef.cardId } : null, recipients: plan.recipients, failed, assignments: plan.assignments.map((a) => ({ index: a.index, title: a.part.title, to: a.to, kind: failed[String(a.index)] ? 'kept' : a.kind })) })
+    } catch (err) {
+      logger.error({ err }, 'Failed to hand out the parallel work split')
+      json(res, { error: 'Failed to split work', message: 'A munkakiosztas nem sikerult, vegezd el egyedul.' }, 500)
     }
     return true
   }

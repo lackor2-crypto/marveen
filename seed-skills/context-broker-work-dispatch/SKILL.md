@@ -147,6 +147,12 @@ is, hogy visszakérdezhet, és kitől.
 > nem kérdezed, melyik rész kinek jut. Az olyan ágens, akin a kiadó jelölés nincs
 > bent, és közvetlenül a tulajdonostól kap munkát, NEM adja tovább: egyedül,
 > végig ő csinálja. Egy kis többlet-token nem baj, a lassú, soros munka igen.
+>
+> A kiosztást a rendszer végzi el egy hívással: `POST /api/context-broker/split-dispatch`
+> `{"dispatcher":"<te>","card":<sorszám>,"parts":[{"title":"...","brief":"..."}]}`.
+> Az ELSŐ rész a tiéd, a többit az élő elérhetőség szerint kiadja (megvalósítók előbb),
+> elküldi nekik a visszajelzési kéréssel, és a kártyára felírja. Ami nem kézbesül, az nálad
+> marad (a válasz `failed` mezője mondja meg).
 
 > **0. lépés -- SZEREP-ALAPÚ kiadásnál (tervező / megvalósító / ellenőrző): a
 > tervezőt kiadás ELŐTT LE KELL NULLÁZNI.** Ha a tulajdonos szerepeket osztott

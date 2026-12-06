@@ -44,6 +44,8 @@ describe('parallel split: speed first, tokens second', () => {
     expect(out).toContain('/api/agents/availability')
     expect(out).toContain('visszajelzi, hogy kesz es mit csinalt')
     expect(out).toContain('egyedul')
+    expect(out).toContain('/api/context-broker/split-dispatch')
+    expect(out).toContain('"parts":[{"title"')
   })
   it('an agent without the mark that got work from the owner does it all itself', async () => {
     const out = await run('plain')
@@ -57,6 +59,8 @@ describe('parallel split: speed first, tokens second', () => {
       expect(body).toContain('kette bontod')
     }
     expect(buildDispatcherDecidesBody()).toContain('NEM adja tovabb')
+    expect(buildDispatcherDecidesBody()).toContain('/api/context-broker/split-dispatch')
+    expect(read('seed-skills/context-broker-work-dispatch/SKILL.md')).toContain('/api/context-broker/split-dispatch')
     expect(DISPATCHER_DECIDES_DISPATCH_HU).toContain('NEM adod tovabb')
     expect(DISPATCHER_DECIDES_DISPATCH_EN).toContain('SPEED COMES FIRST')
     expect(DISPATCHER_DECIDES_DISPATCH_EN).toContain('as many parts as there are live, available agents')

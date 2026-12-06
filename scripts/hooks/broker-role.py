@@ -217,6 +217,13 @@ van (haromfele, ha harom elerheto van); a sajat reszedet te csinalod, a tobbit k
 mindegyikuk visszajelzi, hogy kesz es mit csinalt. Ha nem bonthato biztonsagosan: egyedul,
 egyben csinald meg. A tulajdonost nem kerdezed, melyik resz kinek jut.
 
+A kiosztast a RENDSZER vegzi el helyetted, egy hivassal (elo elerhetoseg szerint, a megvalosito
+szerepuek elsokent, a kartyara is felirja):
+  POST {base}/api/context-broker/split-dispatch
+  {{"dispatcher":"<te>","card":<kartya sorszama>,"parts":[{{"title":"...","brief":"..."}}, ...]}}
+Az ELSO resz a tied (te is dolgozol), a tobbit kiadja; ami nem kezbesul, az nalad marad, a valasz
+megmondja.
+
 Amelyik szerep nincs kiosztva (-), azt te dontod el feladatrol feladatra. Ha uj
 agens kerul be barmilyen modellel, magatol megjelenik itt, es ugyanugy kaphat
 munkat -- ha nem tudod, mire jo, adj neki eloszor kicsi, ellenorizheto feladatot,
