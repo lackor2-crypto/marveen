@@ -1,4 +1,4 @@
-// Owner's law (2026-11-23): when asked to MOVE a file, never delete anything; stop and tell on a name clash.
+// Owner's law (2026-11-23, reversed 2026-12-06): MOVE means move (copy, verify, then delete the source, no question); COPY keeps the source; stop on a name clash.
 // The rule reaches every agent (own CLAUDE.md block, machine-wide block, per-message hook, template, learned rule R43)
 // and the code sessions (task preamble, verification prompt, code-bridge prompt).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,8 +16,10 @@ afterEach(() => { rmSync(agentDir(THROWAWAY), { recursive: true, force: true }) 
 describe('no-delete-on-move rule', () => {
   it('forbids deleting the source and says to stop on a clash; no owner name or path', () => {
     const b = buildNoDeleteOnMoveBody()
-    expect(b).toContain('ATHELYEZESKOR SOHA NEM TOROLSZ')
+    expect(b).toContain('ATHELYEZES = ATHELYEZES')
     expect(b).toContain('ALLJ MEG')
+    expect(b).toContain('UTANA told a forrast')
+    expect(b).toContain('MASOLAST kri, a forras ott marad')
     expect(b).toContain('cp --update=none')
     expect(b).not.toContain('Boss')
     expect(b).not.toContain('/home/')
@@ -37,15 +39,15 @@ describe('no-delete-on-move rule', () => {
     expect(ensureNoDeleteOnMoveSection(MAIN_AGENT_ID)).toBe('skipped-main')
   })
   it('reaches the code sessions in both languages', () => {
-    expect(NO_DELETE_ON_MOVE_DISPATCH_HU).toContain('SOHA NEM TOROLSZ')
-    expect(NO_DELETE_ON_MOVE_DISPATCH_EN).toContain('NEVER DELETE WHEN ASKED TO MOVE')
+    expect(NO_DELETE_ON_MOVE_DISPATCH_HU).toContain('ATHELYEZES = ATHELYEZES')
+    expect(NO_DELETE_ON_MOVE_DISPATCH_EN).toContain('MOVE MEANS MOVE')
     expect(read('src/web/code-task-preamble.ts')).toContain('NO_DELETE_ON_MOVE_DISPATCH_HU')
     expect(read('src/web/code-task-preamble.ts')).toContain('NO_DELETE_ON_MOVE_DISPATCH_EN')
     expect(read('src/approval-verification-dispatch.ts')).toContain('NO_DELETE_ON_MOVE_DISPATCH_HU')
     expect(read('src/workbench-agent/code-bridge-turn.ts')).toContain('NO_DELETE_ON_MOVE_DISPATCH_EN')
   })
   it('is in the startup hooks, the digest table, the template and the learned rules', () => {
-    expect(read('scripts/hooks/fresh-install-rule.py')).toContain('ATHELYEZESKOR SOHA NEM TOROLSZ')
+    expect(read('scripts/hooks/fresh-install-rule.py')).toContain('ATHELYEZES = ATHELYEZES')
     expect(read('src/web/rule-digests.ts')).toContain("'no-delete-on-move'")
     const web = read('src/web.ts')
     expect(web).toContain('ensureNoDeleteOnMoveSection(agentName)')

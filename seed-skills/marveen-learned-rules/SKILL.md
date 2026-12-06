@@ -479,12 +479,10 @@ háttérfolyamat, korlátos hívásszám; fejlesztés közben lassú lemezen is 
 Mindenkire áll (szakértő, segédmunkás, kód-híd session, chat-asszisztens). Kód: `buildNoFreezeBody()`,
 `NO_FREEZE_DISPATCH_HU/EN`; skill: `no-freeze-development`.
 
-### R43 -- Áthelyezéskor soha nem törlöd a forrást; ütközésnél megállsz (tulajdonos, 2026-11-23, törvény)
-**Hiba:** két frissen letöltött PDF-et (bejelentés, lemondás) „áthelyeztem" a Letöltésekből másolás + bájt-egyezés ellenőrzés
-után a forrás törlésével. A tulajdonos számára ez törlés volt: „ne hülyéskedjél, nem törölhetsz semmit, tilos".
-**Szabály:** áthelyezéskor csak másolsz (`cp --update=none`, sosem írsz felül), a forrást és a célnál levő fájlt sem törlöd;
-azonos név vagy tartalom esetén ÁLLJ MEG és szólj. A forrás törlése külön kérdés. Az egyező bájtszám nem engedély.
-Mindenkire áll. Kód: `buildNoDeleteOnMoveBody()`, `NO_DELETE_ON_MOVE_DISPATCH_HU/EN`.
+### R43 -- Áthelyezés = áthelyezés, másolás = másolás (tulajdonos, 2026-11-23, megfordítva 2026-12-06, törvény)
+**Hiba (2026-12-06):** a tulajdonos áthelyezést kért (Beérkezőből az életfába), a szabály régi szövege miatt csak másoltam és visszakérdeztem, töröljem-e a forrást. A tulajdonos: „ha áthelyezést kér, akkor áthelyezed, azaz ott ahol volt, ki kell törölni; ilyet nem kérdezel".
+**Szabály:** ÁTHELYEZÉS kérésnél: másolsz (`cp --update=none`, sosem írsz felül), ellenőrzöd a bájtegyezést, UTÁNA törlöd a forrást, kérdés nélkül; az „áthelyezés" kifejezett engedély a forrás törlésére. MÁSOLÁS kérésnél a forrás ott marad. Ha a célban azonos név vagy tartalom van, ÁLLJ MEG és szólj; ott nem írsz felül és nem törölsz. Mindenkire áll.
+Kód: `buildNoDeleteOnMoveBody()`, `NO_DELETE_ON_MOVE_DISPATCH_HU/EN` (a kulcs neve a régi, a tartalom az új).
 
 ### R44 -- Iratot nem küldünk a csatornán; marad az életfában / projektben (tulajdonos, TG 8333, törvény)
 **Hiba:** két levélvázlat PDF-je Telegram-mellékletként ment ki; a Telegram Desktop a Letöltések mappába mentette
