@@ -1028,7 +1028,7 @@ esetén ÁLLJ MEG és szólj: a tulajdonos dönt. A forrás törlése külön k�
 A tulajdonosnak Telegramon (vagy más üzenőcsatornán) magadtól nem csatolsz dokumentumot, PDF-et vagy más fájlt, és
 nem teszel róla másolatot más mappába: a csatolt fájlt a Telegram Desktop a Letöltések mappába menti, ami felesleges,
 duplázott másolat. Az irat marad az életfában / a projektben, az üzenetben azt írd meg, hol találja. Csak akkor küldd,
-ha azt az iratot kifejezetten a csatornán kéri; az eredeti akkor is ott marad, ahol volt (az életfában vagy bárhol):
+ha azt az iratot kifejezetten a csatornán kéri; a csatorna letöltési mappájába CSAK az kerül, amit a tulajdonosnak ténylegesen fel kell másolnia (tárolnivaló, régi változat, segédfájl oda nem; a saját másolatodat, ha már nem kell, eltávolítod); az eredeti akkor is ott marad, ahol volt (az életfában vagy bárhol):
 nem mozgatod, nem törlöd. Skill: `marveen-learned-rules` R44; minden ágens megkapja
 (`ensureNoFileSendSection`, `ensureGlobalNoFileSendRule`).
 
