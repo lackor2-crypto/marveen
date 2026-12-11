@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { requireOwner, releaseCardClaims } from '../split-release.js'
+import { listCardClaims, resolveCardRefs } from '../card-work-guard.js'
+import { canApproveSpecs } from '../../owner-model.js'
 import {
   listKanbanCards, createKanbanCard, updateKanbanCard, KANBAN_WRITABLE_FIELDS,
   deleteKanbanCard, moveKanbanCard, archiveKanbanCard, unarchiveKanbanCard,
@@ -25,7 +28,7 @@ import { ensureApprovalForWaitingCard, withdrawApprovalForCardLeavingWaiting } f
 import { generateBreakdown } from '../llm-breakdown.js'
 import { logger } from '../../logger.js'
 import { MAX_LABEL_PALETTE_ENTRIES, resolveLabelColor } from '../../css-color.js'
-import { readBody, json, jsonMaybeGzip, methodNotAllowed } from '../http-helpers.js'
+import { readBody, json, jsonMaybeGzip, methodNotAllowed, reqLang } from '../http-helpers.js'
 import { getEffectiveSettingValue } from '../../settings-store.js'
 import { applyCardLabels } from '../kanban-labels.js'
 import type { RouteContext } from './types.js'
@@ -586,6 +589,27 @@ const archivedNote = (card: { archived_at: number | null } | undefined): { archi
     const id = decodeURIComponent(kanbanUnarchiveMatch[1])
     if (unarchiveKanbanCard(id)) { json(res, { ok: true }); return true }
     json(res, { error: 'Kártya nem található vagy nincs archiválva' }, 404)
+    return true
+  }
+
+  // Owner-only force release of the live claims on one card (#1057 / #1070). requireOwner runs FIRST: a 403 reads and
+  // writes nothing and does not reveal whether the card exists.
+  // The live claims on a card, for the card panel. `canRelease` tells the panel whether to draw the owner's button; the
+  // POST below still decides by itself.
+  const kanbanClaimsMatch = path.match(/^\/api\/kanban\/([^/]+)\/claims$/)
+  if (kanbanClaimsMatch && method === 'GET') {
+    const ref = decodeURIComponent(kanbanClaimsMatch[1])
+    const card = resolveCardRefs(/^\d+$/.test(ref) ? `#${ref}` : ref)[0]
+    json(res, { claims: card ? listCardClaims(card.cardId) : [], canRelease: canApproveSpecs(ctx.auth) })
+    return true
+  }
+
+  const kanbanReleaseMatch = path.match(/^\/api\/kanban\/([^/]+)\/release-claims$/)
+  if (kanbanReleaseMatch && method === 'POST') {
+    const owner = requireOwner(ctx)
+    if (!owner.ok) { json(res, { ok: false, error: owner.error, message: owner.message }, owner.status); return true }
+    const out = releaseCardClaims(decodeURIComponent(kanbanReleaseMatch[1]), owner.username, { lang: reqLang(req, ctx.url) })
+    json(res, out.body, out.status)
     return true
   }
 

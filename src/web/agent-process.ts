@@ -130,6 +130,7 @@ export function waitForTeardown(
 
 import { CHANNEL_PLUGIN_IDS } from './plugin-ids.js'
 import { ol } from '../owner-lang.js'
+import { ensureAgentKey } from './agent-keys.js'
 export { CHANNEL_PLUGIN_IDS }
 
 // Pure: compute the enabledPlugins map for a sub-agent so that exactly its own
@@ -1470,6 +1471,9 @@ export function startAgentProcess(name: string, opts: { fresh?: boolean } = {}):
 
 
   if (isAgentRunning(name)) return { ok: false, error: 'Agent is already running' }
+
+  // Parallel hand-out (#1057 / #1070): the agent gets ITS OWN key file if it has none; an existing key is kept.
+  try { ensureAgentKey(name) } catch (err) { logger.warn({ err, name }, 'agent key could not be ensured; split-dispatch stays unavailable for this agent') }
 
   const agentProvider = resolveAgentProvider(name)
   const provider = getProvider(agentProvider)

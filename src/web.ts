@@ -298,6 +298,7 @@ export function startWebServer(port = 3420): http.Server {
       : auth.kind === 'session' ? { kind: 'session' as const, user: auth.user }
       : auth.kind === 'federation' ? { kind: 'federation' as const, peer: auth.peer }
       : auth.kind === 'autofill' ? { kind: 'autofill' as const, client: auth.client, clientId: auth.clientId }
+      : auth.kind === 'agent' ? { kind: 'agent' as const, agent: auth.agent }
       : undefined
 
     // The mobile-login QR needs a URL the phone can actually reach. When the

@@ -149,7 +149,9 @@ is, hogy visszakérdezhet, és kitől.
 > végig ő csinálja. Egy kis többlet-token nem baj, a lassú, soros munka igen.
 >
 > A kiosztást a rendszer végzi el egy hívással: `POST /api/context-broker/split-dispatch`
-> `{"dispatcher":"<te>","card":<sorszám>,"parts":[{"title":"...","brief":"..."}]}`.
+> `{"card":<sorszám>,"requestId":"<egyedi azonosító>","parts":[{"title":"...","brief":"..."}]}`,
+> a SAJÁT ágens-kulcsoddal (`echo '<json>' | bash scripts/split-dispatch.sh <te>`), nem a közös tokennel. A hívót a kulcs azonosítja, nem a törzs;
+> a tulajdonos neve nem lehet kiadó. Ugyanaz a `requestId` nem küld ki kétszer semmit; megszakadás után ÚJ `requestId` + `continues`.
 > Az ELSŐ rész a tiéd, a többit az élő elérhetőség szerint kiadja (megvalósítók előbb),
 > elküldi nekik a visszajelzési kéréssel, és a kártyára felírja. Ami nem kézbesül, az nálad
 > marad (a válasz `failed` mezője mondja meg).

@@ -137,6 +137,9 @@ export const STORE_EXCLUDE: readonly (string | RegExp)[] = [
   'claudeclaw.db-wal', 'claudeclaw.db-shm', 'claudeclaw.db-journal', /^\*ledger\*\.db$/,
   // Claude CLI login state: device-bound, rotating refresh tokens (§3.2).
   'claude-login', /^\.cred-/, /^\.claude-oauth-token\./, 'claude-plans.json',
+  // #1070: per-agent hand-out keys. The database keeps only their hash, and the agent launcher issues a new key when
+  // the file is missing (ensureAgentKey), so a restored machine heals itself and no live key leaves it in a backup.
+  'agent-keys',
   // Backups must not back up backups; old ad-hoc copies.
   // #663: transient upload staging files (a crashed upload leaves a .part; nothing worth restoring).
   'upload-tmp',

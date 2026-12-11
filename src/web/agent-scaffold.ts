@@ -12,6 +12,7 @@ import { agentDir, agentConfigRoot, listAgentNames, readAgentCapabilities, mainA
 import { resolveProfilePlaceholders, type ProfileTemplate } from './profiles.js'
 import { sanitizeCapabilityTag, CAPABILITY_TAG_MAX_PER_AGENT } from '../prompt-safety.js'
 import { loadAutonomyConfig, isAdminAgent, effectiveLevel, MARVEEN_SELFDEV_KEY, type AutonomyConfig } from '../autonomy.js'
+import { SPLIT_DISPATCH_HOWTO_HU } from '../dispatcher-decides-rule.js'
 
 // Resolve the base URL agents should use to reach the dashboard API.
 // DASHBOARD_PUBLIC_URL wins when set (distributed / k3s deployment); falls
@@ -4286,7 +4287,7 @@ export function buildDispatcherDecidesBody(): string {
     '   a sajat reszedet magad csinalod, a kapott agensek visszajelzik, hogy kesz es mit csinaltak. Ami nem',
     '   bonthato biztonsagosan, azt egyedul, egyben csinalod. Kis tobblet-token nem baj, a lassu munka igen.',
     '   Aki a feladatot kozvetlenul a tulajdonostol kapja, es nincs rajta a kiado jelolo, az NEM adja tovabb.',
-    '   A kiosztast a rendszer vegzi: POST /api/context-broker/split-dispatch {dispatcher, card, parts:[{title,brief}]}',
+    `   ${SPLIT_DISPATCH_HOWTO_HU}`,
     '   (az elso resz a tied, a tobbit az elerhetoseg szerint kiadja es a kartyara felirja).',
     '3. A sorrend rutin: ami eppen van munka, azt kell csinalni; nem kerdezed (a munkakiosztas rutin dontes, nem',
     '   ketertelmu utasitas, ezert a visszakerdezesi szabaly ra nem vonatkozik).',

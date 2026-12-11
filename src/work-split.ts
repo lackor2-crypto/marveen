@@ -41,7 +41,7 @@ export function rankRecipients(dispatcher: string, availability: AvailableAgent[
   const tier = (a: string): number => holds(a, 'implementer') ? 0 : (holds(a, 'planner') || holds(a, 'checker')) ? 2 : 1
   const seen = new Set<string>()
   return availability
-    .filter((a) => a.available && a.agent !== dispatcher && !seen.has(a.agent) && !!seen.add(a.agent))
+    .filter((a) => a.available && a.agent !== dispatcher && !a.agent.includes('/') && !seen.has(a.agent) && !!seen.add(a.agent))
     .map((a) => a.agent)
     .sort((x, y) => tier(x) - tier(y) || x.localeCompare(y))
 }

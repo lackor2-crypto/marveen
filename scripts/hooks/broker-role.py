@@ -220,7 +220,10 @@ egyben csinald meg. A tulajdonost nem kerdezed, melyik resz kinek jut.
 A kiosztast a RENDSZER vegzi el helyetted, egy hivassal (elo elerhetoseg szerint, a megvalosito
 szerepuek elsokent, a kartyara is felirja):
   POST {base}/api/context-broker/split-dispatch
-  {{"dispatcher":"<te>","card":<kartya sorszama>,"parts":[{{"title":"...","brief":"..."}}, ...]}}
+  {{"card":<kartya sorszama>,"requestId":"<egyedi azonosito>","parts":[{{"title":"...","brief":"..."}}, ...]}}
+A hivast a SAJAT agens-kulcsoddal hitelesitsd (nem a kozos tokennel): echo '<json>' | bash scripts/split-dispatch.sh <te>.
+A hivot a kulcs azonositja, nem a torzs; kulcs nelkul vagy ha nem te vagy a kijelolt kiado, 403: akkor egyedul csinald.
+Ugyanazt a requestId-t ujrakuldve nem megy ki ketszer semmi; megszakadas utan UJ requestId + "continues".
 Az ELSO resz a tied (te is dolgozol), a tobbit kiadja; ami nem kezbesul, az nalad marad, a valasz
 megmondja.
 

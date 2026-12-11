@@ -1037,7 +1037,9 @@ nem mozgatod, nem törlöd. Skill: `marveen-learned-rules` R44; minden ágens me
 Ha munkát kell kiadni másik ágensnek, azt az dönt róla, akin a kártyán a parancsadás be van jelölve (a kiadó ágens).
 A tulajdonost SOHA nem kérdezi, melyik munkát kapja a másik ágens, és azt sem, mit jelent a „legközelebbi munkánál".
 Kiadás előtt élő elérhetőséget néz (`GET /api/agents/availability`); ami szétbontható, azt kettébontja és külön
-ágenseknek adja ki, ami nem, azt egyben. Skill: `marveen-learned-rules` R45; minden ágens megkapja
+ágenseknek adja ki, ami nem, azt egyben. A kiosztást a rendszer végzi: `POST /api/context-broker/split-dispatch`
+a SAJÁT ágens-kulccsal (`bash scripts/split-dispatch.sh <te>`); a hívót a kulcs azonosítja, nem a törzs, és a közös
+tokennel nem megy; 403-nál (nem te vagy a kiadó) egyedül végzed el. Skill: `marveen-learned-rules` R45; minden ágens megkapja
 (`ensureDispatcherDecidesSection`, `ensureGlobalDispatcherDecidesRule`).
 
 ## ⛔ MUNKADARAB MAPPÁJÁBAN CSAK A KONTEXTUS ÉS A TEENDŐ FÁJL LEHET (Boss, TG 4287, törvény)
