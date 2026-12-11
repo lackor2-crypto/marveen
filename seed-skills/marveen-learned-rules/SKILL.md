@@ -489,5 +489,12 @@ Kód: `buildNoDeleteOnMoveBody()`, `NO_DELETE_ON_MOVE_DISPATCH_HU/EN` (a kulcs n
 őket: felesleges, duplázott másolat az életfán kívül („nem kell ez ... ilyet nem szabad csinálni").
 **Szabály:** a tulajdonosnak a csatornán magadtól nem csatolsz iratot, PDF-et vagy más fájlt, és nem másolod ki más
 mappába; írd meg, hol találja. Csak akkor küldd, ha azt az iratot kifejezetten a csatornán kéri;
-az eredeti akkor is ott marad, ahol volt (az életfában vagy bárhol): nem mozgatod, nem törlöd. Más ágensnek sem
+a csatorna letöltési mappájába CSAK az kerül, amit a tulajdonosnak ténylegesen fel kell másolnia (tárolnivaló, régi változat, segédfájl oda nem; a saját másolatodat, ha már nem kell, eltávolítod); az eredeti akkor is ott marad, ahol volt (az életfában vagy bárhol): nem mozgatod, nem törlöd. Más ágensnek sem
 adsz ilyen feladatot. Mindenkire áll. Kód: `buildNoFileSendBody()`, `NO_FILE_SEND_DISPATCH_HU/EN`.
+
+### R45 -- A munkakiosztást a parancsot kiadó ágens dönti el, nem a tulajdonos (tulajdonos, 2026-12-06, TG 13768/13775, törvény)
+**Hiba:** a kiadó ágens a tulajdonostól kérdezte meg, melyik munkát kapja a másik ágens, és mit jelent a „legközelebbi munkánál".
+**Szabály:** ha munkát kell kiadni másik ágensnek, azt az dönt róla, akin a kártyán a parancsadás be van jelölve (a kiadó
+ágens). A tulajdonost SOHA nem kérdezi, melyik munkát kapja a másik ágens. Kiadás előtt élő elérhetőséget néz
+(`GET /api/agents/availability`); ami szétbontható, azt kettébontja és külön ágenseknek adja ki, ami nem, azt egyben.
+Mindenkire áll. Kód: `buildDispatcherDecidesBody()`, `DISPATCHER_DECIDES_DISPATCH_HU/EN`.

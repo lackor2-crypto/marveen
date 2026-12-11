@@ -25,7 +25,8 @@ export interface RouteContext {
    *  the paired browser for the 'autofill' kind (card 21311fdb), which the
    *  gate only ever produces on the /api/autofill/* wire endpoints. */
   auth?: {
-    kind: 'token' | 'session' | 'federation' | 'device' | 'autofill'
+    kind: 'token' | 'session' | 'federation' | 'device' | 'autofill' | 'agent'
+    agent?: string
     user?: string
     peer?: string
     device?: string

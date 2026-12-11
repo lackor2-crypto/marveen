@@ -92,7 +92,18 @@ export const CARD_CLAIM_TTL_MS = 6 * 60 * 60 * 1000
 // ujrainicializalt adatbazis (teszt, vagy egy uj store) mas peldany, es egy
 // modul-szintu `true` ott "letezik a tabla"-t hazudna egy ures DB-re.
 let claimTableDb: unknown = null
-function ensureClaimTable(): void {
+
+/**
+ * The ONE definition of "a claim / part is live" (plan v15 H5): not released AND expires_at strictly in the future.
+ * A row is already dead at the instant now === expires_at. Every reader (card guard, hand-out, owner release) uses this
+ * pair, so no two places can disagree about the boundary. Bind `now` once per statement as the parameter.
+ */
+export const LIVE_SQL = 'released_at IS NULL AND expires_at > ?'
+export function isLive(row: { released_at: number | null; expires_at: number | null }, now: number): boolean {
+  return row.released_at === null && row.expires_at !== null && row.expires_at > now
+}
+export const ensureCardClaimTable = ensureClaimTable
+export function ensureClaimTable(): void {
   const db = getDb()
   if (claimTableDb === db) return
   getDb().exec(`
@@ -119,7 +130,7 @@ export function claimCardWork(input: { cardId: string; holder: string; kind: str
   const expiresAt = now + (input.ttlMs ?? CARD_CLAIM_TTL_MS)
   const existing = getDb().prepare(
     `SELECT id FROM card_work_claims
-      WHERE card_id = ? AND holder = ? AND released_at IS NULL AND expires_at > ?
+      WHERE card_id = ? AND holder = ? AND ${LIVE_SQL} AND kind NOT LIKE 'split%'
       ORDER BY id DESC LIMIT 1`,
   ).get(input.cardId, input.holder, now) as { id: number } | undefined
   if (existing) {
@@ -131,6 +142,12 @@ export function claimCardWork(input: { cardId: string; holder: string; kind: str
     'INSERT INTO card_work_claims (card_id, holder, kind, ref, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
   ).run(input.cardId, input.holder, input.kind, input.ref ?? null, now, expiresAt)
   return { id: Number(info.lastInsertRowid), holder: input.holder, kind: input.kind, ref: input.ref ?? null, createdAt: now, expiresAt }
+}
+
+/** Releases ONE claim row (released_at only; the row stays). Used by the parallel hand-out, which owns its own rows. */
+export function releaseClaimById(id: number): boolean {
+  ensureClaimTable()
+  return getDb().prepare('UPDATE card_work_claims SET released_at = ? WHERE id = ? AND released_at IS NULL').run(Date.now(), id).changes > 0
 }
 
 /** A munka vege: a bejelentes lezarul, es tobbe nem all senki utjaba. */
@@ -146,7 +163,7 @@ export function listCardClaims(cardId: string): CardClaimRef[] {
   ensureClaimTable()
   const rows = getDb().prepare(
     `SELECT id, holder, kind, ref, created_at, expires_at FROM card_work_claims
-      WHERE card_id = ? AND released_at IS NULL AND expires_at > ?
+      WHERE card_id = ? AND ${LIVE_SQL}
       ORDER BY created_at ASC`,
   ).all(cardId, Date.now()) as { id: number; holder: string; kind: string; ref: string | null; created_at: number; expires_at: number }[]
   return rows.map(r => ({ id: r.id, holder: r.holder, kind: r.kind, ref: r.ref, createdAt: r.created_at, expiresAt: r.expires_at }))
@@ -271,6 +288,8 @@ export interface CardWorkOptions {
   skipLanded?: boolean
   /** Ennek a bejelentonek a sajat munkaja nem utkozes onmagaval. */
   ignoreHolder?: string
+  /** Claim rows that do not count as a clash (a continued parallel hand-out ignores its own earlier claims). */
+  ignoreClaimIds?: number[]
   /** The language of the screen that asks (#995), for the `unknown` detail. */
   lang?: OwnerLang
 }
@@ -298,15 +317,16 @@ export function checkCardWork(text: string, opts: CardWorkOptions = {}): CardWor
     // olvashato. Az elso esetben tenyleg nincs aktiv task -- ezt meg is tudjuk
     // kulonboztetni: a hianyzo tabla sajat hibauzenetet ad.
     const detail = err instanceof Error ? err.message : String(err)
-    if (/no such table/i.test(detail)) return { kind: 'clear', refs }
-    return { kind: 'unknown', refs, detail }
+    // No code task table means no running code task. The card claims below still have to be read.
+    if (!/no such table/i.test(detail)) return { kind: 'unknown', refs, detail }
+    activeRows = []
   }
 
   for (const card of refs) {
     const hits = activeRows.filter(r =>
       r.id !== opts.ignoreTaskId &&
       (r.card_ref === card.cardId || textMentionsCard(r.prompt, card)))
-    const claims = listCardClaims(card.cardId).filter(c => c.holder !== opts.ignoreHolder)
+    const claims = listCardClaims(card.cardId).filter(c => c.holder !== opts.ignoreHolder && !(opts.ignoreClaimIds ?? []).includes(c.id))
     if (hits.length > 0 || claims.length > 0) {
       return {
         kind: 'active',

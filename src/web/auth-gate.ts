@@ -15,7 +15,8 @@
 //   5. Autofill token, endpoint-scoped            -> { kind: 'autofill', client }
 //   6. Federation inbound token, endpoint-scoped  -> { kind: 'federation', peer }
 //   7. mv_session cookie                          -> { kind: 'session', user }
-//   8. none of the above                          -> { kind: 'none' }
+//   8. Agent key, split-dispatch only             -> { kind: 'agent', agent }
+//   9. none of the above                          -> { kind: 'none' }
 //
 // requiresAuth() is the separate "is this path gated at all" predicate: public
 // probes (auth status, login, avatars) return false; everything under /api/ and
@@ -27,6 +28,7 @@ import { identifyFederationCaller } from './federation/config.js'
 import { resolveSession } from './auth-sessions.js'
 import { resolveDeviceKey } from './auth-device-keys.js'
 import { resolveAutofillClient } from './autofill-clients.js'
+import { resolveAgentKey } from './agent-keys.js'
 
 export type AuthResult =
   | { kind: 'token' }
@@ -34,6 +36,7 @@ export type AuthResult =
   | { kind: 'federation'; peer: string }
   | { kind: 'session'; user: string }
   | { kind: 'autofill'; client: string; clientId: number }
+  | { kind: 'agent'; agent: string }
   | { kind: 'none' }
 
 export const SESSION_COOKIE_NAME = 'mv_session'
@@ -76,6 +79,14 @@ export function isAutofillWireEndpoint(path: string, method: string): boolean {
     path === '/api/autofill/lookup' ||
     path === '/api/autofill/credential'
   )
+}
+
+/**
+ * The one endpoint an agent key is valid on (#1057 / #1070, plan v15 H1). The scope is enforced by the gate, not by
+ * the route, so a leaked agent key cannot be replayed against anything else.
+ */
+export function isAgentKeyEndpoint(path: string, method: string): boolean {
+  return method === 'POST' && path === '/api/context-broker/split-dispatch'
 }
 
 export function isFederationWireEndpoint(path: string, method: string): boolean {
@@ -154,6 +165,13 @@ export function resolveAuth(
   if (isAutofillWireEndpoint(path, method) && bearerMatch) {
     const client = resolveAutofillClient(bearerMatch[1]!.trim())
     if (client) return { kind: 'autofill', client: client.name, clientId: client.id }
+  }
+
+  // 4b. Per-agent key: valid ONLY on the split-dispatch endpoint. It names the caller, so the route never has to
+  //     trust a dispatcher name from the request body.
+  if (isAgentKeyEndpoint(path, method) && bearerMatch) {
+    const ak = resolveAgentKey(bearerMatch[1]!.trim())
+    if (ak) return { kind: 'agent', agent: ak.agent }
   }
 
   // 5. Scoped per-peer federation tokens: valid ONLY on the two wire endpoints,

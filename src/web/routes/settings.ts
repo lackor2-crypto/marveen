@@ -1,4 +1,4 @@
-import { readBody, json } from '../http-helpers.js'
+import { readBody, json, reqLang } from '../http-helpers.js'
 import { logger } from '../../logger.js'
 import {
   findMechanismIssues, clampGateTokens, effectiveAutocompactTokens,
@@ -9,6 +9,9 @@ import { getEffectiveSettingValue, setOverride } from '../../settings-store.js'
 import { isRestartPending, targetKind, decideRestartPending } from '../../settings-restart-pending.js'
 import type { PendingSessionScope } from '../../settings-restart-pending.js'
 import { logConfigChange, getLastConfigChangeAt, getConfigValueAt } from '../../db.js'
+import { runSplitDispatch, SPLIT_MESSAGES } from '../split-dispatch.js'
+import { requireOwner, releaseSplitParts } from '../split-release.js'
+import { ownerLang, uiString } from '../../owner-lang.js'
 import { setStoreWriteActor } from '../../store-watcher.js'
 import { readGateConfig, writeGateConfig, forgetBlockStreak } from '../context-restart-gate-store.js'
 import { ensureSweepScheduled } from '../context-restart-gate-runner.js'
@@ -527,6 +530,46 @@ export async function tryHandleSettings(ctx: RouteContext): Promise<boolean> {
       logger.error({ err }, 'Failed to run role-based context nullification')
       json(res, { error: 'Failed to nullify role participants' }, 500)
     }
+    return true
+  }
+
+  // Parallel hand-out (#1057 / #1070, owner's law 2026-12-06): the issuing agent sends the parts it split a job into;
+  // the SYSTEM reads the live availability, keeps the first part for the dispatcher, hands every further part to the
+  // next available agent (implementers first), sends each its brief with the "report back" instruction, and writes
+  // the split on the kanban card so it is visible on the board. A part that cannot be delivered stays with the
+  // dispatcher and the answer says so -- nothing is dropped silently. Speed first: as many parts as available agents.
+  if (path === '/api/context-broker/split-dispatch' && method === 'POST') {
+    // H1: the caller is the agent named by its own key. Owner, session, device and token callers are never a
+    // dispatcher, and a dispatcher name in the body grants nothing (a different one is refused).
+    if (ctx.auth?.kind !== 'agent' || !ctx.auth.agent) {
+      json(res, { ok: false, error: 'not_dispatcher', message: uiString('split.err.not_dispatcher', undefined, SPLIT_MESSAGES['split.err.not_dispatcher']!, ownerLang()) }, 403)
+      return true
+    }
+    let body: unknown
+    try {
+      body = JSON.parse((await readBody(req)).toString())
+    } catch {
+      json(res, { ok: false, error: 'invalid JSON body', message: uiString('split.err.bad_json', undefined, SPLIT_MESSAGES['split.err.bad_json']!, ownerLang()) }, 400)
+      return true
+    }
+    try {
+      const out = await runSplitDispatch(ctx.auth.agent, body)
+      logger.info({ dispatcher: ctx.auth.agent, status: out.status }, 'Parallel work split request')
+      json(res, out.body, out.status)
+    } catch (err) {
+      logger.error({ err }, 'Failed to hand out the parallel work split')
+      json(res, { ok: false, error: 'failed', message: uiString('split.err.failed', undefined, SPLIT_MESSAGES['split.err.failed']!, ownerLang()) }, 500)
+    }
+    return true
+  }
+
+  // Owner-only release of the cardless parts of one hand-out. requireOwner runs FIRST, before the request is looked up.
+  const releasePartsMatch = path.match(/^\/api\/context-broker\/split-dispatch\/([^/]+)\/release-parts$/)
+  if (releasePartsMatch && method === 'POST') {
+    const owner = requireOwner(ctx)
+    if (!owner.ok) { json(res, { ok: false, error: owner.error, message: owner.message }, owner.status); return true }
+    const out = releaseSplitParts(decodeURIComponent(releasePartsMatch[1]!), owner.username, { lang: reqLang(req, ctx.url) })
+    json(res, out.body, out.status)
     return true
   }
 

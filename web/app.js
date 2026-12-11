@@ -4120,6 +4120,7 @@ async function showCardDetail(card) {
 
   document.getElementById('cardDetailDesc').innerHTML = linkifyKanbanRefs(card.description || '')
   renderCardRelated(card)
+  renderCardClaims(card)
 
   renderCardLabelsSection(card)
 
@@ -17481,6 +17482,47 @@ function kanbanRefIdsIn(text) {
 // done, and a merged card cannot show that. Parent and children are excluded
 // because the board already draws those; what was invisible is exactly the
 // free-text connection.
+// Live work claims on the card + the owner's "release" button. The server decides who is the owner (canRelease only
+// hides the button; the POST answers 403 with a sentence for anyone else).
+async function renderCardClaims(card) {
+  const el = document.getElementById('cardDetailClaims')
+  if (!el) return
+  el.hidden = true
+  el.innerHTML = ''
+  let data
+  try { data = await (await fetch(`/api/kanban/${encodeURIComponent(card.id)}/claims`)).json() } catch { return }
+  if (!data || !Array.isArray(data.claims) || data.claims.length === 0) return
+  if (document.getElementById('cardDetailClaims') !== el) return
+  const rows = data.claims.map(c => `
+    <div class="card-detail-claims-row">
+      <strong>${escapeHtml(c.holder)}</strong>
+      <span>${escapeHtml(c.kind)}${c.ref ? ' · ' + escapeHtml(c.ref) : ''}</span>
+      <span style="margin-left:auto">${escapeHtml(t('split.ui.until', { time: new Date(c.expiresAt).toLocaleString() }))}</span>
+    </div>`).join('')
+  el.hidden = false
+  el.innerHTML = `
+    <div class="card-detail-claims-title">${escapeHtml(t('split.ui.title'))} (${data.claims.length})</div>
+    ${rows}
+    ${data.canRelease
+      ? `<button type="button" class="btn btn-secondary" id="cardClaimsReleaseBtn">${escapeHtml(t('split.ui.release'))}</button>`
+      : `<div class="card-detail-claims-hint">${escapeHtml(t('split.ui.owner_only_hint'))}</div>`}`
+  const btn = document.getElementById('cardClaimsReleaseBtn')
+  if (!btn) return
+  btn.addEventListener('click', async () => {
+    if (!confirm(t('split.ui.confirm', { count: data.claims.length }))) return
+    btn.disabled = true
+    try {
+      const res = await fetch(`/api/kanban/${encodeURIComponent(card.id)}/release-claims`, { method: 'POST' })
+      const out = await res.json().catch(() => ({}))
+      if (res.ok) showToast(t('split.ui.released', { count: out.changed ?? 0 }))
+      else showToast(out.message || t('split.ui.failed'), { type: 'error' })
+    } catch {
+      showToast(t('split.ui.failed'), { type: 'error' })
+    }
+    renderCardClaims(card)
+  })
+}
+
 function renderCardRelated(card) {
   const el = document.getElementById('cardDetailRelated')
   if (!el) return

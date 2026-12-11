@@ -614,6 +614,10 @@ export function initDatabase(dbPathOverride?: string): void {
   try { db.exec('ALTER TABLE agent_messages ADD COLUMN trace_id TEXT') } catch { /* exists */ }
   try { db.exec('ALTER TABLE agent_messages ADD COLUMN span_id TEXT') } catch { /* exists */ }
   try { db.exec('ALTER TABLE agent_messages ADD COLUMN parent_span_id TEXT') } catch { /* exists */ }
+  // #1057 / #1070 (plan v15): "<requestId>:<index>" of a parallel hand-out part. The partial UNIQUE index makes a
+  // part's message insert idempotent, so a crash between commit and notify can never produce a second copy.
+  try { db.exec('ALTER TABLE agent_messages ADD COLUMN split_ref TEXT') } catch { /* exists */ }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_messages_split_ref ON agent_messages(split_ref) WHERE split_ref IS NOT NULL')
 
   // INVARIANT: a row that says 'delivered' must carry a delivered_at.
   //
@@ -2571,6 +2575,8 @@ export interface AgentMessage {
   trace_id: string | null
   span_id: string | null
   parent_span_id: string | null
+  // #1057 / #1070: "<requestId>:<index>" for a parallel hand-out part, else null/absent.
+  split_ref?: string | null
 }
 
 // Listeners told about every freshly queued inter-agent message (#377). The
@@ -2605,7 +2611,9 @@ export function createAgentMessage(
   traceCtx?: { trace_id: string; span_id: string; parent_span_id: string | null } | null,
   ownerVerified = false,
   // false: this text is about the recipient itself, so nobody else may get it.
-  options: { redirect?: boolean } = {},
+  // splitRef (#1057 / #1070): marks a parallel hand-out part. Such an insert fires NO listener, because it runs inside
+  // the caller's transaction; the caller announces it with notifyAgentMessageCreated() AFTER the commit.
+  options: { redirect?: boolean; splitRef?: string } = {},
 ): AgentMessage {
   const verdict = agentMessageGate?.(from, to)
   if (verdict && verdict.action !== 'deliver') {
@@ -2618,8 +2626,8 @@ export function createAgentMessage(
   const owner_verified = ownerVerified ? 1 : 0
   const now = Math.floor(Date.now() / 1000)
   const info = db.prepare(
-    'INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, origin_note, trace_id, span_id, parent_span_id, owner_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(from, to, content, 'pending', now, originNote ?? null, traceCtx?.trace_id ?? null, traceCtx?.span_id ?? null, traceCtx?.parent_span_id ?? null, owner_verified)
+    'INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, origin_note, trace_id, span_id, parent_span_id, owner_verified, split_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(from, to, content, 'pending', now, originNote ?? null, traceCtx?.trace_id ?? null, traceCtx?.span_id ?? null, traceCtx?.parent_span_id ?? null, owner_verified, options.splitRef ?? null)
   const msg: AgentMessage = {
     id: Number(info.lastInsertRowid),
     from_agent: from, to_agent: to, content, status: 'pending',
@@ -2630,10 +2638,16 @@ export function createAgentMessage(
     span_id: traceCtx?.span_id ?? null,
     parent_span_id: traceCtx?.parent_span_id ?? null,
   }
+  if (options.splitRef === undefined) notifyAgentMessageCreated(msg)
+  return msg
+}
+
+/** Announces a stored message to the listeners (the router kick). Called by createAgentMessage itself, and by a
+ *  caller that inserted with `splitRef` inside its own transaction -- AFTER that transaction committed. */
+export function notifyAgentMessageCreated(msg: AgentMessage): void {
   for (const listener of agentMessageListeners) {
     try { listener(msg) } catch { /* the poll still delivers it */ }
   }
-  return msg
 }
 
 export function getPendingMessages(toAgent?: string): AgentMessage[] {
@@ -4212,8 +4226,15 @@ export function pruneAgentMessages(): number {
   const retentionDays = optInRetentionDays('AGENT_MESSAGE_RETENTION_DAYS')
   if (retentionDays === null) return 0
   const cutoff = Math.floor(Date.now() / 1000) - retentionDays * 86400
+  // #1057 / #1070: a message that a parallel hand-out part points at is kept (the guard trigger would abort the
+  // whole DELETE otherwise). Without the hand-out table the statement is the original one.
+  const hasSplit = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'split_parts'").get() !== undefined
   return db
-    .prepare("DELETE FROM agent_messages WHERE created_at < ? AND status IN ('done','failed')")
+    .prepare(
+      hasSplit
+        ? "DELETE FROM agent_messages WHERE created_at < ? AND status IN ('done','failed') AND NOT EXISTS (SELECT 1 FROM split_parts p WHERE p.message_id = agent_messages.id)"
+        : "DELETE FROM agent_messages WHERE created_at < ? AND status IN ('done','failed')",
+    )
     .run(cutoff)
     .changes
 }

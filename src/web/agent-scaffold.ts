@@ -12,6 +12,7 @@ import { agentDir, agentConfigRoot, listAgentNames, readAgentCapabilities, mainA
 import { resolveProfilePlaceholders, type ProfileTemplate } from './profiles.js'
 import { sanitizeCapabilityTag, CAPABILITY_TAG_MAX_PER_AGENT } from '../prompt-safety.js'
 import { loadAutonomyConfig, isAdminAgent, effectiveLevel, MARVEEN_SELFDEV_KEY, type AutonomyConfig } from '../autonomy.js'
+import { SPLIT_DISPATCH_HOWTO_HU } from '../dispatcher-decides-rule.js'
 
 // Resolve the base URL agents should use to reach the dashboard API.
 // DASHBOARD_PUBLIC_URL wins when set (distributed / k3s deployment); falls
@@ -4200,6 +4201,10 @@ export function buildNoFileSendBody(): string {
     'Vazlatot, jovahagyasra varo iratot is igy mutatsz meg. Csak akkor kuldd, ha a tulajdonos azt az iratot',
     'kifejezetten a csatornan keri. A cimzettnek meno e-mail melleklete nem ide tartozik (arra a kuldesi szabaly all).',
     'Ha keri, elkuldheted, de az eredeti ott marad, ahol volt (az eletfaban vagy barhol): nem mozgatod, nem torlod.',
+    'Ha a tulajdonosnak valamit fel kell masolnia (pl. egy masik programba), a csatorna letoltesi mappajaba CSAK az a',
+    'fajl kerul, amit tenyleg fel kell masolnia. Tarolni valot, archivalni valot, regi valtozatot, segedfajlt oda nem',
+    'teszel; a tarolnivalo mas helyen marad. Ami mar nem kell neki, annak a TE masolatodat azonnal eltavolitod (az',
+    'eredeti marad). Az uzenetben megirod, melyik fajlt kell felmasolnia.',
     'Mas agensnek sem adsz olyan feladatot, hogy fajlt kuldjon a tulajdonosnak a csatornan.',
     'Valos eset: ket levelvazlat PDF-je a Letoltesek mappaban kotott ki (2026-11-29, TG 8333).',
     'Mindenkire all: szakerto, segedmunkas, kod-hid session, projekt chat-asszisztens.',
@@ -4254,6 +4259,91 @@ export function ensureGlobalNoFileSendRule(): void {
 
   const updated = NOFILESEND_BLOCK_RE.test(existing)
     ? existing.replace(NOFILESEND_BLOCK_RE, block)
+    : existing.trim() === ''
+      ? block + '\n'
+      : existing.trimEnd() + '\n\n' + block + '\n'
+
+  if (updated === existing) return
+  atomicWriteFileSync(path, updated)
+}
+
+const DISPATCHERDECIDES_BEGIN = '<!-- BEGIN GENERATED: dispatcher-decides-rule (auto-generated, do not edit by hand) -->'
+const DISPATCHERDECIDES_END = '<!-- END GENERATED: dispatcher-decides-rule -->'
+const DISPATCHERDECIDES_BLOCK_RE = new RegExp(
+  `${DISPATCHERDECIDES_BEGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?${DISPATCHERDECIDES_END.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
+)
+
+export function buildDispatcherDecidesBody(): string {
+  return [
+    '## MUNKAKIOSZTAST A PARANCSOT KIADO AGENS DONTI EL, NEM A TULAJDONOS -- A TULAJDONOS TORVENYE',
+    '',
+    'Ha munkat kell kiadni masik agensnek, azt az dont rola, akin a kartyan a parancsadas be van jelolve (a kiado',
+    'agens). A tulajdonost SOHA nem kerdezi, melyik munkat kapja a masik agens, es azt sem, mit jelent a',
+    '"legkozelebbi munkanal". A bejeloles azert van, hogy ne a tulajdonos adjon parancsot.',
+    '1. Kiadas elott elo elerhetoseg: GET /api/agents/availability (vagy a POST /api/messages `warning` mezeje).',
+    '2. GYORSASAG ELOSZOR, token masodszor: minden uj feladatnal ELSO lepesben megvizsgalod, hogy biztonsagosan',
+    '   szetbonthato-e (a reszek nem irjak ugyanazt a fajlt, egyik sem fugg a masik eredmenyetol). Ami szetbonthato,',
+    '   azt kette bontod, vagy annyi fele, ahany elo, elerheto agens van, es kulon agenseknek adod ki (rovidebb ido);',
+    '   a sajat reszedet magad csinalod, a kapott agensek visszajelzik, hogy kesz es mit csinaltak. Ami nem',
+    '   bonthato biztonsagosan, azt egyedul, egyben csinalod. Kis tobblet-token nem baj, a lassu munka igen.',
+    '   Aki a feladatot kozvetlenul a tulajdonostol kapja, es nincs rajta a kiado jelolo, az NEM adja tovabb.',
+    `   ${SPLIT_DISPATCH_HOWTO_HU}`,
+    '   (az elso resz a tied, a tobbit az elerhetoseg szerint kiadja es a kartyara felirja).',
+    '3. A sorrend rutin: ami eppen van munka, azt kell csinalni; nem kerdezed (a munkakiosztas rutin dontes, nem',
+    '   ketertelmu utasitas, ezert a visszakerdezesi szabaly ra nem vonatkozik).',
+    '4. Kapcsolodo szabalyok: munka atadasa elott az elerhetoseg ellenorzese, a kesz-jelzes a tulajdonosnak.',
+    'Mindenkire all: szakerto, segedmunkas, kod-hid session, projekt chat-asszisztens.',
+    'Reszletek: `marveen-learned-rules` R45.',
+  ].join('\n')
+}
+
+/** Writes the rule (R45, the issuing agent decides the dispatch) into an agent's own CLAUDE.md. */
+export function ensureDispatcherDecidesSection(name: string): LandingOutcome {
+  if (name === MAIN_AGENT_ID) return 'skipped-main'
+  const claudeMdPath = join(agentDir(name), 'CLAUDE.md')
+  if (!existsSync(claudeMdPath)) return 'no-file'
+
+  const block = `${DISPATCHERDECIDES_BEGIN}\n${agentRuleBody('dispatcher-decides', buildDispatcherDecidesBody())}\n${DISPATCHERDECIDES_END}`
+
+  let existing: string
+  try {
+    existing = readFileSync(claudeMdPath, 'utf-8')
+  } catch {
+    return 'unreadable'
+  }
+
+  const updated = DISPATCHERDECIDES_BLOCK_RE.test(existing)
+    ? existing.replace(DISPATCHERDECIDES_BLOCK_RE, block)
+    : existing.trimEnd() + '\n\n' + block + '\n'
+
+  if (updated === existing) return 'current'
+  atomicWriteFileSync(claudeMdPath, updated)
+  return 'written'
+}
+
+/** Machine-wide variant (~/.claude/CLAUDE.md): read by the main agent and by agents running in a worktree. */
+export function ensureGlobalDispatcherDecidesRule(): void {
+  const dir = join(homedir(), '.claude')
+  const path = join(dir, 'CLAUDE.md')
+  const block = `${DISPATCHERDECIDES_BEGIN}\n${ruleBody('dispatcher-decides', buildDispatcherDecidesBody())}\n${DISPATCHERDECIDES_END}`
+
+  let existing = ''
+  if (existsSync(path)) {
+    try {
+      existing = readFileSync(path, 'utf-8')
+    } catch {
+      return
+    }
+  } else {
+    try {
+      mkdirSync(dir, { recursive: true })
+    } catch {
+      return
+    }
+  }
+
+  const updated = DISPATCHERDECIDES_BLOCK_RE.test(existing)
+    ? existing.replace(DISPATCHERDECIDES_BLOCK_RE, block)
     : existing.trim() === ''
       ? block + '\n'
       : existing.trimEnd() + '\n\n' + block + '\n'

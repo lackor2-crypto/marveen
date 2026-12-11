@@ -13338,3 +13338,9 @@ body.sidebar-collapsed .sidebar-collapse-btn { left: 0; }
 .vsc-path code { overflow-wrap: anywhere; }
 .vsc-body input.input { min-width: 240px; max-width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; background: var(--bg); color: inherit; }
 .vsc-body .vsc-actions { margin-top: 10px; }
+
+/* Live work claims on a card + the owner's release button (#1057 / #1070). */
+.card-detail-claims { margin-top: 14px; }
+.card-detail-claims-title { font-size: 12px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 6px; }
+.card-detail-claims-row { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 4px; }
+.card-detail-claims-hint { font-size: 12px; color: var(--text-muted); margin-top: 6px; }

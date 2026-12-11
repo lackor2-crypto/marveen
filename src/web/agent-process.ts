@@ -54,7 +54,7 @@ import { readEnvFile, isSingleLineEnvValue } from '../env.js'
 import { getEffectiveSettingValue } from '../settings-store.js'
 import { loadProfileTemplate } from './profiles.js'
 import { resolveAgentSecurityProfile } from './agent-team.js'
-import { writeAgentSettingsFromProfile, ensureFleetRosterSection, ensureAutonomySection, ensureAskBackSection, ensureRecheckSection, ensureWakeGreetingSection, ensureDelegateCheckSection, ensureOneCardOneFixSection, ensureAgentIdentitySection, ensureNoLiveTreeSection, ensureCompletionReportSection, ensureKanbanWaitingMoveSection, ensureCardReferenceSection, ensureOwnerLanguageSection, ensureAvailabilitySection, ensureShortReplySection, ensureBrowserClickthroughSection, ensureFollowReferenceSection, ensureNoHiddenLimitsSection, ensureTestSandboxSection, ensureWebResearchSaveSection, ensureRootCauseFixSection, ensureRegressionTestSection, ensureNoFreezeSection, ensureNoDeleteOnMoveSection, ensureNoFileSendSection, ensureWorkItemFolderFilesSection, ensureLetterHeadSection } from './agent-scaffold.js'
+import { writeAgentSettingsFromProfile, ensureFleetRosterSection, ensureAutonomySection, ensureAskBackSection, ensureRecheckSection, ensureWakeGreetingSection, ensureDelegateCheckSection, ensureOneCardOneFixSection, ensureAgentIdentitySection, ensureNoLiveTreeSection, ensureCompletionReportSection, ensureKanbanWaitingMoveSection, ensureCardReferenceSection, ensureOwnerLanguageSection, ensureAvailabilitySection, ensureShortReplySection, ensureBrowserClickthroughSection, ensureFollowReferenceSection, ensureNoHiddenLimitsSection, ensureTestSandboxSection, ensureWebResearchSaveSection, ensureRootCauseFixSection, ensureRegressionTestSection, ensureNoFreezeSection, ensureNoDeleteOnMoveSection, ensureNoFileSendSection, ensureDispatcherDecidesSection, ensureWorkItemFolderFilesSection, ensureLetterHeadSection } from './agent-scaffold.js'
 import { schedulePluginUnlockAfterRespawn } from './channel-plugin-unlock.js'
 import { getSecret } from './vault.js'
 import { resolveOpenRouterModel } from './openrouter-models.js'
@@ -130,6 +130,7 @@ export function waitForTeardown(
 
 import { CHANNEL_PLUGIN_IDS } from './plugin-ids.js'
 import { ol } from '../owner-lang.js'
+import { ensureAgentKey } from './agent-keys.js'
 export { CHANNEL_PLUGIN_IDS }
 
 // Pure: compute the enabledPlugins map for a sub-agent so that exactly its own
@@ -1471,6 +1472,9 @@ export function startAgentProcess(name: string, opts: { fresh?: boolean } = {}):
 
   if (isAgentRunning(name)) return { ok: false, error: 'Agent is already running' }
 
+  // Parallel hand-out (#1057 / #1070): the agent gets ITS OWN key file if it has none; an existing key is kept.
+  try { ensureAgentKey(name) } catch (err) { logger.warn({ err, name }, 'agent key could not be ensured; split-dispatch stays unavailable for this agent') }
+
   const agentProvider = resolveAgentProvider(name)
   const provider = getProvider(agentProvider)
   const agentChannelDir = channelStateDir(agentProvider, dir)
@@ -1628,6 +1632,7 @@ export function startAgentProcess(name: string, opts: { fresh?: boolean } = {}):
     ensureNoFreezeSection(name)
     ensureNoDeleteOnMoveSection(name)
     ensureNoFileSendSection(name)
+    ensureDispatcherDecidesSection(name)
     ensureWorkItemFolderFilesSection(name)
     ensureLetterHeadSection(name)
     // #506: patch the Telegram plugin copy this agent is about to load (its own
