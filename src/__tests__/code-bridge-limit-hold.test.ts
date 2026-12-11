@@ -2,8 +2,9 @@
 // were accepted, all four ended as 'error' with "You've hit your session limit · resets 4:20pm". They now stay
 // queued, the sender is warned, and they go out by themselves once the limit lifts.
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { initDatabase } from '../db.js'
+import { setWakePhaseProviderForTest } from '../web/wake-phase.js'
 import {
   resetCodeBridgeTablesForTests, upsertCodeSession, enqueueCodeTask, claimNextCodeTask,
   completeCodeTaskDetailed, getCodeTask, activeCodeBridgeLimit, listActiveCodeBridgeLimits,
@@ -14,11 +15,16 @@ const WS = { project: 'marvin', workspacePath: '\\\\wsl.localhost\\Ubuntu\\home\
 const SENTENCE = "You've hit your session limit · resets 4:20pm (Europe/Budapest)"
 
 beforeEach(() => {
+  // The wake phase reads the live usage history of THIS machine's store; a spent 5h frame there would hold the
+  // queued agent task and fail these tests for a reason that has nothing to do with the executor limit. Pin it.
+  setWakePhaseProviderForTest(() => ({ blocked: false, reason: 'off', openedAt: null, usedPct: null, phaseEndsAt: null }))
   setCodeBridgeLoginReaderForTests(null)
   initDatabase(':memory:')
   resetCodeBridgeTablesForTests()
   upsertCodeSession(WS)
 })
+
+afterEach(() => setWakePhaseProviderForTest(null))
 
 function queue(origin: 'agent' | 'api' | 'workbench' = 'agent'): string {
   const out = enqueueCodeTask({ project: 'marvin', prompt: 'do the thing ' + Math.random(), origin, requestedBy: 'lackor2-bot' })

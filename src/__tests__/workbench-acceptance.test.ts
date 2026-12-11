@@ -29,7 +29,7 @@ vi.mock('../web/claude-plans.js', async (orig) => {
   const actual = await orig<typeof import('../web/claude-plans.js')>()
   return { ...actual, resolveAgentConfigDir: () => ({ configDir: '/nincs/ilyen/claude/konyvtar' }) }
 })
-import { initDatabase } from '../db.js'
+import { initDatabase, getDb } from '../db.js'
 import { createProject, updateProject } from '../projects.js'
 import { createWorkItem, listWorkItems, getWorkItem, setWorkItemNoTrigger } from '../workbench.js'
 import { resetRunningForTest, turnKey, isTurnRunning } from '../workbench-agent/orchestrator.js'
@@ -451,7 +451,13 @@ describe.skipIf(!HAVE_READERS || !HAVE_SOFFICE)('PROBAESET 1/A es 1/B: birosagi 
   beforeEach(async () => {
     env.setup('Válaszbeadvány')
     const e = env.get()
-    letter = (await upload(e.itemId, 'Ladung.pdf', textPdf(LADUNG))).project_path
+    // Owner (2026-12-06, #2059): dates and deadlines come ONLY from the trigger document ("Kiváltó irat" folder): the court letter lies there.
+    const up = await upload(e.itemId, 'Ladung.pdf', textPdf(LADUNG))
+    const trigDir = join(e.depot, 'Projektek', 'Iroda', 'Kiváltó irat')
+    mkdirSync(trigDir, { recursive: true })
+    copyFileSync(join(e.depot, 'Projektek', 'Iroda', ...up.project_path.split('/')), join(trigDir, 'Ladung.pdf'))
+    getDb().prepare('UPDATE work_item_assets SET path = ? WHERE work_item_id = ? AND name = ?').run('Projektek/Iroda/Kiváltó irat/Ladung.pdf', e.itemId, 'Ladung.pdf')
+    letter = 'Kiváltó irat/Ladung.pdf'
     lease = (await upload(e.itemId, 'Mietvertrag.pdf', textPdf(MIETVERTRAG))).project_path
     payment = (await upload(e.itemId, 'Kontoauszug.pdf', textPdf(ZAHLUNG))).project_path
     for (const p of [letter, lease, payment]) {
