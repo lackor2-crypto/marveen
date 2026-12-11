@@ -38,6 +38,8 @@ const ESETEK: { nev: string; pane: string; kulcs: string }[] = [
     kulcs: 'agents.reauth.m_invalid_api_key' },
   { nev: 'Session expired', pane: 'Your session has expired, run /login',
     kulcs: 'agents.reauth.m_session_expired' },
+  { nev: 'subscription disabled', pane: '\u2237 Your organization has disabled Claude subscription access for Claude Code',
+    kulcs: 'agents.reauth.m_subscription_disabled' },
   { nev: 'first-run picker', pane: 'Select login method',
     kulcs: 'agents.reauth.m_first_run_picker' },
   { nev: 'first-run browser', pane: 'Use the url below to sign in',

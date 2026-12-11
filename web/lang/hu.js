@@ -2091,6 +2091,7 @@ window._i18n.hu = {
   'agents.reauth.m_api_401':            'A hívások 401-es hibát kapnak — a hitelesítés nem érvényes.',
   'agents.reauth.m_oauth_expired':      'A bejelentkezési token lejárt.',
   'agents.reauth.m_invalid_api_key':    'Érvénytelen API-kulcs.',
+  'agents.reauth.m_subscription_disabled': 'Nincs kifizetve az előfizetési díj, ezért a Claude-hozzáférést letiltották ennél a fióknál — fizesd be a díjat, vagy jelentkezz be másik fiókkal.',
   'agents.reauth.m_session_expired':    'A munkamenet lejárt — jelentkezz be újra.',
   'agents.reauth.m_transcript_generic': 'A naplóban hitelesítési hiba van — egy kérést a szolgáltatás tényleg visszautasított.',
   'agents.reauth.raw_tip':              'A gép szó szerinti jelzése: {raw}',

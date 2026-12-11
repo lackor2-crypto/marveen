@@ -3511,6 +3511,7 @@ window._i18n.en = {
   'agents.reauth.m_api_401':			'Calls are coming back 401 — the credentials are not valid.',
   'agents.reauth.m_oauth_expired':			'The login token has expired.',
   'agents.reauth.m_invalid_api_key':			'Invalid API key.',
+  'agents.reauth.m_subscription_disabled':	'The subscription fee is unpaid, so Claude access is disabled for this account — pay the fee, or sign in with another account.',
   'agents.reauth.m_session_expired':			'The session has expired — sign in again.',
   'agents.reauth.m_transcript_generic':			'There is an auth failure in the transcript — a request really was rejected by the service.',
   'agents.reauth.raw_tip':			'The machine\'s literal marker: {raw}',
