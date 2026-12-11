@@ -53,7 +53,15 @@ export interface ReauthState {
 // kartya a nyers `reason`-t irta ki. Minden bejegyzesnek KOTELEZO a kulcsa
 // (`reasonKey`), kulonben angol szoveg kerul a magyar feluletre; a
 // `reauth-reason-ketnyelvu` teszt bukik, ha egy uj marker kimarad.
-const REAUTH_MARKERS: { rx: RegExp; reason: string; reasonKey: string; firstRunGate?: true }[] = [
+const REAUTH_MARKERS: { rx: RegExp; reason: string; reasonKey: string; firstRunGate?: true; rejected?: true }[] = [
+  // The account is signed in, yet every request is refused: the organisation
+  // switched subscription access off (measured 2026-12-11 on a live pane that
+  // read "available" meanwhile). The credential file is valid, so this is a
+  // rejected request (`rejected`), never a stale status line. Anchored on the
+  // CLI's own bullet so prose quoting the sentence does not match.
+  { rx: /[●⎿✗∷]\s*Your\s+organization\s+has\s+disabled\s+Claude\s+subscription\s+access/i,
+    reason: 'Claude subscription access disabled by the organization',
+    reasonKey: 'agents.reauth.m_subscription_disabled', rejected: true },
   // Not a token failure: Claude Code's FIRST-RUN picker, shown when
   // ~/.claude.json lost hasCompletedOnboarding. It blocks the TUI exactly like
   // a dead login (2026-07-15 bootcamp "mass /login": the on-disk credential was
@@ -180,6 +188,20 @@ function liveStatusRegion(pane: string): string | null {
 const BULLET_FAILURE_RX =
   /^[^\S\r\n]*[●⎿✗][^\S\r\n]*(?:Please run\s+\/login|API Error:\s*401|Invalid bearer token|Invalid authentication credentials|OAuth token (?:has )?expired|Not logged in)/i
 
+// The renderer wraps this refusal over several lines, so it is matched on the
+// bullet line joined with its continuation, not on one line.
+const DISABLED_ACCESS_RX =
+  /^[●⎿✗∷]\s*Your organization has disabled Claude subscription access/i
+const REPLY_BULLET_RX = /^[^\S\r\n]*●/
+
+function isDisabledAccess(lines: string[], i: number): boolean {
+  return DISABLED_ACCESS_RX.test(lines.slice(i, i + 3).map((l) => l.trim()).join(' '))
+}
+
+function isFailureLine(lines: string[], i: number): boolean {
+  return BULLET_FAILURE_RX.test(lines[i]) || isDisabledAccess(lines, i)
+}
+
 // A later success in the same transcript retires an earlier failure.
 const RECOVERY_RX = /(?:Login successful|Logged in successfully|Successfully logged in|Login complete)/i
 
@@ -205,7 +227,7 @@ function isRetired(context: string[]): boolean {
 export function retireTranscriptFailure(pane: string): boolean {
   const lines = pane.split('\n')
   let index = lines.length - 1
-  while (index >= 0 && !BULLET_FAILURE_RX.test(lines[index])) index--
+  while (index >= 0 && !isFailureLine(lines, index)) index--
   if (index < 0) return false
   const context = failureContext(lines, index)
   if (!isRetired(context)) retired = [...retired, context].slice(-RETIRED_MAX)
@@ -236,11 +258,12 @@ function transcriptWedge(pane: string): ReauthState | null {
   let lastFailLine = ''
   let lastRecovery = -1
   for (let i = 0; i < lines.length; i++) {
-    if (BULLET_FAILURE_RX.test(lines[i])) {
+    if (isFailureLine(lines, i)) {
       lastFail = i
-      lastFailLine = lines[i]
-    }
-    if (RECOVERY_RX.test(lines[i])) lastRecovery = i
+      lastFailLine = lines.slice(i, i + 3).map((l) => l.trim()).join(' ')
+    } else if (RECOVERY_RX.test(lines[i])
+      // A refusal of the whole account is also over once the model answers again.
+      || (lastFail >= 0 && isDisabledAccess(lines, lastFail) && REPLY_BULLET_RX.test(lines[i]))) lastRecovery = i
   }
   if (lastFail < 0 || lastRecovery > lastFail) return null
   if (isRetired(failureContext(lines, lastFail))) return null
@@ -271,7 +294,7 @@ export function detectReauthNeeded(pane: string | null | undefined): ReauthState
         needsReauth: true,
         reason: m.reason,
         reasonKey: m.reasonKey,
-        source: m.firstRunGate ? 'first-run-gate' : 'status-line',
+        source: m.firstRunGate ? 'first-run-gate' : m.rejected ? 'transcript' : 'status-line',
       }
     }
   }
